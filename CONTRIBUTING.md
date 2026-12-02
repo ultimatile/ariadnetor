@@ -256,6 +256,28 @@ sound only because `arpack::Error` is a leaf (info codes, no nested
 `source()`), so re-materializing its data drops no cause. Do not mirror
 an inner error that has its own `source()` chain.
 
+### Test layout
+
+Test code lives only on the test paths: `tests/` and `test_fixtures/`
+directories, and files named `tests.rs` or `test_util.rs`. A search can
+then drop it with a path filter, which a search for production uses of
+an item needs:
+
+```bash
+rg -g '!**/tests/**' -g '!**/tests.rs' -g '!**/test_util.rs' -g '!**/test_fixtures/**' <pattern> crates/
+```
+
+`rg` knows nothing of `#[cfg(test)]`, so a unit test module goes out of
+line rather than in Rust's customary inline `mod tests { … }`: declare
+`#[cfg(test)] mod tests;` in the production file and put the tests in
+`foo/tests.rs` for `foo.rs`, or in a `tests.rs` beside a `mod.rs` or a
+crate root. The `audit-test-code-in-test-paths`
+pre-commit hook rejects test code anywhere else: a `#[test]` or other
+test attribute, an item compiled only under test other than such a
+declaration, and a module whose file sits on a test path without a test
+gate. Doctests and test substrate gated by a feature alone, such as the
+`pluggability-litmus` host backend, stay where they are.
+
 ## Profiling
 
 The workspace `[profile.bench]` is configured for sampling-profiler
