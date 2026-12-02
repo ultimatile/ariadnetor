@@ -12,6 +12,12 @@ implementation:
   string / char literals corrupt the `#[cfg(test)]` brace matching;
 - the cfg(test) matcher missed visibility-qualified / raw-identifier modules.
 
+Later contracts, each also failing on the implementation it replaced:
+
+- raw strings were read as ordinary strings, so `r"\\"` swallowed the code
+  after it and the inner `"` of `r#"…"#` ended the literal early;
+- the test-path names `test_fixtures` and `tests` count as directories only.
+
 Runner-free: plain asserts, non-zero exit on failure. Wired as a pre-commit
 hook on the audit scripts so a regression in the (now non-trivial) scanner is
 caught locally rather than silently weakening the audits.
@@ -54,6 +60,23 @@ def test_lifetimes_preserved():
 def test_nested_block_comment_removed():
     out = ac.strip_noncode("let a=0; /* outer /* inner */ still */ let b=NativeBackend;\n")
     assert "NativeBackend" in out and "still" not in out, "nested block comments must be fully removed"
+
+
+def test_raw_strings_blanked_whole():
+    # Each literal is followed by real code that must survive, and its content
+    # must not leak: a raw string reads no escapes, and closes only at `"`
+    # followed by as many hashes as it opened with.
+    for lit in ('r""', 'r"\\"', 'r#"a " b"#', 'r##"a "# b"##', 'br#"{"#', 'cr"\'"'):
+        out = ac.strip_noncode(f"let s = {lit}; let x = NativeBackend;\n")
+        assert "NativeBackend" in out, f"code after {lit} must survive"
+        assert out.count('"') == 0 and "{" not in out and "'" not in out, (
+            f"the content and delimiters of {lit} must be blanked"
+        )
+
+
+def test_raw_identifier_is_not_a_raw_string():
+    out = ac.strip_noncode('mod r#tests { let s = "x"; } let y = NativeBackend;\n')
+    assert "r#tests" in out and "NativeBackend" in out, "`r#name` must stay code"
 
 
 def test_cfg_test_mod_visibility_and_raw_ident():

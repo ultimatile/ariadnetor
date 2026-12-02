@@ -9,9 +9,7 @@ identical across audits and is fixed in one place.
 [`strip_noncode`] blanks comment and string / char-literal *content* (keeping
 newlines so line numbers stay stable, and keeping structural braces that live
 in real code) in a single left-to-right pass, so a `//` inside a string or a
-`{` inside a `"{"` literal no longer derails the downstream scans. Raw strings
-with hashes (`r#"..."#`) are the one residual: their inner `"` can close the
-scan early, an obfuscated form the audits' honest scope leaves to review.
+`{` inside a `"{"` literal no longer derails the downstream scans.
 """
 
 import re
@@ -41,6 +39,11 @@ _CFG_TEST_ATTR = re.compile(r"#\[cfg\(test\)\]")
 _MOD_OPEN = re.compile(r"\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?\w+\s*\{")
 
 
+# The opening of a raw string literal; group 1 holds its hashes. `r#name` (a raw
+# identifier) does not match, since a `"` must follow the hashes.
+_RAW_STRING_OPEN = re.compile(r'[bc]?r(#*)"')
+
+
 def _blank(span: str) -> str:
     """Replace a span with spaces, preserving newlines for line numbering."""
     return "".join(c if c == "\n" else " " for c in span)
@@ -49,17 +52,25 @@ def _blank(span: str) -> str:
 def strip_noncode(src: str) -> str:
     """Blank comment and string / char-literal content; keep code structure.
 
-    Handles line comments, nested block comments, double-quoted strings (incl.
-    `r"..."` without hashes, since the delimiters coincide), and char literals
-    distinguished from lifetimes. `#[cfg(test)] mod` excision runs separately
-    via [`strip_cfg_test_mods`] on the output of this pass.
+    Handles line comments, nested block comments, double-quoted strings, raw
+    strings (`r"…"`, `r#"…"#`, with a `b` or `c` prefix too), which read no
+    escapes and close only at `"` followed by their opening hashes, and char
+    literals distinguished from lifetimes. `#[cfg(test)] mod` excision runs
+    separately via [`strip_cfg_test_mods`] on the output of this pass.
     """
     out = []
     i, n = 0, len(src)
     while i < n:
         c = src[i]
         nxt = src[i + 1] if i + 1 < n else ""
-        if c == "/" and nxt == "/":
+        raw = _RAW_STRING_OPEN.match(src, i)
+        if raw and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
+            close = '"' + "#" * len(raw.group(1))
+            j = src.find(close, raw.end())
+            j = n if j == -1 else j + len(close)
+            out.append(_blank(src[i:j]))
+            i = j
+        elif c == "/" and nxt == "/":
             j = src.find("\n", i)
             j = n if j == -1 else j
             out.append(_blank(src[i:j]))
