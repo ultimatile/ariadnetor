@@ -123,7 +123,9 @@ def strip_noncode(src: str) -> str:
             # Char literal vs lifetime: `'\n'` / `'x'` are literals (blank their
             # content so an enclosed `{`/`"` cannot leak); `'a` is a lifetime.
             if nxt == "\\":
-                j = src.find("'", i + 2)
+                # the escaped character itself may be a `'`, so the closing
+                # quote is searched for after it
+                j = src.find("'", i + 3)
                 j = n if j == -1 else j + 1
                 out.append(_blank(src[i:j]))
                 i = j

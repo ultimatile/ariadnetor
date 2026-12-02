@@ -61,6 +61,14 @@ def test_raw_strings_blanked_whole():
         )
 
 
+def test_escaped_quote_char_literal_blanked_whole():
+    for lit in ("'\\''", "'\\\\'", "'\\n'", "'\\u{7b}'"):
+        out = ac.strip_noncode(f"let c = {lit}; let x = '{{'; let y = NativeBackend;\n")
+        assert "NativeBackend" in out and "{" not in out and "'" not in out, (
+            f"{lit} and the literal after it must be blanked whole"
+        )
+
+
 def test_raw_identifier_is_not_a_raw_string():
     out = ac.strip_noncode('mod r#tests { let s = "x"; } let y = NativeBackend;\n')
     assert "r#tests" in out and "NativeBackend" in out, "`r#name` must stay code"
