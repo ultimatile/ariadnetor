@@ -2,18 +2,18 @@
 
 The audit scripts are line/token heuristics over Rust source; before scanning
 they neutralize the surfaces that would otherwise produce false matches or
-corrupt brace counting — comments, string / char literal contents, and
-`#[cfg(test)]` modules. These helpers are shared so the behavior stays
+corrupt brace counting — comments and string / char literal contents, and,
+for the audits that need it, `#[cfg(test)]` modules. These helpers are shared so the behavior stays
 identical across audits and is fixed in one place.
 
 [`strip_noncode`] blanks comment and string / char-literal *content* (keeping
 newlines so line numbers stay stable, and keeping structural braces that live
 in real code) in a single left-to-right pass, so a `//` inside a string or a
-`{` inside a `"{"` literal no longer derails the downstream scans.
+`{` inside a `"{"` literal does not derail the downstream scans.
 """
 
 import re
-from pathlib import Path
+from pathlib import Path, PurePath
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -34,14 +34,12 @@ def report(header: str, violations: list[str], footer: str | None = None) -> int
         print(footer)
     return 1
 
-# Test code lives only on these paths, so a path filter excludes it from a
-# search over the source tree. The audits skip them, and the
-# test-code-in-test-paths hook keeps test code from appearing anywhere else.
+
 TEST_DIRS = frozenset({"tests", "test_fixtures"})
 TEST_FILES = frozenset({"tests.rs", "test_util.rs"})
 
 
-def is_test_path(path: Path, root: Path) -> bool:
+def is_test_path(path: PurePath, root: PurePath) -> bool:
     """Whether `path` is on a test path, judged below `root`.
 
     Only the components below `root` count: judged on an absolute path, a
@@ -141,14 +139,18 @@ def strip_noncode(src: str) -> str:
     return "".join(out)
 
 
-def _match_block(src: str, brace_start: int) -> int:
-    """Return the index just past the `}` matching the `{` at brace_start."""
+def match_close(src: str, start: int, open_: str = "{", close: str = "}") -> int:
+    """Return the index just past the `close` matching the `open_` at `start`.
+
+    Unbalanced input yields `len(src)`. Run it on [`strip_noncode`] output so
+    a bracket inside a string / char literal cannot unbalance the match.
+    """
     depth = 0
-    k = brace_start
+    k = start
     while k < len(src):
-        if src[k] == "{":
+        if src[k] == open_:
             depth += 1
-        elif src[k] == "}":
+        elif src[k] == close:
             depth -= 1
             if depth == 0:
                 return k + 1
@@ -173,7 +175,7 @@ def strip_cfg_test_mods(src: str) -> str:
         out.append(src[i : m.start()])
         mm = _MOD_OPEN.match(src, m.end())
         if mm:
-            i = _match_block(src, mm.end() - 1)
+            i = match_close(src, mm.end() - 1)
         else:
             i = m.end()
     return "".join(out)

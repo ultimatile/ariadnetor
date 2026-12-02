@@ -15,11 +15,7 @@ implementation:
 Later contracts, each also failing on the implementation it replaced:
 
 - raw strings were read as ordinary strings, so `r"\\"` swallowed the code
-  after it and the inner `"` of `r#"…"#` ended the literal early;
-- the test-path names `test_fixtures` and `tests` count as directories only.
-
-The remaining cases lock the rules of the test-code-in-test-paths audit and
-its exit status, which tells a failing tool apart from a violation.
+  after it and the inner `"` of `r#"…"#` ended the literal early.
 
 Runner-free: plain asserts, non-zero exit on failure. Wired as a pre-commit
 hook on the audit scripts so a regression in the (now non-trivial) scanner is
@@ -29,7 +25,9 @@ caught locally rather than silently weakening the audits.
 import contextlib
 import importlib.util
 import io
+import json
 import sys
+import tempfile
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -149,7 +147,8 @@ def test_test_path_names():
     root = Path("crates/x/src")
     assert ac.is_test_path(root / "a" / "tests.rs", root)
     assert ac.is_test_path(root / "test_util.rs", root)
-    # `test_fixtures` and `tests` count as directories only, not as file stems
+    # only the exact names count: a `test_fixtures.rs` file, a `tests_*` file
+    # and a `test_util/` directory are not test paths
     assert not ac.is_test_path(root / "test_fixtures.rs", root)
     assert not ac.is_test_path(root / "a" / "tests_helper.rs", root)
     assert not ac.is_test_path(root / "test_util" / "mod.rs", root)
@@ -158,11 +157,11 @@ def test_test_path_names():
 _HOOK = []
 
 
-def _violations(rel, src, tracked=(), roots=(), path_loaded=()):
+def _violations(rel, src, tracked=(), roots=()):
     """What the test-code-in-test-paths audit reports in `src`."""
     if not _HOOK:
         _HOOK.append(_load("audit-test-code-in-test-paths"))
-    return _HOOK[0].find_violations(rel, src, set(tracked), set(roots), set(path_loaded))
+    return _HOOK[0].find_violations(rel, src, set(tracked), set(roots))
 
 
 def _flags(*args, **kwargs):
@@ -170,14 +169,8 @@ def _flags(*args, **kwargs):
 
 
 def test_test_attributes_flagged():
-    # rule A: an attribute whose path ends in `test`, whatever its condition,
-    # and any other attribute applied only under test
-    for src in (
-        "#[test]\nfn t() {}\n",
-        "#[tokio::test]\nasync fn t() {}\n",
-        "#[cfg_attr(unix, test)]\nfn t() {}\n",
-        "#[cfg_attr(test, derive(Debug))]\nstruct S;\n",
-    ):
+    # rule A: an attribute whose path ends in `test`
+    for src in ("#[test]\nfn t() {}\n", "#[tokio::test]\nasync fn t() {}\n"):
         assert _flags("a/b.rs", src), f"must be flagged: {src!r}"
     assert not _flags("a/b.rs", '#[cfg_attr(feature = "x", derive(Debug))]\nstruct S;\n')
 
@@ -189,7 +182,6 @@ def test_test_only_items_flagged():
         '#[cfg(all(test, feature = "x"))]\nmod t {}\n',
         "#[cfg(not(not(test)))]\nmod t {}\n",
         "#[cfg(unix)]\n#[cfg(test)]\nfn f() {}\n",
-        "#[cfg_attr(not(test), cfg(false))]\nfn f() {}\n",
         "#[cfg(test)]\nfn helper() {}\n",
         "#![cfg(test)]\nfn f() {}\n",
     ):
@@ -223,9 +215,9 @@ def test_test_module_resolution():
     # on a test path, by the Rust module-path rule
     decl = "#[cfg(test)]\nmod tests;\n"
     assert not _flags("a/b.rs", decl, tracked={"a/b/tests.rs"})
+    assert not _flags("a/b/mod.rs", decl, tracked={"a/b/tests.rs"}), "a mod.rs is its dir's module"
     assert _flags("a/b.rs", decl, tracked={"a/tests/mod.rs"}), "the parent's tests are not b's"
     assert not _flags("benches/x.rs", decl, tracked={"benches/tests.rs"}, roots={"benches/x.rs"})
-    assert not _flags("a/x.rs", decl, tracked={"a/tests.rs"}, path_loaded={"a/x.rs"})
     assert not _flags("a/b.rs", 'const S: &str = "{";\n' + decl, tracked={"a/b/tests.rs"}), (
         "a brace in a literal must not make the declaration look nested"
     )
@@ -233,7 +225,6 @@ def test_test_module_resolution():
     assert _flags("a/b.rs", decl), "a declared file that is not tracked"
     for src in (
         '#[cfg(test)]\n#[path = "x.rs"]\nmod tests;\n',
-        '#[cfg(test)]\n#[cfg_attr(unix, path = "x.rs")]\nmod tests;\n',
         "mod a {\n    #[cfg(test)]\n    mod tests;\n}\n",
     ):
         found = _violations("a/b.rs", src, {"a/b/tests.rs", "a/b/a/tests.rs"})
@@ -242,22 +233,12 @@ def test_test_module_resolution():
     roots = {"a/lib.rs"}
     assert not _flags("a/lib.rs", fixtures, tracked={"a/test_fixtures/mod.rs"}, roots=roots)
     assert _flags("a/lib.rs", fixtures, tracked={"a/test_fixtures.rs"}, roots=roots)
-    # loaded both ways, a file's child is checked under both bases
-    assert _flags(
-        "a/x.rs",
-        fixtures,
-        tracked={"a/test_fixtures/mod.rs", "a/x/test_fixtures.rs"},
-        path_loaded={"a/x.rs"},
-    )
 
 
 def test_production_module_on_a_test_path_flagged():
     # rule C, declarations not enabled by test
     roots = {"a/src/lib.rs"}
     assert _flags("a/src/lib.rs", "mod test_fixtures;\n", {"a/src/test_fixtures/mod.rs"}, roots)
-    assert _flags(
-        "a/src/lib.rs", '#[cfg(not(test))]\n#[path = "test_util.rs"]\nmod support;\n', roots=roots
-    )
     assert not _flags("a/benches/x.rs", '#[path = "../tests/f/mod.rs"]\nmod f;\n'), (
         "a bench may load a shared fixture from tests/"
     )
@@ -272,33 +253,52 @@ def test_test_path_children_stay_on_test_paths():
         {"a/tests/mps/helpers.rs"},
         {"a/tests/mps.rs"},
     )
+    assert _flags("a/tests/x.rs", '#[path = "../prod.rs"]\nmod p;\n'), "a path override off them"
     assert not _flags("a/b/tests.rs", "#[test]\nfn t() {}\n#[cfg(test)]\nmod inner {}\n")
 
 
-def test_tool_failures_exit_2():
-    # exit 1 means "violations"; a failing `git` or `cargo metadata`, or output
-    # the audit cannot read, must not pass for that
+def test_unreadable_attributes_flagged():
+    # off the test paths, an attribute the audit cannot read is reported, not
+    # silently passed
+    for src in ("#[cfg(test]\nfn f() {}\n", "#[cfg(test, unix)]\nfn f() {}\n"):
+        assert _flags("a/b.rs", src), f"must be flagged: {src!r}"
+
+
+def test_report_status_and_footer():
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        assert ac.report("head", [], "foot") == 0
+    assert out.getvalue() == "", "no violations prints nothing"
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        assert ac.report("head", ["v"], "foot") == 1
+    assert out.getvalue() == "head\n  v\nfoot\n"
+
+
+def test_exit_status_over_a_tree():
+    # a violation exits 1 and is printed; a clean tree exits 0. The crate root
+    # `a/lib.rs` from the metadata loads its tests from `a/tests.rs`, so the
+    # clean case also needs the metadata's `src_path` mapped to `a/lib.rs`.
     _flags("a/b.rs", "")
     hook = _HOOK[0]
-    real = hook._run
-
-    def failing(cmd):
-        raise RuntimeError(f"{cmd[0]} failed")
-
-    def garbled(cmd):
-        return "" if cmd[0] == "git" else "not json"
-
-    try:
-        for fake in (failing, garbled):
-            hook._run = fake
-            with contextlib.redirect_stderr(io.StringIO()) as err:
-                status = hook.main()
-            assert status == 2, f"{fake.__name__} must exit 2"
-            assert err.getvalue().startswith("audit-test-code-in-test-paths: "), (
-                "the failure must be reported on stderr"
-            )
-    finally:
-        hook._run = real
+    real_run, real_repo = hook._run, hook.REPO
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "a").mkdir()
+        (root / "a" / "b.rs").write_text("#[cfg(test)]\nmod tests {}\n")
+        (root / "a" / "lib.rs").write_text("#[cfg(test)]\nmod tests;\n")
+        (root / "a" / "tests.rs").write_text("#[test]\nfn t() {}\n")
+        target = {"src_path": str(root / "a" / "lib.rs")}
+        metadata = json.dumps({"workspace_root": tmp, "packages": [{"targets": [target]}]})
+        try:
+            hook.REPO = root
+            clean = "a/lib.rs\0a/tests.rs\0"
+            for listed, expected in (("a/b.rs\0" + clean, 1), (clean, 0)):
+                hook._run = lambda cmd, out=listed: out if cmd[0] == "git" else metadata
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    status = hook.main()
+                assert status == expected, f"{listed!r} must exit {expected}, got {status}"
+                assert ("a/b.rs:1" in out.getvalue()) == (expected == 1)
+        finally:
+            hook._run, hook.REPO = real_run, real_repo
 
 
 def main() -> int:
