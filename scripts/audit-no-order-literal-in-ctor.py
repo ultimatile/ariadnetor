@@ -13,8 +13,8 @@ Scope is `ariadnetor-tensor` source — where the host constructors live.
 Legitimate non-constructor literals are excluded:
   - order-dispatch match arms (`MemoryOrder::X =>`);
   - `reordered(MemoryOrder::X)` reinterpretation calls;
-  - test code (`tests/` dirs, `tests.rs` / `test_util.rs` files, and inline
-    `#[cfg(test)]` modules).
+  - test code (`tests/` and `test_fixtures/` dirs, `tests.rs` /
+    `test_util.rs` files, and inline `#[cfg(test)]` modules).
 The linalg faer-interop scratch buffers legitimately pin an explicit order
 and live outside this scope. This is a line-level heuristic for accidental
 regressions; obfuscated forms remain review territory.
@@ -24,11 +24,10 @@ import re
 import sys
 from pathlib import Path
 
-from audit_common import strip_cfg_test_mods, strip_noncode
+from audit_common import is_test_path, strip_cfg_test_mods, strip_noncode
 
 REPO = Path(__file__).resolve().parent.parent
 SRC = REPO / "crates/ariadnetor-tensor/src"
-EXCLUDED_NAMES = {"tests.rs", "test_util.rs"}
 
 LITERAL = re.compile(r"MemoryOrder::(?:ColumnMajor|RowMajor)")
 DISPATCH_ARM = re.compile(r"\s*=>")
@@ -45,10 +44,7 @@ def main() -> int:
 
     violations = []
     for path in sorted(SRC.rglob("*.rs")):
-        # Exclusion is judged on the path RELATIVE to SRC: an absolute-path
-        # check would wrongly skip everything if the checkout itself sits under
-        # a directory named "tests".
-        if path.name in EXCLUDED_NAMES or "tests" in path.relative_to(SRC).parts:
+        if is_test_path(path, SRC):
             continue
         raw = path.read_text()
         src = strip_cfg_test_mods(strip_noncode(raw))

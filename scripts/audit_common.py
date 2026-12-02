@@ -15,6 +15,25 @@ scan early, an obfuscated form the audits' honest scope leaves to review.
 """
 
 import re
+from pathlib import Path
+
+# Test code lives only on these paths, so a path filter excludes it from a
+# search over the source tree. The audits skip them, and the
+# test-code-in-test-paths hook keeps test code from appearing anywhere else.
+TEST_DIRS = frozenset({"tests", "test_fixtures"})
+TEST_FILES = frozenset({"tests.rs", "test_util.rs"})
+
+
+def is_test_path(path: Path, root: Path) -> bool:
+    """Whether `path` is on a test path, judged below `root`.
+
+    Only the components below `root` count: judged on an absolute path, a
+    checkout that itself sits under a directory named `tests` would have every
+    file excluded.
+    """
+    rel = path.relative_to(root)
+    return rel.name in TEST_FILES or not TEST_DIRS.isdisjoint(rel.parts[:-1])
+
 
 _CFG_TEST_ATTR = re.compile(r"#\[cfg\(test\)\]")
 # `#[cfg(test)] mod name {` — allow an optional visibility (`pub`, `pub(crate)`)

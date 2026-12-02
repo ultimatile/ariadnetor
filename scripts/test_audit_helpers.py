@@ -100,23 +100,31 @@ def test_twin_pattern_requires_own_twin():
 
 
 def test_exclusion_is_relative_not_absolute():
-    anb = _load("audit-no-native-backend-in-src")
     src_dir = Path("/x/tests/repo/crates/ariadnetor-mps/src")
     prod = src_dir / "foo.rs"  # ancestor dir is named "tests"
     genuine = src_dir / "bar" / "tests" / "mod.rs"
-    assert not anb.excluded(prod, src_dir), "an ancestor 'tests' dir must not disable the audit"
-    assert anb.excluded(genuine, src_dir), "a genuine tests/ dir under the root must be excluded"
+    assert not ac.is_test_path(prod, src_dir), "an ancestor 'tests' dir must not disable the audit"
+    assert ac.is_test_path(genuine, src_dir), "a genuine tests/ dir under the root must be excluded"
 
 
 def test_test_fixtures_exclusion_is_relative_not_absolute():
-    anb = _load("audit-no-native-backend-in-src")
     src_dir = Path("/x/test_fixtures/repo/crates/ariadnetor-algorithms/src")
     prod = src_dir / "foo.rs"  # ancestor dir is named "test_fixtures"
     fixture = src_dir / "test_fixtures" / "dense_fixtures.rs"
-    assert not anb.excluded(prod, src_dir), (
+    assert not ac.is_test_path(prod, src_dir), (
         "an ancestor 'test_fixtures' dir must not disable the audit"
     )
-    assert anb.excluded(fixture, src_dir), "a test_fixtures/ dir under the root must be excluded"
+    assert ac.is_test_path(fixture, src_dir), "a test_fixtures/ dir under the root must be excluded"
+
+
+def test_test_path_names():
+    root = Path("crates/x/src")
+    assert ac.is_test_path(root / "a" / "tests.rs", root)
+    assert ac.is_test_path(root / "test_util.rs", root)
+    # `test_fixtures` and `tests` count as directories only, not as file stems
+    assert not ac.is_test_path(root / "test_fixtures.rs", root)
+    assert not ac.is_test_path(root / "a" / "tests_helper.rs", root)
+    assert not ac.is_test_path(root / "test_util" / "mod.rs", root)
 
 
 def main() -> int:
