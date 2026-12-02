@@ -18,12 +18,17 @@ Later contracts, each also failing on the implementation it replaced:
   after it and the inner `"` of `r#"…"#` ended the literal early;
 - the test-path names `test_fixtures` and `tests` count as directories only.
 
+The remaining cases lock the rules of the test-code-in-test-paths audit and
+its exit status, which tells a failing tool apart from a violation.
+
 Runner-free: plain asserts, non-zero exit on failure. Wired as a pre-commit
 hook on the audit scripts so a regression in the (now non-trivial) scanner is
 caught locally rather than silently weakening the audits.
 """
 
+import contextlib
 import importlib.util
+import io
 import sys
 from pathlib import Path
 
@@ -148,6 +153,152 @@ def test_test_path_names():
     assert not ac.is_test_path(root / "test_fixtures.rs", root)
     assert not ac.is_test_path(root / "a" / "tests_helper.rs", root)
     assert not ac.is_test_path(root / "test_util" / "mod.rs", root)
+
+
+_HOOK = []
+
+
+def _violations(rel, src, tracked=(), roots=(), path_loaded=()):
+    """What the test-code-in-test-paths audit reports in `src`."""
+    if not _HOOK:
+        _HOOK.append(_load("audit-test-code-in-test-paths"))
+    return _HOOK[0].find_violations(rel, src, set(tracked), set(roots), set(path_loaded))
+
+
+def _flags(*args, **kwargs):
+    return bool(_violations(*args, **kwargs))
+
+
+def test_test_attributes_flagged():
+    # rule A: an attribute whose path ends in `test`, whatever its condition,
+    # and any other attribute applied only under test
+    for src in (
+        "#[test]\nfn t() {}\n",
+        "#[tokio::test]\nasync fn t() {}\n",
+        "#[cfg_attr(unix, test)]\nfn t() {}\n",
+        "#[cfg_attr(test, derive(Debug))]\nstruct S;\n",
+    ):
+        assert _flags("a/b.rs", src), f"must be flagged: {src!r}"
+    assert not _flags("a/b.rs", '#[cfg_attr(feature = "x", derive(Debug))]\nstruct S;\n')
+
+
+def test_test_only_items_flagged():
+    # rule B: an item compiled only under test, other than an out-of-line module
+    for src in (
+        "#[cfg(test)]\nmod tests {}\n",
+        '#[cfg(all(test, feature = "x"))]\nmod t {}\n',
+        "#[cfg(not(not(test)))]\nmod t {}\n",
+        "#[cfg(unix)]\n#[cfg(test)]\nfn f() {}\n",
+        "#[cfg_attr(not(test), cfg(false))]\nfn f() {}\n",
+        "#[cfg(test)]\nfn helper() {}\n",
+        "#![cfg(test)]\nfn f() {}\n",
+    ):
+        assert _flags("a/b.rs", src), f"must be flagged: {src!r}"
+
+
+def test_items_that_also_build_outside_tests_pass():
+    for src in (
+        '#[cfg(feature = "test-fixtures")]\nmod t {}\n',
+        "#[cfg(not(test))]\nmod t {}\n",
+        "#[cfg(any(test, unix))]\nfn f() {}\n",
+    ):
+        assert not _flags("a/b.rs", src), f"must pass: {src!r}"
+
+
+def test_test_code_in_comments_and_literals_ignored():
+    for src in (
+        "// #[test]\nfn f() {}\n",
+        "/// ```\n/// #[cfg(test)] mod t {}\n/// ```\nfn f() {}\n",
+        'const S: &str = "#[test]";\n',
+        'const S: &str = r#"#[cfg(test)] mod t { " }"#;\n',
+    ):
+        assert not _flags("a/b.rs", src), f"must pass: {src!r}"
+    assert _flags("a/b.rs", 'const S: &str = r"\\";\n#[test]\nfn t() {}\n'), (
+        "a test after a raw string ending in a backslash must be seen"
+    )
+
+
+def test_test_module_resolution():
+    # rule C, test-enabled declarations: the module file must be tracked and
+    # on a test path, by the Rust module-path rule
+    decl = "#[cfg(test)]\nmod tests;\n"
+    assert not _flags("a/b.rs", decl, tracked={"a/b/tests.rs"})
+    assert _flags("a/b.rs", decl, tracked={"a/tests/mod.rs"}), "the parent's tests are not b's"
+    assert not _flags("benches/x.rs", decl, tracked={"benches/tests.rs"}, roots={"benches/x.rs"})
+    assert not _flags("a/x.rs", decl, tracked={"a/tests.rs"}, path_loaded={"a/x.rs"})
+    assert not _flags("a/b.rs", 'const S: &str = "{";\n' + decl, tracked={"a/b/tests.rs"}), (
+        "a brace in a literal must not make the declaration look nested"
+    )
+    assert _flags("a/b.rs", "#[cfg(test)]\nmod helpers;\n", tracked={"a/b/helpers.rs"})
+    assert _flags("a/b.rs", decl), "a declared file that is not tracked"
+    for src in (
+        '#[cfg(test)]\n#[path = "x.rs"]\nmod tests;\n',
+        '#[cfg(test)]\n#[cfg_attr(unix, path = "x.rs")]\nmod tests;\n',
+        "mod a {\n    #[cfg(test)]\n    mod tests;\n}\n",
+    ):
+        found = _violations("a/b.rs", src, {"a/b/tests.rs", "a/b/a/tests.rs"})
+        assert any("cannot be resolved" in v for v in found), f"unresolvable: {src!r}"
+    fixtures = '#[cfg(any(test, feature = "test-fixtures"))]\npub mod test_fixtures;\n'
+    roots = {"a/lib.rs"}
+    assert not _flags("a/lib.rs", fixtures, tracked={"a/test_fixtures/mod.rs"}, roots=roots)
+    assert _flags("a/lib.rs", fixtures, tracked={"a/test_fixtures.rs"}, roots=roots)
+    # loaded both ways, a file's child is checked under both bases
+    assert _flags(
+        "a/x.rs",
+        fixtures,
+        tracked={"a/test_fixtures/mod.rs", "a/x/test_fixtures.rs"},
+        path_loaded={"a/x.rs"},
+    )
+
+
+def test_production_module_on_a_test_path_flagged():
+    # rule C, declarations not enabled by test
+    roots = {"a/src/lib.rs"}
+    assert _flags("a/src/lib.rs", "mod test_fixtures;\n", {"a/src/test_fixtures/mod.rs"}, roots)
+    assert _flags(
+        "a/src/lib.rs", '#[cfg(not(test))]\n#[path = "test_util.rs"]\nmod support;\n', roots=roots
+    )
+    assert not _flags("a/benches/x.rs", '#[path = "../tests/f/mod.rs"]\nmod f;\n'), (
+        "a bench may load a shared fixture from tests/"
+    )
+
+
+def test_test_path_children_stay_on_test_paths():
+    # rule D, and test paths skip rules A-C
+    assert _flags("a/src/test_util.rs", "mod support;\n", {"a/src/test_util/support.rs"})
+    assert not _flags(
+        "a/tests/mps.rs",
+        '#[path = "mps/helpers.rs"]\nmod helpers;\n',
+        {"a/tests/mps/helpers.rs"},
+        {"a/tests/mps.rs"},
+    )
+    assert not _flags("a/b/tests.rs", "#[test]\nfn t() {}\n#[cfg(test)]\nmod inner {}\n")
+
+
+def test_tool_failures_exit_2():
+    # exit 1 means "violations"; a failing `git` or `cargo metadata`, or output
+    # the audit cannot read, must not pass for that
+    _flags("a/b.rs", "")
+    hook = _HOOK[0]
+    real = hook._run
+
+    def failing(cmd):
+        raise RuntimeError(f"{cmd[0]} failed")
+
+    def garbled(cmd):
+        return "" if cmd[0] == "git" else "not json"
+
+    try:
+        for fake in (failing, garbled):
+            hook._run = fake
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                status = hook.main()
+            assert status == 2, f"{fake.__name__} must exit 2"
+            assert err.getvalue().startswith("audit-test-code-in-test-paths: "), (
+                "the failure must be reported on stderr"
+            )
+    finally:
+        hook._run = real
 
 
 def main() -> int:

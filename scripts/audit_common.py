@@ -15,6 +15,25 @@ in real code) in a single left-to-right pass, so a `//` inside a string or a
 import re
 from pathlib import Path
 
+REPO = Path(__file__).resolve().parent.parent
+
+
+def line_of(src: str, offset: int) -> int:
+    """The 1-based line of `offset` in `src`."""
+    return src.count("\n", 0, offset) + 1
+
+
+def report(header: str, violations: list[str], footer: str | None = None) -> int:
+    """Print the violations under `header`; the exit status they call for."""
+    if not violations:
+        return 0
+    print(header)
+    for v in violations:
+        print(f"  {v}")
+    if footer:
+        print(footer)
+    return 1
+
 # Test code lives only on these paths, so a path filter excludes it from a
 # search over the source tree. The audits skip them, and the
 # test-code-in-test-paths hook keeps test code from appearing anywhere else.

@@ -20,11 +20,16 @@ This is a token-level heuristic for accidental regressions.
 
 import re
 import sys
-from pathlib import Path
 
-from audit_common import is_test_path, strip_cfg_test_mods, strip_noncode
+from audit_common import (
+    REPO,
+    is_test_path,
+    line_of,
+    report,
+    strip_cfg_test_mods,
+    strip_noncode,
+)
 
-REPO = Path(__file__).resolve().parent.parent
 SRC_DIRS = [
     REPO / "crates/ariadnetor-mps/src",
     REPO / "crates/ariadnetor-algorithms/src",
@@ -44,17 +49,15 @@ def main() -> int:
                 continue
             src = strip_cfg_test_mods(strip_noncode(path.read_text()))
             for m in TOKEN.finditer(src):
-                line = src.count("\n", 0, m.start()) + 1
+                line = line_of(src, m.start())
                 rel = path.relative_to(REPO)
                 violations.append(f"{rel}:~{line}: concrete NativeBackend (use the Host alias or OpsFor<…>)")
 
-    if violations:
-        print("Source must name the substrate via the Host alias or a generic OpsFor<…> bound:")
-        for v in violations:
-            print(f"  {v}")
-        print("(line numbers are approximate: comments and #[cfg(test)] blocks are stripped first)")
-        return 1
-    return 0
+    return report(
+        "Source must name the substrate via the Host alias or a generic OpsFor<…> bound:",
+        violations,
+        "(line numbers are approximate: comments and #[cfg(test)] blocks are stripped first)",
+    )
 
 
 if __name__ == "__main__":
