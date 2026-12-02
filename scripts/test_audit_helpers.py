@@ -23,6 +23,8 @@ import audit_common as ac  # noqa: E402
 def _load(name: str):
     spec = importlib.util.spec_from_file_location(name.replace("-", "_"), SCRIPTS / f"{name}.py")
     m = importlib.util.module_from_spec(spec)
+    # registered first: a dataclass resolves its annotations through it
+    sys.modules[spec.name] = m
     spec.loader.exec_module(m)
     return m
 
@@ -214,6 +216,9 @@ def test_test_module_resolution():
     decl = "#[cfg(test)]\nmod tests;\n"
     assert not _flags("a/b.rs", decl, tracked={"a/b/tests.rs"})
     assert not _flags("a/b/mod.rs", decl, tracked={"a/b/tests.rs"}), "a mod.rs is its dir's module"
+    restricted = "#[cfg(test)]\npub(super) mod tests;\n"
+    assert not _flags("a/b.rs", restricted, tracked={"a/b/tests.rs"}), "pub(super) is a declaration"
+    assert _flags("a/b.rs", restricted), "a pub(super) declaration is resolved too"
     assert _flags("a/b.rs", decl, tracked={"a/tests/mod.rs"}), "the parent's tests are not b's"
     assert not _flags("benches/x.rs", decl, tracked={"benches/tests.rs"}, roots={"benches/x.rs"})
     assert not _flags("a/b.rs", 'const S: &str = "{";\n' + decl, tracked={"a/b/tests.rs"}), (
@@ -258,7 +263,26 @@ def test_test_path_children_stay_on_test_paths():
 def test_unreadable_attributes_flagged():
     # off the test paths, an attribute the audit cannot read is reported, not
     # silently passed
-    _expect(True, "#[cfg(test]\nfn f() {}\n", "#[cfg(test, unix)]\nfn f() {}\n")
+    _expect(
+        True,
+        "#[cfg(test]\nfn f() {}\n",
+        "#[cfg(a])]\nfn f() {}\n",
+        "#[cfg(test, unix)]\nfn f() {}\n",
+        "#[cfg(not(a, b))]\nfn f() {}\n",
+        "#[cfg(feature = 1)]\nfn f() {}\n",
+        '#[cfg("x")]\nfn f() {}\n',
+    )
+
+
+def test_match_close_requires_its_opener():
+    assert ac.match_close("a{b}c", 1) == 4
+    assert ac.match_close("[[x]", 0, "[", "]") == 4, "an unclosed opener runs to the end"
+    try:
+        ac.match_close("a{b}", 0)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a start offset without the opener must be refused")
 
 
 def test_report_status_and_footer():

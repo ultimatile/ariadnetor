@@ -46,6 +46,8 @@ as attributes inside `cfg_attr`, remain review territory, as do doctests and
 test substrate gated by a feature alone.
 """
 
+from __future__ import annotations
+
 import itertools
 import json
 import posixpath
@@ -55,7 +57,16 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from audit_common import REPO, is_test_path, line_of, match_close, report, strip_noncode
+from audit_common import (
+    REPO,
+    TEST_DIRS,
+    TEST_FILES,
+    is_test_path,
+    line_of,
+    match_close,
+    report,
+    strip_noncode,
+)
 
 # --- attribute tokens -------------------------------------------------------
 
@@ -407,10 +418,11 @@ def main() -> int:
         for rel in sorted(tracked)
         for v in find_violations(rel, (REPO / rel).read_text(), tracked, roots)
     ]
+    dirs = " and ".join(f"{d}/" for d in sorted(TEST_DIRS))
+    files = " and ".join(sorted(TEST_FILES))
     return report(
-        "Test code belongs on the test paths (tests/ and test_fixtures/ directories, "
-        "tests.rs and test_util.rs files), and only test code; unit tests go in an "
-        "out-of-line `#[cfg(test)] mod tests;`:",
+        f"Test code belongs on the test paths ({dirs} directories, {files} files), "
+        "and only test code; unit tests go in an out-of-line `#[cfg(test)] mod tests;`:",
         violations,
     )
 

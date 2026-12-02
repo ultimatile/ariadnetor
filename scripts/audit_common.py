@@ -3,14 +3,16 @@
 The audit scripts are line/token heuristics over Rust source; before scanning
 they neutralize the surfaces that would otherwise produce false matches or
 corrupt brace counting — comments and string / char literal contents, and,
-for the audits that need it, `#[cfg(test)]` modules. These helpers are shared so the behavior stays
-identical across audits and is fixed in one place.
+for the audits that need it, `#[cfg(test)]` modules. These helpers are shared
+so the behavior stays identical across audits and is fixed in one place.
 
 [`strip_noncode`] blanks comment and string / char-literal *content* (keeping
 newlines so line numbers stay stable, and keeping structural braces that live
 in real code) in a single left-to-right pass, so a `//` inside a string or a
 `{` inside a `"{"` literal does not derail the downstream scans.
 """
+
+from __future__ import annotations
 
 import re
 from pathlib import Path, PurePath
@@ -144,9 +146,12 @@ def strip_noncode(src: str) -> str:
 def match_close(src: str, start: int, open_: str = "{", close: str = "}") -> int:
     """Return the index just past the `close` matching the `open_` at `start`.
 
-    Unbalanced input yields `len(src)`. Run it on [`strip_noncode`] output so
-    a bracket inside a string / char literal cannot unbalance the match.
+    An `open_` at `start` that never closes yields `len(src)`. Run it on
+    [`strip_noncode`] output so a bracket inside a string / char literal cannot
+    unbalance the match.
     """
+    if src[start : start + 1] != open_:
+        raise ValueError(f"match_close: no {open_!r} at offset {start}")
     depth = 0
     k = start
     while k < len(src):
