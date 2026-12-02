@@ -250,7 +250,8 @@ where
     load_mps(BufReader::new(file))
 }
 
-/// Temp-name retry tests. They live beside the private counter because
-/// provoking a collision means planting the names the next saves will try.
+/// Temp-name retry tests. They live in a child of this module, which can
+/// reach the private counter, because provoking a collision means planting
+/// the names the next saves will try.
 #[cfg(test)]
 pub(super) mod tests;
