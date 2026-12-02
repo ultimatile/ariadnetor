@@ -51,9 +51,10 @@ repos:
         entry: scripts/audit-test-code-in-test-paths.py
         language: script
         pass_filenames: false
-        # A commit that only deletes a .rs file, or only changes the test paths
-        # or a Cargo.toml target path, can create a violation; a hook filtered by
-        # file type would be skipped for it.
+        # A commit that only deletes a .rs file, or only changes the test-path
+        # definitions in scripts/audit_common.py or a Cargo.toml target path,
+        # can create a violation; a hook filtered by file type would be skipped
+        # for it.
         always_run: true
         # It reads the tracked files from the working tree, which matches the
         # commit only at pre-commit, where unstaged changes are stashed.

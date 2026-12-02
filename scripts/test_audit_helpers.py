@@ -1,21 +1,5 @@
 #!/usr/bin/env python3
-"""Contract tests for the pre-commit source-audit helpers.
-
-These lock the robustness contracts that review (PR #349) found broken in the
-first cut of the audit tooling. Each assertion fails on the original buggy
-implementation:
-
-- absolute-path test exclusion silently disabled every audit when the checkout
-  itself sat under a directory named "tests";
-- the host-twin audit accepted delegation to an unrelated method's twin;
-- naive regex comment-stripping mis-ate `//` inside strings and let braces in
-  string / char literals corrupt the `#[cfg(test)]` brace matching;
-- the cfg(test) matcher missed visibility-qualified / raw-identifier modules.
-
-Later contracts, each also failing on the implementation it replaced:
-
-- raw strings were read as ordinary strings, so `r"\\"` swallowed the code
-  after it and the inner `"` of `r#"…"#` ended the literal early.
+"""Contract tests for the pre-commit source-audit helpers and audits.
 
 Runner-free: plain asserts, non-zero exit on failure. Wired as a pre-commit
 hook on the audit scripts so a regression in the (now non-trivial) scanner is
@@ -168,43 +152,49 @@ def _flags(*args, **kwargs):
     return bool(_violations(*args, **kwargs))
 
 
+def _expect(flagged, *srcs):
+    """Each source, as `a/b.rs`, is flagged exactly when `flagged` is true."""
+    for src in srcs:
+        assert _flags("a/b.rs", src) == flagged, f"{'must' if flagged else 'must not'} flag {src!r}"
+
+
 def test_test_attributes_flagged():
     # rule A: an attribute whose path ends in `test`
-    for src in ("#[test]\nfn t() {}\n", "#[tokio::test]\nasync fn t() {}\n"):
-        assert _flags("a/b.rs", src), f"must be flagged: {src!r}"
-    assert not _flags("a/b.rs", '#[cfg_attr(feature = "x", derive(Debug))]\nstruct S;\n')
+    _expect(True, "#[test]\nfn t() {}\n", "#[tokio::test]\nasync fn t() {}\n")
+    _expect(False, '#[cfg_attr(feature = "x", derive(Debug))]\nstruct S;\n')
 
 
 def test_test_only_items_flagged():
     # rule B: an item compiled only under test, other than an out-of-line module
-    for src in (
+    _expect(
+        True,
         "#[cfg(test)]\nmod tests {}\n",
         '#[cfg(all(test, feature = "x"))]\nmod t {}\n',
         "#[cfg(not(not(test)))]\nmod t {}\n",
         "#[cfg(unix)]\n#[cfg(test)]\nfn f() {}\n",
         "#[cfg(test)]\nfn helper() {}\n",
         "#![cfg(test)]\nfn f() {}\n",
-    ):
-        assert _flags("a/b.rs", src), f"must be flagged: {src!r}"
+    )
 
 
-def test_items_that_also_build_outside_tests_pass():
-    for src in (
+def test_items_that_are_not_test_only_pass():
+    _expect(
+        False,
         '#[cfg(feature = "test-fixtures")]\nmod t {}\n',
         "#[cfg(not(test))]\nmod t {}\n",
         "#[cfg(any(test, unix))]\nfn f() {}\n",
-    ):
-        assert not _flags("a/b.rs", src), f"must pass: {src!r}"
+        "#[cfg(false)]\nfn disabled() {}\n",
+    )
 
 
 def test_test_code_in_comments_and_literals_ignored():
-    for src in (
+    _expect(
+        False,
         "// #[test]\nfn f() {}\n",
         "/// ```\n/// #[cfg(test)] mod t {}\n/// ```\nfn f() {}\n",
         'const S: &str = "#[test]";\n',
         'const S: &str = r#"#[cfg(test)] mod t { " }"#;\n',
-    ):
-        assert not _flags("a/b.rs", src), f"must pass: {src!r}"
+    )
     assert _flags("a/b.rs", 'const S: &str = r"\\";\n#[test]\nfn t() {}\n'), (
         "a test after a raw string ending in a backslash must be seen"
     )
@@ -260,8 +250,7 @@ def test_test_path_children_stay_on_test_paths():
 def test_unreadable_attributes_flagged():
     # off the test paths, an attribute the audit cannot read is reported, not
     # silently passed
-    for src in ("#[cfg(test]\nfn f() {}\n", "#[cfg(test, unix)]\nfn f() {}\n"):
-        assert _flags("a/b.rs", src), f"must be flagged: {src!r}"
+    _expect(True, "#[cfg(test]\nfn f() {}\n", "#[cfg(test, unix)]\nfn f() {}\n")
 
 
 def test_report_status_and_footer():
@@ -283,7 +272,7 @@ def test_exit_status_over_a_tree():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "a").mkdir()
-        (root / "a" / "b.rs").write_text("#[cfg(test)]\nmod tests {}\n")
+        (root / "a" / "b.rs").write_text("fn f() {}\n\n#[cfg(test)]\nmod tests {}\n")
         (root / "a" / "lib.rs").write_text("#[cfg(test)]\nmod tests;\n")
         (root / "a" / "tests.rs").write_text("#[test]\nfn t() {}\n")
         target = {"src_path": str(root / "a" / "lib.rs")}
@@ -296,7 +285,7 @@ def test_exit_status_over_a_tree():
                 with contextlib.redirect_stdout(io.StringIO()) as out:
                     status = hook.main()
                 assert status == expected, f"{listed!r} must exit {expected}, got {status}"
-                assert ("a/b.rs:1" in out.getvalue()) == (expected == 1)
+                assert ("a/b.rs:3:" in out.getvalue()) == (expected == 1)
         finally:
             hook._run, hook.REPO = real_run, real_repo
 

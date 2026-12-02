@@ -81,7 +81,7 @@ def strip_noncode(src: str) -> str:
         c = src[i]
         nxt = src[i + 1] if i + 1 < n else ""
         raw = _RAW_STRING_OPEN.match(src, i)
-        if raw and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
+        if raw:
             close = '"' + "#" * len(raw.group(1))
             j = src.find(close, raw.end())
             j = n if j == -1 else j + len(close)

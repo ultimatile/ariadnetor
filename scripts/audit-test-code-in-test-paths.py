@@ -11,10 +11,11 @@ every other path. The test paths are `audit_common.TEST_DIRS` and
 Every tracked `.rs` file is scanned, test paths included, after comments and
 string contents are blanked. An item's predicate is the conjunction of its
 `cfg` attributes. It is *test-only* when it is false in every assignment with
-`test` off, and *enabled by test* when some assignment makes it true with
-`test` on and false with `test` off; both are read off its truth table. So
-`cfg(all(test, feature = "x"))` is test-only, `cfg(any(test, feature = "x"))`
-is enabled by test without being test-only, and `cfg(not(test))` is neither.
+`test` off and true in some with `test` on, and *enabled by test* when some
+assignment makes it true with `test` on and false with `test` off; both are
+read off its truth table. So `cfg(all(test, feature = "x"))` is test-only,
+`cfg(any(test, feature = "x"))` is enabled by test without being test-only,
+and `cfg(not(test))` and `cfg(false)` are neither.
 
 Outside the test paths:
 
@@ -36,7 +37,8 @@ On the test paths:
 A module file is resolved by the Rust module-path rule: `B/NAME.rs` or
 `B/NAME/mod.rs`, where `B` is the declaring file's directory for a crate root
 (from `cargo metadata`) or a `mod.rs`, and that directory plus the file's
-stem otherwise.
+stem otherwise. A file loaded through `#[path]` gets the same treatment,
+although rustc resolves its children beside it.
 
 This is a heuristic for the test code this repository writes: `#[test]`, and
 items gated by `cfg` predicates over `test` and features. Other forms, such
@@ -204,8 +206,11 @@ def _assignments(pred):
 
 
 def test_only(pred) -> bool:
-    """False in every assignment with `test` off."""
-    return not any(_eval(pred, {**env, TEST: False}) for env in _assignments(pred))
+    """False in every assignment with `test` off, and true in some with `test` on."""
+    envs = list(_assignments(pred))
+    return not any(_eval(pred, {**env, TEST: False}) for env in envs) and any(
+        _eval(pred, {**env, TEST: True}) for env in envs
+    )
 
 
 def enabled_by_test(pred) -> bool:
