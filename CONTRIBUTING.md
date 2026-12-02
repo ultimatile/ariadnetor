@@ -256,6 +256,24 @@ sound only because `arpack::Error` is a leaf (info codes, no nested
 `source()`), so re-materializing its data drops no cause. Do not mirror
 an inner error that has its own `source()` chain.
 
+### Test layout
+
+The test paths are `tests/` and `test_fixtures/` directories and files
+named `tests.rs` or `test_util.rs`. In any other file, unit tests go out of
+line, not in Rust's customary inline `mod tests { … }`: declare
+`#[cfg(test)] mod tests;` at the top level of the file, adding any further
+condition its tests need, and put the tests in the file that declaration
+loads, such as `foo/tests.rs` for `foo.rs`. A search for production uses of
+an item can then drop unit tests by path, which it has to, since `rg` knows
+nothing of `#[cfg(test)]`:
+
+```bash
+rg -g '!**/tests/**' -g '!**/tests.rs' -g '!**/test_util.rs' -g '!**/test_fixtures/**' <pattern> crates/
+```
+
+The `audit-test-code-in-test-paths` pre-commit hook checks this layout when
+you commit.
+
 ## Profiling
 
 The workspace `[profile.bench]` is configured for sampling-profiler

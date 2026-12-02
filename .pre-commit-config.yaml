@@ -45,6 +45,20 @@ repos:
         language: script
         types: [rust]
         pass_filenames: false
+      - id: audit-test-code-in-test-paths
+        name: test code only on test paths
+        description: no test code outside tests/ and test_fixtures/ directories or tests.rs / test_util.rs files
+        entry: scripts/audit-test-code-in-test-paths.py
+        language: script
+        pass_filenames: false
+        # A commit that only deletes a .rs file, or only changes the test-path
+        # definitions in scripts/audit_common.py or a Cargo.toml target path,
+        # can create a violation; a hook filtered by file type would be skipped
+        # for it.
+        always_run: true
+        # It reads the tracked files from the working tree, which matches the
+        # commit only at pre-commit, where unstaged changes are stashed.
+        stages: [pre-commit]
       - id: audit-selftest
         name: audit-helper contract tests
         description: lock the source-audit helpers against robustness regressions

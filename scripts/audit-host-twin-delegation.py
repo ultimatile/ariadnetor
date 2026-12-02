@@ -28,11 +28,9 @@ this set alone.
 
 import re
 import sys
-from pathlib import Path
 
-from audit_common import strip_noncode
+from audit_common import REPO, match_close, report, strip_noncode
 
-REPO = Path(__file__).resolve().parent.parent
 TARGETS = [
     REPO / "crates/ariadnetor-linalg/src/host_ops/mod.rs",
     REPO / "crates/ariadnetor-linalg/src/host_ops/block_sparse.rs",
@@ -78,17 +76,7 @@ def method_bodies(src: str):
             j += 1
         if j >= len(src) or src[j] == ";":
             continue
-        depth = 0
-        k = j
-        while k < len(src):
-            if src[k] == "{":
-                depth += 1
-            elif src[k] == "}":
-                depth -= 1
-                if depth == 0:
-                    break
-            k += 1
-        yield m.group(1), src[j : k + 1]
+        yield m.group(1), src[j : match_close(src, j)]
 
 
 def main() -> int:
@@ -103,12 +91,9 @@ def main() -> int:
                 rel = path.relative_to(REPO)
                 violations.append(f"{rel}: `{name}` does not delegate to its `*_with_backend` twin")
 
-    if violations:
-        print("Host-extension methods must delegate to their `*_with_backend` twin:")
-        for v in violations:
-            print(f"  {v}")
-        return 1
-    return 0
+    return report(
+        "Host-extension methods must delegate to their `*_with_backend` twin:", violations
+    )
 
 
 if __name__ == "__main__":

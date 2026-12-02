@@ -20,27 +20,22 @@ This is a token-level heuristic for accidental regressions.
 
 import re
 import sys
-from pathlib import Path
 
-from audit_common import strip_cfg_test_mods, strip_noncode
+from audit_common import (
+    REPO,
+    is_test_path,
+    line_of,
+    report,
+    strip_cfg_test_mods,
+    strip_noncode,
+)
 
-REPO = Path(__file__).resolve().parent.parent
 SRC_DIRS = [
     REPO / "crates/ariadnetor-mps/src",
     REPO / "crates/ariadnetor-algorithms/src",
     REPO / "crates/ariadnetor-linalg/src",
 ]
-EXCLUDED_NAMES = {"tests.rs", "test_util.rs"}
-EXCLUDED_DIRS = {"tests", "test_fixtures"}
 TOKEN = re.compile(r"\bNativeBackend\b")
-
-
-def excluded(path: Path, src_dir: Path) -> bool:
-    # Judge the directory names on the path RELATIVE to src_dir: an
-    # absolute-path check would wrongly skip everything if the checkout sits
-    # under a directory with one of those names.
-    rel = path.relative_to(src_dir)
-    return path.name in EXCLUDED_NAMES or not EXCLUDED_DIRS.isdisjoint(rel.parts)
 
 
 def main() -> int:
@@ -50,21 +45,19 @@ def main() -> int:
             print(f"audit-no-native-backend-in-src: missing {src_dir}", file=sys.stderr)
             return 2
         for path in sorted(src_dir.rglob("*.rs")):
-            if excluded(path, src_dir):
+            if is_test_path(path, src_dir):
                 continue
             src = strip_cfg_test_mods(strip_noncode(path.read_text()))
             for m in TOKEN.finditer(src):
-                line = src.count("\n", 0, m.start()) + 1
+                line = line_of(src, m.start())
                 rel = path.relative_to(REPO)
                 violations.append(f"{rel}:~{line}: concrete NativeBackend (use the Host alias or OpsFor<…>)")
 
-    if violations:
-        print("Source must name the substrate via the Host alias or a generic OpsFor<…> bound:")
-        for v in violations:
-            print(f"  {v}")
-        print("(line numbers are approximate: comments and #[cfg(test)] blocks are stripped first)")
-        return 1
-    return 0
+    return report(
+        "Source must name the substrate via the Host alias or a generic OpsFor<…> bound:",
+        violations,
+        "(line numbers are approximate: comments and #[cfg(test)] blocks are stripped first)",
+    )
 
 
 if __name__ == "__main__":
