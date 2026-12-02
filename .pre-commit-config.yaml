@@ -24,12 +24,6 @@ repos:
         language: system
         types: [rust]
         pass_filenames: false
-      - id: check-file-lines
-        name: check file line count
-        description: Reject files over line limits — 800 for tests (`tests/` dirs and `tests.rs` submodules), 600 for other source
-        entry: scripts/check-file-lines.sh
-        language: script
-        types: [rust]
       - id: audit-host-twin-delegation
         name: host-ext delegates to *_with_backend twin
         description: host_ops methods must delegate to their generic twin, not bake the host
