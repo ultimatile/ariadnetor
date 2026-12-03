@@ -9,8 +9,9 @@
 //!
 //! The matvec adapter copies the read-side slice into a fresh `Dense`
 //! per call, applies the operator, and copies the result back into the
-//! ARPACK-managed buffer. These copies follow from `LinearOp` taking and
-//! returning a `DenseTensor` rather than slices.
+//! ARPACK-managed buffer. These copies follow from `LinearOp::apply`
+//! taking a `&DenseTensor` and returning a `DenseTensor` rather than
+//! slices.
 
 use ariadnetor_core::Scalar;
 use ariadnetor_tensor::{ComputeBackendTensorExt, DenseTensor, Host, linear_combine};
