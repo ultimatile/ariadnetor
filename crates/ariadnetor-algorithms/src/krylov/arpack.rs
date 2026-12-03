@@ -9,9 +9,8 @@
 //!
 //! The matvec adapter copies the read-side slice into a fresh `Dense`
 //! per call, applies the operator, and copies the result back into the
-//! ARPACK-managed buffer. The two allocations per matvec are a known
-//! cost — they will be eliminated once `LinearOp` grows a
-//! slice-in-place variant.
+//! ARPACK-managed buffer. These copies follow from `LinearOp` taking and
+//! returning a `DenseTensor` rather than slices.
 
 use ariadnetor_core::Scalar;
 use ariadnetor_tensor::{ComputeBackendTensorExt, DenseTensor, Host, linear_combine};
@@ -327,8 +326,7 @@ where
 
     // Drive ARPACK with a closure that adapts ARPACK's slice-in /
     // slice-out matvec interface to the `LinearOp` Dense-in / Dense-
-    // out interface. Two `Vec` allocations per matvec is a known cost
-    // and will be eliminated when `LinearOp` grows a slice variant.
+    // out interface.
     let solution = T::solve(
         dim,
         &mut |x_slice, y_slice| {

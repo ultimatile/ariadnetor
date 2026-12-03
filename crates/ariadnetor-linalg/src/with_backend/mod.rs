@@ -1,9 +1,9 @@
 //! Explicit-backend operation paths for dense tensors.
 //!
 //! Each function here takes the backend at the call site; tensors carry no
-//! backend. The backend is taken as
-//! `&B`: results are built with [`DenseTensor::from_data`], which stores no
-//! backend, so no owned handle is needed.
+//! backend. The backend is taken as `&B`: results are built with
+//! [`DenseTensor::from_data`], which stores no backend, so no owned handle is
+//! needed.
 //!
 //! The dense operation surface is gated by
 //! [`OpsFor<DenseStorage<T>>`](ariadnetor_tensor::OpsFor): a backend that has not

@@ -88,9 +88,8 @@ where
 /// usable factor. The checks run before the optional `canonicalize` +
 /// `truncate` finishing pass, so `Ok` certifies the state as assembled,
 /// not the finishing pass's output (see [`ApplyError::NonFinite`] for
-/// the exact contract). Only
-/// `ApplyMethod::SuccessiveRandomized` performs them; the other methods
-/// never return `Err`.
+/// the exact contract). Only `ApplyMethod::SuccessiveRandomized` performs
+/// them; the other methods never return `Err`.
 pub fn apply_with_method<T, St, L, B>(
     backend: &B,
     op: &Mpo<St, L>,

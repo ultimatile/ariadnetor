@@ -130,7 +130,7 @@ fn main() {
     eprintln!(
         "\nWithin each min(m,n) block, compare ratio(P/S) across rows.\n\
          If ratio tracks cbrt_work (rows within a block disagree), the\n\
-         cbrt(m*n*min(m,n)) proxy par_for_* use fits.\n\
+         cbrt(m*n*min(m,n)) proxy par_for_{{svd,qr,lq}} use fits.\n\
          If ratio tracks min(m,n) (rows within a block agree), min(m,n)\n\
          would key the threshold better."
     );
