@@ -261,11 +261,10 @@ pub enum DmrgSweepError {
 /// The trait dispatches the local solve and S-absorb to the
 /// storage-specific implementations.
 ///
-/// The driver is host-pinned in this stage: the local solve, the
-/// S-absorb, and the post-sweep `braket` / `norm` all route their
-/// backend-dependent work through the [`Host`] substrate
-/// (`Host::shared()`), so callers supply host-resident MPS / MPO / env
-/// state. Generic non-host-backend DMRG is a separate, later track.
+/// The driver is host-pinned: the local solve, the S-absorb, and the
+/// post-sweep `braket` / `norm` all route their backend-dependent work
+/// through the [`Host`] substrate (`Host::shared()`), so callers supply
+/// host-resident MPS / MPO / env state.
 ///
 /// See the module-level rustdoc for the canonical-form contract on
 /// the input MPS and for the convergence criterion.
@@ -333,8 +332,8 @@ where
         }
     }
 
-    // DMRG is host-pinned in the CPU-only Stage B scope; the whole sweep
-    // boundary runs on the host substrate.
+    // DMRG is host-pinned; the whole sweep boundary runs on the host
+    // substrate.
     let backend = Host::shared();
     let mut sweeps: Vec<DmrgSweepRecord<T::Real>> = Vec::with_capacity(params.max_sweeps);
     let mut last_energy: Option<T::Real> = None;

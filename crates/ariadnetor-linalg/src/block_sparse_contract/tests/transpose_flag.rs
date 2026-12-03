@@ -9,7 +9,8 @@
 //! * Config A — non-prefix contracted axes (`axes=[1,0]` for lhs,
 //!   `axes=[2,1]` for rhs). Forces the physical-transpose path
 //!   (`trans_flag=false`, `needs_physical=true`). Catches `&&`→`||`
-//!   on the whole `lhs_trans_flag` / `rhs_trans_flag` expression and
+//!   on either `&&` of `compute_lhs_trans_flag` /
+//!   `compute_rhs_trans_flag` and
 //!   `delete !` on the `!*_trans_flag` operand of `*_needs_physical_t`.
 //!
 //! * Config B — natural prefix axes (`axes=[0,1]` for lhs,

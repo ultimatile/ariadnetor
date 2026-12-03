@@ -7,9 +7,8 @@
 //! back to a hardcoded `Host`. Results are checked against an independent
 //! `NativeBackend` run for numerical agreement.
 //!
-//! Tensors no longer carry a backend, so the former "the tensor's own backend
-//! is never consulted" half of the invariant is structurally unviolable and is
-//! dropped. For the allocation-only ops (`permute`, `fuse`, `diagonal_scale`)
+//! Tensors carry no backend, so there is no tensor-owned backend a twin could
+//! consult instead of its argument. For the allocation-only ops (`permute`, `fuse`, `diagonal_scale`)
 //! the backend drives no observable kernel, so only numerical correctness is
 //! checked. A dedicated negative test exercises the release-active layout-order
 //! check by fabricating a tensor whose layout disagrees with the supplied
@@ -431,10 +430,9 @@ fn contract_rejects_notation_arity_mismatch() {
 #[test]
 fn contract_free_output_reorder_matches_tensordot_then_permute() {
     // The dispatched `contract` reorders the natural tensordot output legs into
-    // the notation's requested order. In production this path is only reached
-    // once the MPS / DMRG bodies merge (#302); validate it here against the
-    // explicit composition it is defined to equal — a natural-order tensordot
-    // followed by `permute_block_sparse`.
+    // the notation's requested order. Validate it against the explicit
+    // composition it is defined to equal — a natural-order tensordot followed
+    // by `permute_block_sparse`.
     let host = NativeBackend::new();
     let t1 = rank2();
     let t2 = rank2();

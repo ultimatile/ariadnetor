@@ -307,7 +307,7 @@ pub enum ApplyMethod {
     ///
     /// # Errors
     ///
-    /// The only method whose dispatch can currently return an error:
+    /// The only method whose dispatch can return an error:
     /// [`ApplyError::NonFinite`], in both adaptive and fixed mode, when
     /// a non-finite element reaches a result boundary or when a sketch
     /// panel whose column norm overflows the real type degenerates the
@@ -355,11 +355,11 @@ pub enum ApplyError {
     /// so an `Ok` state contains only finite elements. A poisoned state
     /// must not flow on as a normal result, where it would silently
     /// corrupt every downstream computation. Only entry points that
-    /// perform the scan can report this error — currently the
-    /// SRC-based ones alone (`ApplyMethod::SuccessiveRandomized`, the
+    /// perform the scan can report this error — the SRC-based ones
+    /// alone (`ApplyMethod::SuccessiveRandomized`, the
     /// linear-combination apply, and the SRC rounding, which all run
     /// the same sweep); the other apply methods return a poisoned
-    /// state as `Ok`, as they always have.
+    /// state as `Ok`.
     ///
     /// The scan runs before the optional finishing pass, so it does not
     /// cover non-finite values arising only inside a requested

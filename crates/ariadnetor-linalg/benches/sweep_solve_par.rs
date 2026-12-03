@@ -2,9 +2,9 @@
 //! comparing `ExecPolicy::Sequential` and `ExecPolicy::Parallel(0)`.
 //!
 //! Goal: find the matrix size at which parallel `solve` starts to beat
-//! sequential. The crossover is the threshold to use for per-call
-//! `ExecPolicy` dispatch in `ariadnetor-native` (currently `usize::MAX` on
-//! laptop — unmeasured per ADR-0008).
+//! sequential. The crossover calibrates `ThresholdTable::solve` in
+//! `ariadnetor-native`'s `performance` module, which
+//! `NativeBackend::par_for_solve` consults for automatic dispatch.
 //!
 //! Each measurement uses `expert::solve(.., nrow_a=1, ..)` with a
 //! caller-provided `ExecPolicy`. Global parallelism state is not

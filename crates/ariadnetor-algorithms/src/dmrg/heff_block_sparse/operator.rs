@@ -47,9 +47,8 @@ where
     /// `Vec` on every Lanczos / ARPACK iteration.
     pub(super) block_coords: Vec<BlockCoord>,
     /// Host substrate handle; the matvec body's contractions dispatch
-    /// through it. The whole DMRG path is host-pinned in the CPU-only
-    /// Stage B scope, so this is a concrete `Arc<Host>` rather than an
-    /// erased call-site backend.
+    /// through it. The whole DMRG path is host-pinned, so this is a
+    /// concrete `Arc<Host>` rather than an erased call-site backend.
     backend: Arc<Host>,
     psi_flux: S,
     dim: usize,

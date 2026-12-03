@@ -376,7 +376,7 @@ fn arpack_error_from_arpack_preserves_variant_and_display() {
         },
     );
     // `info = 3` must reach `NoShiftsApplied` with its counters intact,
-    // not collapse into the `InvalidParam` catch-all (the bug in #327).
+    // not collapse into the `InvalidParam` catch-all.
     // The asserted Display substring carries a counter value so a silent
     // counter drop would also be caught.
     assert_round_trip(

@@ -80,9 +80,8 @@ pub enum FullStepError {
 /// `Self`), so the storage / layout taxa are the chain's own via
 /// [`MpsOps::Storage`] / [`MpsOps::Layout`]. The env subsystem shares that
 /// storage flavor; the sweep driver binds [`ariadnetor_mps::BraketEnvOps`] on
-/// the matching [`BraketEnvs`] chain at its call site, so the
-/// storage-coincidence the former layout-keyed super-bound expressed is
-/// now carried by the two chains sharing `(St, L)`.
+/// the matching [`BraketEnvs`] chain at its call site, and the two chains
+/// share `(St, L)`.
 pub trait DmrgOps<T: Scalar>: MpsOps<T> {
     /// Build local `H_eff`, drive the local eigensolver, project the
     /// `T::Real` diagnostics, and absorb `S` — fused into one step
@@ -92,7 +91,6 @@ pub trait DmrgOps<T: Scalar>: MpsOps<T> {
     ///
     /// Host-pinned: the explicit-backend scaling path runs on
     /// [`Host::shared`], so the method takes no backend at the call site.
-    /// DMRG is host-pinned in the CPU-only Stage B scope.
     fn full_step_k(
         &self,
         envs: &BraketEnvs<<Self as MpsOps<T>>::Storage, <Self as MpsOps<T>>::Layout>,

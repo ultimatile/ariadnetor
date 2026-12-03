@@ -7,12 +7,10 @@
 //! back to a hardcoded `Host`. Results are checked against an independent
 //! `NativeBackend` run for numerical agreement.
 //!
-//! Tensors no longer carry a backend, so the former "the tensor's own backend
-//! is never consulted" half of the invariant is structurally unviolable and is
-//! dropped. For the allocation-only ops (`trace`, `diag`, `diagonal_scale`)
-//! the backend drives no observable kernel, so only numerical correctness is
-//! checked; the behaviorally-distinct routing proof is the Stage C
-//! pluggability litmus.
+//! Tensors carry no backend, so there is no tensor-owned backend a twin could
+//! consult instead of its argument. For the allocation-only ops (`trace`,
+//! `diag`, `diagonal_scale`) the backend drives no observable kernel, so only
+//! numerical correctness is checked.
 
 use ariadnetor_core::backend::ExecPolicy;
 use ariadnetor_native::NativeBackend;
@@ -342,8 +340,7 @@ fn expm_routes_to_passed_backend() {
 }
 
 // --- Allocation-only ops: the backend drives no observable kernel, so only
-// numerical correctness is checked here; the behaviorally-distinct routing
-// proof is the Stage C pluggability litmus. ---
+// numerical correctness is checked here. ---
 
 #[test]
 fn trace_matches_host() {

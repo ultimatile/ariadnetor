@@ -41,9 +41,8 @@ where
 ///
 /// Computes the same state as
 /// `apply_with_method(backend, op, psi, params, ApplyMethod::default())`,
-/// but stays infallible: the current default method has no failure path,
-/// so there is no error to surface. Should the default ever change to a
-/// fallible method, this signature changes with it.
+/// but stays infallible: the default method has no failure path, so there
+/// is no error to surface.
 pub fn apply<T, St, L, B>(
     backend: &B,
     op: &Mpo<St, L>,
@@ -89,7 +88,7 @@ where
 /// usable factor. The checks run before the optional `canonicalize` +
 /// `truncate` finishing pass, so `Ok` certifies the state as assembled,
 /// not the finishing pass's output (see [`ApplyError::NonFinite`] for
-/// the exact contract). Currently only
+/// the exact contract). Only
 /// `ApplyMethod::SuccessiveRandomized` performs them; the other methods
 /// have no failure path and always return `Ok`.
 pub fn apply_with_method<T, St, L, B>(

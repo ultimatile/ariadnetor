@@ -5,9 +5,7 @@
 //!
 //! Type dispatch is sealed to `f32` / `f64` / `Complex<f32>` /
 //! `Complex<f64>`. The `nev = 1` choice is inherited from the
-//! `arpack-rs` `smallest_eigenpair_*` entry points; multi-eigenvalue
-//! extraction is tracked as future work and will land as a separate
-//! entry point once `arpack-rs` exposes a `nev > 1` API.
+//! `arpack-rs` `smallest_eigenpair_*` entry points.
 //!
 //! The matvec adapter copies the read-side slice into a fresh `Dense`
 //! per call, applies the operator, and copies the result back into the

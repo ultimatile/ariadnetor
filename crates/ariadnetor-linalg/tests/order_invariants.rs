@@ -17,8 +17,7 @@ use num_complex::Complex;
 
 /// Wrap a `DenseTensorData<T>` into the user-facing `DenseTensor<T>`
 /// for feeding into the linalg host-ext methods. Preserves the order tag
-/// so the order-normalization branches inside the linalg op are exercised
-/// the same way as before the API migration.
+/// so the order-normalization branches inside the linalg op are exercised.
 fn wrap<T: Clone>(d: DenseTensorData<T>) -> DenseTensor<T> {
     DenseTensor::from_data(d)
 }

@@ -164,8 +164,8 @@ fn bsp_heff_step_error_paths_empty_psi_template() {
 
     let mps = ariadnetor_mps::Mps::from_sites(vec![mps0, mps1]);
 
-    // Minimal MPO with dim-1 / single-sector edge bonds satisfying
-    // the Phase 6.1 boundary contract. Identity propagator on the
+    // Minimal MPO with dim-1 / single-sector edge bonds, as
+    // `BraketEnvs::build` requires. Identity propagator on the
     // single phys sector.
     let mut w0 = BlockSparseTensor::<f64, U1Sector>::zeros(
         legs([

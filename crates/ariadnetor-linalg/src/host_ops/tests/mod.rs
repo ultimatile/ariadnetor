@@ -1,14 +1,12 @@
 //! Tests for the Host-defaulting method surface.
 //!
 //! Equivalence: each method must match its `*_with_backend` twin run on the
-//! Host substrate. Tensors no longer carry a backend, so the former
-//! "result carries the shared singleton, not the receiver's instance"
-//! pointer-identity invariant is structurally unviolable and is dropped;
-//! what remains to prove is that the sugar delegates to the right twin with
-//! the right arguments. Each method's output is therefore compared against an
-//! independent `NativeBackend::new()` run of its twin — both dispatch on the
-//! same Host substrate and execution policy, so data-movement ops compare
-//! exactly while FP-reduction (faer-backed) ops compare with tolerance.
+//! Host substrate. Tensors carry no backend, so a result has no backend
+//! identity to check; what there is to prove is that the sugar delegates to
+//! the right twin with the right arguments. Each method's output is therefore
+//! compared against an independent `NativeBackend::new()` run of its twin:
+//! data-movement ops compare exactly while FP-reduction (faer-backed) ops
+//! compare with tolerance.
 //! `eig` / `eigvals` results are compared order-insensitively (the backend
 //! contract promises no eigenvalue ordering), with eigenvectors verified by
 //! residual.

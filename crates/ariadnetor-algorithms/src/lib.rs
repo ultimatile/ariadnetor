@@ -1,5 +1,5 @@
-//! Tensor-network algorithms. Currently provides DMRG with the Krylov
-//! solvers it relies on, and TEBD time evolution.
+//! Tensor-network algorithms: DMRG with the Krylov solvers it relies on,
+//! and TEBD time evolution.
 //!
 //! Builds on [`ariadnetor_tensor`] for tensor operations and [`ariadnetor_mps`] for
 //! MPS / MPO data structures.

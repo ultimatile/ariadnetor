@@ -20,7 +20,7 @@
 //! implements [`LinearOp<T>`] so the local matvec can drive either
 //! Krylov solver in [`crate::krylov`] without materializing `H_eff` as
 //! a dense matrix. The matvec's contractions run on the [`Host`]
-//! substrate (DMRG is host-resident in the CPU-only Stage B scope), so
+//! substrate (DMRG is host-pinned), so
 //! the operator carries no backend and obtains one from [`Host::shared`]
 //! per `apply`.
 

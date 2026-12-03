@@ -25,9 +25,8 @@
 //! (on the storage and layout) are required because the wrapper
 //! defensively clones the input `Mps` before canonicalizing it. Both
 //! concrete chains satisfy `Clone`, so the bound is met for every concrete
-//! chain in the workspace. DMRG is host-pinned in the
-//! CPU-only Stage B scope, so the boundary supplies the [`Host`]
-//! substrate rather than an arbitrary backend.
+//! chain in the workspace. DMRG is host-pinned, so the boundary
+//! supplies the [`Host`] substrate rather than an arbitrary backend.
 //!
 //! # Errors
 //!

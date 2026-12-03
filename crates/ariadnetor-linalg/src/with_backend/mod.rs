@@ -1,7 +1,7 @@
 //! Explicit-backend operation paths for dense tensors.
 //!
-//! Each function here takes the backend at the call site and never consults a
-//! tensor's own backend — tensors no longer carry one. The backend is taken as
+//! Each function here takes the backend at the call site; tensors carry no
+//! backend. The backend is taken as
 //! `&B`: results are built with [`DenseTensor::from_data`], which stores no
 //! backend, so no owned handle is needed.
 //!

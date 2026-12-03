@@ -1,8 +1,7 @@
 //! Explicit-backend operation paths for block-sparse tensors.
 //!
 //! Call-site-backend counterparts for block-sparse operations: the backend is
-//! supplied as `&B` and the tensor's own backend is never consulted (tensors
-//! no longer carry one).
+//! supplied as `&B` (tensors carry no backend).
 //!
 //! Block-sparse kernels read the per-sector packed buffer under the backend's
 //! preferred order and have no internal reorder step. The layout-order

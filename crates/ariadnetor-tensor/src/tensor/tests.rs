@@ -95,8 +95,7 @@ fn norm_matches_frobenius_definition() {
 
 #[test]
 fn norm_stays_finite_on_extreme_f32_magnitudes() {
-    // Regression for https://github.com/ultimatile/ariadnetor/issues/189:
-    // the public `.norm()` must reach the overflow-safe kernel. The naive
+    // The public `.norm()` must reach the overflow-safe kernel. The naive
     // `sqrt(Σ |x|²)` returned inf here (1e20² overflows f32); exact-value
     // accuracy is covered by the kernel's own unit tests, so this only
     // confirms the delegation stays on the finite path.
