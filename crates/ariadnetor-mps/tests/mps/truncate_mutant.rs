@@ -341,7 +341,7 @@ fn test_truncation_error_stays_finite_at_overflow_scale() {
     // is the 2x2 identity and site 1 is 1e200 times the identity, so the state
     // is 1e200 * I with singular values [1e200, 1e200]. Truncating to chi=1
     // discards one 1e200; the swept error folds it scale-safely and stays
-    // finite, where the old sum of squared step errors would square 1e200 to
+    // finite, where a plain sum of squared step errors would square 1e200 to
     // 1e400 and saturate the total to inf.
     let backend = NativeBackend::new();
     let storages = vec![
