@@ -6,15 +6,17 @@
 //! `compute_lhs_trans_flag` / `compute_rhs_trans_flag` and of the two
 //! `*_needs_physical_t` bindings:
 //!
-//! * Config A — non-prefix contracted axes (`axes=[1,0]` for lhs,
-//!   `axes=[2,1]` for rhs). Forces the physical-transpose path
+//! * Config A — contracted axes that are not an ascending prefix on the
+//!   lhs (`axes=[1,0]`) or an ascending suffix on the rhs
+//!   (`axes=[2,1]`). Forces the physical-transpose path
 //!   (`trans_flag=false`, `needs_physical=true`). Catches `&&`→`||`
 //!   on either `&&` of `compute_lhs_trans_flag` and on the second `&&`
 //!   of `compute_rhs_trans_flag`, and `delete !` on the `!*_trans_flag`
 //!   operand of `*_needs_physical_t`.
 //!
-//! * Config B — natural prefix axes (`axes=[0,1]` for lhs,
-//!   `axes=[1,2]` for rhs). Forces the GEMM trans-flag path
+//! * Config B — contracted axes that are an ascending prefix on the lhs
+//!   (`axes=[0,1]`) and an ascending suffix on the rhs (`axes=[1,2]`).
+//!   Forces the GEMM trans-flag path
 //!   (`trans_flag=true`, `needs_physical=false`). Catches `delete !`
 //!   on the `!*_trans_flag` operand (which would add a redundant
 //!   physical permutation under a trans-flag GEMM, producing a wrong
