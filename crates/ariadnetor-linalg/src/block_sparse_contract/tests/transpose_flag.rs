@@ -20,10 +20,12 @@
 //!   physical permutation under a trans-flag GEMM, producing a wrong
 //!   result).
 //!
-//! Config A's non-prefix axes (e.g. `[1, 0]`) make `is_ascending_prefix`
-//! return `false` while `is_ascending_suffix` returns `true` on the
-//! auto-sorted `free_*`, so the second `&&` on the trans-flag expression
-//! is observable and `&&` → `||` flips the result.
+//! On the lhs, Config A's `axes=[1,0]` make `is_ascending_prefix(axes_lhs)`
+//! `false` while `is_ascending_suffix` on the auto-sorted `free_lhs` is
+//! `true`; on the rhs, `axes=[2,1]` make `is_ascending_suffix(axes_rhs)`
+//! `false` while `is_ascending_prefix(free_rhs)` is `true`. Either way the
+//! second `&&` joins a `false` and a `true` operand, so `&&` → `||` flips
+//! the result.
 
 use super::*;
 
