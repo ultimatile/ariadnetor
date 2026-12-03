@@ -19,8 +19,8 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 # Linear algebra
 faer = "0.24"
-strided-perm = { version = "0.15.0", features = ["parallel"] }
-strided-view = "0.8.0"
+strided-perm = { version = "0.17.0", features = ["parallel"] }
+strided-view = "0.17.0"
 threadteam = "0.6.0"
 
 # Memory alignment
@@ -48,7 +48,7 @@ serde = { version = "1", features = ["derive"] }
 # Dev dependencies
 approx = "0.5"
 criterion = { version = "0.8", features = ["html_reports"] }
-rstest = "0.28"
+rstest = "0.29"
 
 [workspace.lints.rust]
 dead_code = "forbid"
