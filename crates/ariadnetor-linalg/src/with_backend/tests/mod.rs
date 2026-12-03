@@ -7,10 +7,9 @@
 //! back to a hardcoded `Host`. Results are checked against an independent
 //! `NativeBackend` run for numerical agreement.
 //!
-//! Tensors carry no backend, so there is no tensor-owned backend a twin could
-//! consult instead of its argument. For the allocation-only ops (`trace`,
-//! `diag`, `diagonal_scale`) the backend drives no observable kernel, so only
-//! numerical correctness is checked.
+//! For the allocation-only ops (`trace`, `diag`, `diagonal_scale`) the
+//! backend drives no observable kernel, so only numerical correctness is
+//! checked.
 
 use ariadnetor_core::backend::ExecPolicy;
 use ariadnetor_native::NativeBackend;

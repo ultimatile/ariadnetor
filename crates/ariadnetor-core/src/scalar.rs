@@ -20,7 +20,7 @@ mod sealed {
 
 /// Scalar type for tensor elements (sealed trait).
 ///
-/// Sealed, so downstream crates cannot add scalar types.
+/// The seal keeps downstream crates from adding scalar types.
 pub trait Scalar:
     sealed::Sealed
     + Clone

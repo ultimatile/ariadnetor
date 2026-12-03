@@ -1,8 +1,8 @@
 //! Rectangular threshold sweep: dense SVD/QR/LQ time vs `(m, n)` shape,
 //! comparing `ExecPolicy::Sequential` and `ExecPolicy::Parallel(0)`.
 //!
-//! Goal: check the work proxy `NativeBackend::par_for_{svd, qr, lq}` key
-//! their threshold on against the alternative:
+//! Goal: compare the work proxy that `NativeBackend::par_for_{svd, qr, lq}`
+//! key their threshold on with an alternative:
 //!
 //! - `cbrt(m * n * min(m, n))` — the proxy those methods use; scales with
 //!   aspect ratio

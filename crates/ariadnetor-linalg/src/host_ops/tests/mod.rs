@@ -1,10 +1,9 @@
 //! Tests for the Host-defaulting method surface.
 //!
 //! Equivalence: each method must match its `*_with_backend` twin run on the
-//! Host substrate. Tensors carry no backend, so a result has no backend
-//! identity to check; what there is to prove is that the sugar delegates to
-//! the right twin with the right arguments. Each method's output is therefore
-//! compared against an independent `NativeBackend::new()` run of its twin:
+//! Host substrate: the sugar must delegate to the right twin with the right
+//! arguments. Each method's output is therefore compared against an
+//! independent `NativeBackend::new()` run of its twin:
 //! data-movement ops compare exactly while FP-reduction (faer-backed) ops
 //! compare with tolerance.
 //! `eig` / `eigvals` results are compared order-insensitively (the backend

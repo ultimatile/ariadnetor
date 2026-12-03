@@ -41,8 +41,8 @@ where
 ///
 /// Computes the same state as
 /// `apply_with_method(backend, op, psi, params, ApplyMethod::default())`,
-/// but stays infallible: the default method has no failure path, so there
-/// is no error to surface.
+/// but returns the state directly: the default method never returns an
+/// error, so there is none to surface.
 pub fn apply<T, St, L, B>(
     backend: &B,
     op: &Mpo<St, L>,
@@ -90,7 +90,7 @@ where
 /// not the finishing pass's output (see [`ApplyError::NonFinite`] for
 /// the exact contract). Only
 /// `ApplyMethod::SuccessiveRandomized` performs them; the other methods
-/// have no failure path and always return `Ok`.
+/// never return `Err`.
 pub fn apply_with_method<T, St, L, B>(
     backend: &B,
     op: &Mpo<St, L>,

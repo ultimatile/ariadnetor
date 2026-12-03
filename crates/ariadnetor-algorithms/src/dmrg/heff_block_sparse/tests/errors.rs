@@ -135,9 +135,9 @@ fn bsp_heff_step_error_paths_empty_psi_template() {
     // blocks; envs.build would still succeed because boundary
     // helpers only require dim-1 / single-sector edge bonds, but
     // the derived psi_flux = identity + U1(2) = U1(2) cannot be
-    // satisfied on a `(0,1)`-everywhere outer-axis lattice. Pre-
-    // guard, this triggers the Lanczos panic. With the guard, it
-    // surfaces as `QnMismatch { field: "psi_template", .. }`.
+    // satisfied on a `(0,1)`-everywhere outer-axis lattice. The
+    // psi-template check surfaces this as
+    // `QnMismatch { field: "psi_template", .. }` before Lanczos runs.
     let phys = vec![(U1Sector(0), 1)];
     let trivial = vec![(U1Sector(0), 1)];
     let charged_right = vec![(U1Sector(2), 1)];
