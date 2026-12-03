@@ -25,7 +25,10 @@
 //! `true`; on the rhs, `axes=[2,1]` make `is_ascending_suffix(axes_rhs)`
 //! `false` while `is_ascending_prefix(free_rhs)` is `true`. Either way the
 //! second `&&` joins a `false` and a `true` operand, so `&&` → `||` flips
-//! the result.
+//! the result. The first `&&` follows `!*_is_id`, which is `true` on both
+//! sides: on the lhs it joins a `true` and a `false` operand, so its
+//! mutation flips the result too; on the rhs both of its operands are
+//! `true`, so Config A cannot observe that mutation.
 
 use super::*;
 

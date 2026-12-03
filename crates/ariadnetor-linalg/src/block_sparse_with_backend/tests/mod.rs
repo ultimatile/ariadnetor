@@ -431,7 +431,7 @@ fn contract_free_output_reorder_matches_tensordot_then_permute() {
     // The dispatched `contract` reorders the natural tensordot output legs into
     // the notation's requested order. Validate it against the explicit
     // composition it is defined to equal — a natural-order tensordot followed
-    // by `permute_block_sparse`.
+    // by `permute_block_sparse_with_backend`.
     let host = NativeBackend::new();
     let t1 = rank2();
     let t2 = rank2();

@@ -358,8 +358,8 @@ pub enum ApplyError {
     /// perform the scan can report this error — the SRC-based ones
     /// alone (`ApplyMethod::SuccessiveRandomized`, the
     /// linear-combination apply, and the SRC rounding, which all run
-    /// the same sweep); the other apply methods return a poisoned
-    /// state as `Ok`.
+    /// the same sweep). The other apply methods do not scan, so a
+    /// poisoned state they return comes back as `Ok`.
     ///
     /// The scan runs before the optional finishing pass, so it does not
     /// cover non-finite values arising only inside a requested
