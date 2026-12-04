@@ -122,8 +122,8 @@ pub enum DmrgHeffError {
         /// Human-readable summary of the offending vs expected layout order.
         detail: String,
     },
-    /// An underlying `ariadnetor` linalg call (currently the truncated
-    /// SVD) failed. The matvec body itself is shape-validated up
+    /// The truncated SVD that splits the optimized two-site block
+    /// failed. The matvec body itself is shape-validated up
     /// front and never reaches this branch.
     #[error("linalg failure during two-site DMRG step")]
     Contract(#[from] LinalgError),

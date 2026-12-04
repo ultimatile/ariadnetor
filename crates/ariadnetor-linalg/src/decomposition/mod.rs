@@ -269,7 +269,10 @@ pub(crate) fn trunc_svd_with_policy_dense<T: Scalar>(
     let vt_raw = vt_full.data();
 
     let (u_trunc, vt_trunc) = match order {
-        // TODO: untested -- no RowMajor backend exists yet
+        // TODO: this arm panics via `todo!`; the commented sketch below
+        // is untested. The arm is reachable only when `preferred_order()`
+        // is RowMajor, the backend's SVD accepts row-major descriptors,
+        // and truncation drops at least one singular value.
         //
         // U row-major [m, k_full] -> [m, chi]: copy first chi elements per row
         // let mut u_t = vec![T::zero(); m * chi];

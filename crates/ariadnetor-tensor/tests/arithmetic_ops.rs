@@ -278,6 +278,3 @@ fn test_dense_data_mul_column_major_flat() {
     let product = &tensor * 2.0;
     assert_eq!(product.data(), &[2.0, 6.0, 4.0, 8.0]);
 }
-
-// Tensor-level tests (scale, linear_combine, etc.) are in ariadnetor/tests/
-// since Tensor is now defined in the ariadnetor crate.

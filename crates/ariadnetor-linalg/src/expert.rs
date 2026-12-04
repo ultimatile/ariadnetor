@@ -69,9 +69,8 @@ pub fn permute<T: Scalar, B: OpsFor<DenseStorage<T>>>(
 /// not a scope-wide thread budget — `Sequential` does not force the whole
 /// contraction sequential.
 ///
-/// The backend is supplied at the call site and neither operand's own backend
-/// is consulted. Output is returned in `backend.preferred_order()`, consistent
-/// with the decomposition functions.
+/// The backend is supplied at the call site. Output is returned in
+/// `backend.preferred_order()`, consistent with the decomposition functions.
 ///
 /// Dispatches over the tensor type via [`LinalgContract`], so one bare name serves both
 /// Dense and BlockSparse — the policy-explicit counterpart of [`crate::contract`].
@@ -95,8 +94,7 @@ where
 ///
 /// Expert-layer counterpart of [`crate::solve_with_backend`]; that entry point
 /// consults `backend.par_for_solve`, while this one takes `policy` directly.
-/// The backend is supplied at the call site and neither operand's own backend
-/// is consulted.
+/// The backend is supplied at the call site.
 pub fn solve<T: Scalar, B: OpsFor<DenseStorage<T>>>(
     backend: &B,
     a: &DenseTensor<T>,
@@ -113,8 +111,7 @@ pub fn solve<T: Scalar, B: OpsFor<DenseStorage<T>>>(
 ///
 /// Expert-layer counterpart of [`crate::eigh_with_backend`]; that entry point
 /// consults `backend.par_for_eigh`, while this one takes `policy` directly.
-/// The backend is supplied at the call site and the tensor's own backend is
-/// never consulted.
+/// The backend is supplied at the call site.
 pub fn eigh<T: Scalar, B: OpsFor<DenseStorage<T>>>(
     backend: &B,
     tensor: &DenseTensor<T>,
@@ -148,8 +145,7 @@ pub fn tridiag_eigh<T: Scalar<Real = T>, B: OpsFor<DenseStorage<T>>>(
 ///
 /// Expert-layer counterpart of [`crate::eig_with_backend`]; that entry point
 /// consults `backend.par_for_eig`, while this one takes `policy` directly. The
-/// backend is supplied at the call site and the tensor's own backend is never
-/// consulted.
+/// backend is supplied at the call site.
 pub fn eig<T: Scalar, B: OpsFor<DenseStorage<T>>>(
     backend: &B,
     tensor: &DenseTensor<T>,

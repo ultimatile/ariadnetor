@@ -1,18 +1,19 @@
 //! Rectangular threshold sweep: dense SVD/QR/LQ time vs `(m, n)` shape,
 //! comparing `ExecPolicy::Sequential` and `ExecPolicy::Parallel(0)`.
 //!
-//! Goal: collect calibration data for choosing between two candidate
-//! work proxies:
+//! Goal: compare the work proxy that `NativeBackend::par_for_{svd, qr, lq}`
+//! key their threshold on with an alternative:
 //!
-//! - `min(m, n)` — the current proxy used by `par_for_{svd, qr, lq}`
-//! - `cbrt(m * n * min(m, n))` — scales with aspect ratio
+//! - `cbrt(m * n * min(m, n))` — the proxy those methods use; scales with
+//!   aspect ratio
+//! - `min(m, n)` — ignores aspect ratio
 //!
-//! On square inputs the two candidates agree (both equal `n`), so
+//! On square inputs the two agree (both equal `n`), so
 //! `sweep_decomp_par.rs` cannot tell them apart. On rectangular inputs
 //! they diverge: e.g. `(m, n) = (512, 64)` gives `min = 64` but
 //! `cbrt_work ≈ 128`. If the Sequential-vs-Parallel crossover at fixed
-//! `min(m, n)` is stable across aspect ratios, the current proxy is
-//! adequate; if it tracks `cbrt_work`, sub-issue D should switch.
+//! `min(m, n)` tracks `cbrt_work` across aspect ratios, the proxy fits;
+//! if it is stable, `min(m, n)` would key the threshold better.
 //!
 //! Only tall grids (`m >= n`) are measured here — this is sufficient to
 //! distinguish the proxies. `eigh` and `eig` are skipped because they
@@ -100,7 +101,7 @@ fn main() {
     let backend = NativeBackend::new();
     // Tall grid: (m, n) with m >= n. Each n-block spans aspect ratios
     // {1, 2, 4, 8} so rows within a block share min(m,n) but vary in
-    // cbrt_work — the comparison axis for sub-issue D.
+    // cbrt_work — the axis on which the two proxies differ.
     let grid: &[(usize, usize)] = &[
         (64, 64),
         (128, 64),
@@ -128,9 +129,9 @@ fn main() {
 
     eprintln!(
         "\nWithin each min(m,n) block, compare ratio(P/S) across rows.\n\
-         If ratio tracks cbrt_work (rows within a block disagree), sub-issue D\n\
-         should switch par_for_* to the cbrt(m*n*min(m,n)) proxy.\n\
-         If ratio tracks min(m,n) (rows within a block agree), the current\n\
-         proxy is adequate and only the threshold value needs calibration."
+         If ratio tracks cbrt_work (rows within a block disagree), the\n\
+         cbrt(m*n*min(m,n)) proxy par_for_{{svd,qr,lq}} use fits.\n\
+         If ratio tracks min(m,n) (rows within a block agree), min(m,n)\n\
+         would key the threshold better."
     );
 }

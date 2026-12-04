@@ -1,15 +1,14 @@
-//! Krylov-subspace eigensolvers.
+//! Krylov-subspace eigensolvers for the smallest eigenvalue and
+//! corresponding eigenvector of a Hermitian linear operator, the problem
+//! DMRG's local effective Hamiltonian poses.
 //!
-//! Currently exposes a single entry point, [`lanczos_smallest`],
-//! which finds the smallest eigenvalue and corresponding eigenvector of
-//! a Hermitian linear operator using the Lanczos iteration with full
-//! reorthogonalization. The operator is supplied through the
-//! [`LinearOp`] trait, which is the only contract callers need to
-//! implement.
+//! - [`lanczos_smallest`] runs the Lanczos iteration with full
+//!   reorthogonalization.
+//! - `arpack_smallest`, behind the `arpack` feature, delegates the
+//!   iteration to ARPACK-NG.
 //!
-//! Additional solvers (Arnoldi, LOBPCG, deflation/restart variants) are
-//! deferred. The current scope is what DMRG's local effective-Hamiltonian
-//! problem requires.
+//! The operator is supplied through the [`LinearOp`] trait, which is the
+//! only contract callers need to implement.
 
 mod lanczos;
 mod lanczos_kernels;

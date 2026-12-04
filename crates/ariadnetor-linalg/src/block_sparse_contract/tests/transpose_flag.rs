@@ -2,27 +2,35 @@
 //! `lhs_needs_physical_t` / `rhs_needs_physical_t` decision logic in
 //! `contract_to_tensor`.
 //!
-//! Two axis configurations per side cover all observable mutations of
+//! Two axis configurations per side catch the following mutations of
 //! `compute_lhs_trans_flag` / `compute_rhs_trans_flag` and of the two
 //! `*_needs_physical_t` bindings:
 //!
-//! * Config A — non-prefix contracted axes (`axes=[1,0]` for lhs,
-//!   `axes=[2,1]` for rhs). Forces the physical-transpose path
+//! * Config A — contracted axes that are not an ascending prefix on the
+//!   lhs (`axes=[1,0]`) or an ascending suffix on the rhs
+//!   (`axes=[2,1]`). Forces the physical-transpose path
 //!   (`trans_flag=false`, `needs_physical=true`). Catches `&&`→`||`
-//!   on the whole `lhs_trans_flag` / `rhs_trans_flag` expression and
-//!   `delete !` on the `!*_trans_flag` operand of `*_needs_physical_t`.
+//!   on either `&&` of `compute_lhs_trans_flag` and on the second `&&`
+//!   of `compute_rhs_trans_flag`, and `delete !` on the `!*_trans_flag`
+//!   operand of `*_needs_physical_t`.
 //!
-//! * Config B — natural prefix axes (`axes=[0,1]` for lhs,
-//!   `axes=[1,2]` for rhs). Forces the GEMM trans-flag path
+//! * Config B — contracted axes that are an ascending prefix on the lhs
+//!   (`axes=[0,1]`) and an ascending suffix on the rhs (`axes=[1,2]`).
+//!   Forces the GEMM trans-flag path
 //!   (`trans_flag=true`, `needs_physical=false`). Catches `delete !`
 //!   on the `!*_trans_flag` operand (which would add a redundant
 //!   physical permutation under a trans-flag GEMM, producing a wrong
 //!   result).
 //!
-//! Config A's non-prefix axes (e.g. `[1, 0]`) make `is_ascending_prefix`
-//! return `false` while `is_ascending_suffix` returns `true` on the
-//! auto-sorted `free_*`, so the second `&&` on the trans-flag expression
-//! is observable and `&&` → `||` flips the result.
+//! On the lhs, Config A's `axes=[1,0]` make `is_ascending_prefix(axes_lhs)`
+//! `false` while `is_ascending_suffix` on the auto-sorted `free_lhs` is
+//! `true`; on the rhs, `axes=[2,1]` make `is_ascending_suffix(axes_rhs)`
+//! `false` while `is_ascending_prefix(free_rhs)` is `true`. Either way the
+//! second `&&` joins a `false` and a `true` operand, so `&&` → `||` flips
+//! the result. The first `&&` follows `!*_is_id`, which is `true` on both
+//! sides: on the lhs it joins a `true` and a `false` operand, so its
+//! mutation flips the result too; on the rhs both of its operands are
+//! `true`, so Config A cannot observe that mutation.
 
 use super::*;
 

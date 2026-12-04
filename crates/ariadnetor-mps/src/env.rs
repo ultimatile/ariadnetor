@@ -141,10 +141,9 @@ mod sealed {
 /// metadata; the Dense implementation ignores the site arguments and
 /// returns a constant 1×1×1 tensor.
 ///
-/// Every operation runs on the [`Host`] substrate — DMRG is host-resident
-/// in the CPU-only Stage B scope — so the concrete impls obtain the
-/// backend from [`Host::shared`] rather than receiving one through the
-/// call site.
+/// Every operation runs on the [`Host`] substrate, so the concrete impls
+/// obtain the backend from [`Host::shared`] rather than receiving one
+/// through the call site.
 pub trait BraketEnvOps<T: Scalar>: sealed::Sealed {
     /// Layout type paired with this env chain.
     type Layout: TensorLayout;

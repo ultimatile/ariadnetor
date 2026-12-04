@@ -13,9 +13,7 @@ use crate::error::LinalgError;
 /// tensor by construction, so a mismatch can occur at run time and would
 /// silently reinterpret the
 /// per-sector packed buffer. The check is therefore release-active and returns
-/// a [`LinalgError`] rather than a debug assertion. This is the same invariant
-/// relocation the backend-unbundling Stage B applies to every block-sparse
-/// operation entry point.
+/// a [`LinalgError`] rather than a debug assertion.
 pub(crate) fn check_bsp_data_layout_order_matches<T, S>(
     data: &BlockSparseTensorData<T, S>,
     backend: &impl ComputeBackend,

@@ -20,7 +20,8 @@
 //! 2. **Contract** through the env / W tensors using
 //!    [`ariadnetor_linalg::tensordot`] in four steps. The
 //!    axis convention mirrors `ariadnetor_mps::inner::braket_bsp` and
-//!    the Phase 6.1 `extend_*_step` kernels; the natural output
+//!    the block-sparse `BraketEnvOps::extend_left_step` /
+//!    `extend_right_step` impls; the natural output
 //!    order `lhs_free | rhs_free` ends in
 //!    `[chi_l, d_i, d_{i+1}, chi_r]`, matching the input shape with
 //!    no axis swap.

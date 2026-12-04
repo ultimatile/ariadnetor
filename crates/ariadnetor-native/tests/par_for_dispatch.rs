@@ -72,7 +72,7 @@ fn par_for_qr_uses_cbrt_proxy() {
     assert_eq!(b.par_for_qr(10, 10), ExecPolicy::Parallel(0));
     // Tall matrix with large total work flips Parallel even though min < 10:
     // cbrt(1000 * 9 * 9) = cbrt(81000) ≈ 43.2 → 43 ≥ 10 → Parallel.
-    // Contrasts with the old min(m,n) proxy, which would stay Sequential here.
+    // A min(m,n) proxy (9 < 10) would stay Sequential here.
     assert_eq!(b.par_for_qr(1000, 9), ExecPolicy::Parallel(0));
 }
 

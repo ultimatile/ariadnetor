@@ -472,15 +472,15 @@ fn test_gemm_c32_colmajor() {
     assert!((c[0].im - 32.0).abs() < 1e-3);
 }
 
-// --- Transpose × layout contract (issue #103) ---
+// --- Transpose × layout contract ---
 //
 // GEMM computes C[m×n] = op(A)[m×k] * op(B)[k×n], where `trans_X` means the
 // stored buffer holds the transpose of `op(X)` and `order` sets each buffer's
 // memory layout. The result must be independent of layout and correct for
 // every transpose-flag combination. The tests below check all 8 combinations
 // of (trans_a, trans_b, order) against a naive triple-loop reference, for each
-// scalar kernel — the transpose-dimension fix was duplicated across all four,
-// so each is covered independently.
+// scalar kernel — each of the four carries its own transpose-dimension
+// handling, so each is covered independently.
 
 /// Flat offset of logical element `(i, j)` in a `rows`×`cols` matrix laid out per `order`.
 fn layout_index(i: usize, j: usize, rows: usize, cols: usize, order: MemoryOrder) -> usize {
@@ -532,8 +532,8 @@ fn check_gemm_combination<T: Scalar>(
     mk: fn(f64) -> T,
 ) {
     // All dimensions distinct: m != k and n != k make the column-major
-    // transposed paths dimension-sensitive, so a regression of the transpose-
-    // dimension fix is caught. A square example would make the two dimension
+    // transposed paths dimension-sensitive, so a swapped dimension in a
+    // transposed path is caught. A square example would make the two dimension
     // orderings identical and silently hide such a bug.
     let (m, n, k) = (2usize, 4usize, 3usize);
 

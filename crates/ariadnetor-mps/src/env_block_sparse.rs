@@ -17,9 +17,8 @@
 //! MPO-charge-connected cross-sector `bra` / `ket` pair (a legitimate
 //! non-zero overlap), exactly as `braket` does. A pair whose edges do
 //! NOT fuse — a genuinely orthogonal, zero overlap — is rejected here as
-//! `MalformedEdgeBond` rather than producing a zero environment (which
-//! is what `braket` returns); that zero-environment case is the current
-//! limitation, tracked separately.
+//! `MalformedEdgeBond` rather than producing a zero environment. This
+//! is a limitation: `braket` returns zero for the same pair.
 
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::{LinalgError, permute_block_sparse_with_backend, tensordot};

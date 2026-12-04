@@ -20,7 +20,9 @@ mod sealed {
 
 /// Scalar type for tensor elements (sealed trait).
 ///
-/// See ADR-0003 for the design rationale (E0592 avoidance via sealed pattern).
+/// Sealed: like its `DispatchScalar` supertrait, it admits only the four
+/// types `ScalarKernels` has a method for (`f32`, `f64`, `Complex<f32>`,
+/// `Complex<f64>`).
 pub trait Scalar:
     sealed::Sealed
     + Clone

@@ -177,6 +177,3 @@ fn test_normalize_f32_subnormal_stays_finite() {
     assert_eq!(data[0], 1.0f32);
     assert!((tensor.norm() - 1.0).abs() < 1e-6);
 }
-
-// Tensor-level norm/normalize tests are in ariadnetor/tests/
-// since Tensor is now defined in the ariadnetor crate.

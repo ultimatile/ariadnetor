@@ -2,14 +2,13 @@
 //! comparing `ExecPolicy::Sequential` and `ExecPolicy::Parallel(0)`.
 //!
 //! Goal: find the matrix size at which parallel GEMM starts to beat
-//! sequential. The crossover is the threshold to use for per-call
-//! `ExecPolicy` dispatch in `ariadnetor-native` (currently `usize::MAX` on
-//! laptop — unmeasured per ADR-0008).
+//! sequential. The crossover calibrates `ThresholdTable::gemm` in
+//! `ariadnetor-native`'s `performance` module, which
+//! `NativeBackend::par_for_gemm` consults for automatic dispatch.
 //!
-//! `ariadnetor_linalg` does not expose a dedicated `gemm_with_policy`. The
-//! linalg-layer entry that probes `par_for_gemm(m, n, k)` is
-//! `expert::contract(.., "ij,jk->ik", ..)`: it calls `backend.gemm`
-//! with a caller-provided `ExecPolicy`. Global parallelism state is not
+//! `ariadnetor_linalg` does not expose a dedicated `gemm_with_policy`.
+//! `expert::contract(.., "ij,jk->ik", ..)` calls `backend.gemm` with a
+//! caller-provided `ExecPolicy`. Global parallelism state is not
 //! consulted by the per-call path and is intentionally not touched here.
 //!
 //! Each size `n` measures the square `(n, n) × (n, n) → (n, n)` GEMM.

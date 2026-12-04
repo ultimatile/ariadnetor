@@ -24,10 +24,9 @@ fn expert_layer_reachable_through_umbrella() {
         .expect("expert::permute via umbrella");
     assert_eq!(tt.shape(), &[3, 2]);
 
-    // `expert::contract` is now layout-generic (`<T, L, B>`); calling it on
-    // `DenseTensor` operands fixes the layout to dense by inference, so the
-    // umbrella-only test exercises it end to end without naming `DenseLayout`
-    // (which the umbrella does not re-export).
+    // `expert::contract` is generic over the tensor type through
+    // `LinalgContract`; `DenseTensor` operands fix that type by inference, so
+    // the umbrella-only test exercises the dense path end to end.
     let prod = ariadnetor::expert::contract(&backend, &t, &tt, "ab,bc->ac", ExecPolicy::Sequential)
         .expect("expert::contract via umbrella");
     assert_eq!(prod.shape(), &[2, 2]);

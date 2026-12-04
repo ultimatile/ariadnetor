@@ -24,7 +24,7 @@ use ariadnetor_tensor::{
 /// `trunc_svd`'s Frobenius cutoff squares them again — whereas a caller's
 /// `target_trunc_err` means an error in the state's Schmidt (singular-value)
 /// domain. Threading it through would truncate in the wrong metric; a
-/// state-domain cutoff needs a dedicated truncated eigensolver (deferred).
+/// state-domain cutoff needs a dedicated truncated eigensolver.
 fn density_matrix_svd_params(params: Option<&TruncateParams>) -> TruncSvdParams {
     TruncSvdParams {
         chi_max: params.and_then(|p| p.svd.chi_max),
