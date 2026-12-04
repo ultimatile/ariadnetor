@@ -43,7 +43,7 @@ pub(crate) fn chi_only(chi: usize) -> TruncSvdParams {
 }
 
 /// `a - b` for scalars without a `Sub` bound (`Scalar` carries none).
-pub(crate) fn sub<T: Scalar>(a: T, b: T) -> T {
+fn sub<T: Scalar>(a: T, b: T) -> T {
     a + b.scale_real(-T::Real::one())
 }
 
