@@ -279,6 +279,8 @@ pub(crate) fn trunc_svd_with_policy_dense<T: Scalar>(
 }
 
 /// Keep the first `k_t` columns of an `m × k_f` matrix.
+///
+/// `data` holds the `m × k_f` matrix in `order`, and `k_t <= k_f`.
 pub(crate) fn truncate_cols<T: Scalar>(
     data: &[T],
     m: usize,
@@ -286,6 +288,8 @@ pub(crate) fn truncate_cols<T: Scalar>(
     k_t: usize,
     order: MemoryOrder,
 ) -> Vec<T> {
+    debug_assert_eq!(data.len(), m * k_f, "data is not an m × k_f matrix");
+    debug_assert!(k_t <= k_f, "cannot keep {k_t} of {k_f} columns");
     match order {
         MemoryOrder::RowMajor => {
             let mut buf = vec![T::zero(); m * k_t];
@@ -299,6 +303,8 @@ pub(crate) fn truncate_cols<T: Scalar>(
 }
 
 /// Keep the first `k_t` rows of a `k_f × n` matrix.
+///
+/// `data` holds the `k_f × n` matrix in `order`, and `k_t <= k_f`.
 pub(crate) fn truncate_rows<T: Scalar>(
     data: &[T],
     k_f: usize,
@@ -306,6 +312,8 @@ pub(crate) fn truncate_rows<T: Scalar>(
     k_t: usize,
     order: MemoryOrder,
 ) -> Vec<T> {
+    debug_assert_eq!(data.len(), k_f * n, "data is not a k_f × n matrix");
+    debug_assert!(k_t <= k_f, "cannot keep {k_t} of {k_f} rows");
     match order {
         MemoryOrder::RowMajor => data[..k_t * n].to_vec(),
         MemoryOrder::ColumnMajor => {

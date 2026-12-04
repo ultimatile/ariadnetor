@@ -32,11 +32,12 @@ fn hilbert(i: usize, j: usize) -> f64 {
     1.0 / (i + j + 1) as f64
 }
 
-/// Complex `3 × 4` entry: the Hilbert entry plus an imaginary part that is
-/// nonzero on every entry but `(0, 0)`, so `Aᵀ ≠ Aᴴ` and a transpose /
-/// adjoint mix-up in a row-major SVD changes the result. Its singular values
-/// are about `1.8847, 0.85209, 0.52018`.
-fn complex_entry(i: usize, j: usize) -> Complex<f64> {
+/// Entry of a complex `3 × 4` matrix: the Hilbert entry plus an imaginary
+/// part that is nonzero on every entry but `(0, 0)`, so `Aᵀ ≠ Aᴴ` and a
+/// transpose / adjoint mix-up in a row-major SVD changes the result. Its
+/// singular values are about `1.8847, 0.85209, 0.52018`.
+fn complex_3x4_entry(i: usize, j: usize) -> Complex<f64> {
+    assert!(i < 3 && j < 4, "({i}, {j}) lies outside the 3 × 4 fixture");
     let flat = 4 * i + j;
     Complex::new(hilbert(i, j), 0.1 * flat as f64 - 0.3 * (flat % 3) as f64)
 }
@@ -134,18 +135,18 @@ fn check_row_major_matches_native<T: Scalar<Real = f64>>(
 }
 
 #[test]
-fn trunc_svd_row_major_matches_column_major_tall() {
+fn trunc_svd_row_major_matches_native_tall() {
     check_row_major_matches_native::<f64>(4, 3, hilbert);
 }
 
 #[test]
-fn trunc_svd_row_major_matches_column_major_wide() {
+fn trunc_svd_row_major_matches_native_wide() {
     check_row_major_matches_native::<f64>(3, 4, hilbert);
 }
 
 #[test]
-fn trunc_svd_row_major_matches_column_major_complex() {
-    check_row_major_matches_native::<Complex<f64>>(3, 4, complex_entry);
+fn trunc_svd_row_major_matches_native_complex() {
+    check_row_major_matches_native::<Complex<f64>>(3, 4, complex_3x4_entry);
 }
 
 #[test]
