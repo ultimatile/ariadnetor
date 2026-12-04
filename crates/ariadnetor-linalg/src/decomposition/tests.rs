@@ -6,12 +6,11 @@
 use ariadnetor_core::backend::MemoryOrder;
 use ariadnetor_core::{Complex, Scalar};
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::{DenseTensor, DenseTensorData, Host, Tensor, reorder_data};
-use num_traits::{NumCast, ToPrimitive};
+use ariadnetor_tensor::{DenseTensor, DenseTensorData, Host, Tensor};
 
 use super::{TruncSvdParams, trunc_svd_dense, truncate_cols, truncate_rows};
 use crate::permute_with_backend;
-use crate::test_util::{RowMajorBackend, assert_orthonormal, frob_dist};
+use crate::test_util::{RowMajorBackend, assert_close, assert_orthonormal, frob_dist};
 
 /// Flat buffer, in `order`, of the `rows × cols` matrix with entries `f(i, j)`.
 fn layout<T>(
@@ -34,21 +33,12 @@ fn hilbert(i: usize, j: usize) -> f64 {
 }
 
 /// Complex `3 × 4` entry: the Hilbert entry plus an imaginary part that is
-/// not symmetric in `(i, j)`, so `Aᵀ ≠ Aᴴ` and a transpose / adjoint mix-up
-/// in a row-major SVD changes the result. Its singular values are about
-/// `1.8847, 0.85209, 0.52018`.
+/// nonzero on every entry but `(0, 0)`, so `Aᵀ ≠ Aᴴ` and a transpose /
+/// adjoint mix-up in a row-major SVD changes the result. Its singular values
+/// are about `1.8847, 0.85209, 0.52018`.
 fn complex_entry(i: usize, j: usize) -> Complex<f64> {
     let flat = 4 * i + j;
     Complex::new(hilbert(i, j), 0.1 * flat as f64 - 0.3 * (flat % 3) as f64)
-}
-
-fn real<T: Scalar>(x: f64) -> T::Real {
-    <T::Real as NumCast>::from(x).expect("f64 fits the real type")
-}
-
-/// Host-ordered copy of a kernel output, for the host-backed helpers.
-fn to_host<T: Scalar>(t: &DenseTensorData<T>) -> DenseTensor<T> {
-    Tensor::from_data(reorder_data(t, MemoryOrder::ColumnMajor))
 }
 
 /// `U diag(S) Vᴴ` of a truncated SVD, read through the order-aware accessor.
@@ -79,7 +69,7 @@ fn rank_chi_product<T: Scalar>(
 /// singular vector, so they are compared through the rank-2 product, which
 /// is unique because every fixture has `σ₂ > σ₃`, and through their
 /// orthonormality, rather than entry by entry.
-fn check_row_major_matches_native<T: Scalar>(
+fn check_row_major_matches_native<T: Scalar<Real = f64>>(
     m: usize,
     n: usize,
     entry: impl Fn(usize, usize) -> T,
@@ -98,6 +88,19 @@ fn check_row_major_matches_native<T: Scalar>(
         trunc_svd_dense(&NativeBackend::new(), &a, 1, &params).unwrap();
     let label = format!("{m}x{n} {}", std::any::type_name::<T>());
 
+    let all = TruncSvdParams {
+        chi_max: None,
+        target_trunc_err: None,
+    };
+    // Only the spectrum is needed here, to check the fixture's premise.
+    let s_full = trunc_svd_dense(&NativeBackend::new(), &a, 1, &all)
+        .unwrap()
+        .1;
+    assert!(
+        s_full.data()[1] > s_full.data()[2],
+        "{label}: the rank-2 truncation is unique only when sigma_2 > sigma_3"
+    );
+
     assert_eq!(u.shape(), &[m, 2], "{label}");
     assert_eq!(s.shape(), &[2], "{label}");
     assert_eq!(vt.shape(), &[2, n], "{label}");
@@ -105,13 +108,7 @@ fn check_row_major_matches_native<T: Scalar>(
         assert_eq!(order, MemoryOrder::RowMajor, "{label}");
     }
 
-    let close = real::<T>(1e-12);
-    let f64_of = |x: T::Real| x.to_f64().expect("the real type converts to f64");
-    for (&x, &y) in s.data().iter().zip(s_ref.data()) {
-        let (x, y) = (f64_of(x), f64_of(y));
-        assert!((x - y).abs() <= 1e-12, "{label}: S {x} vs {y}");
-    }
-    let (err, err_ref) = (f64_of(err), f64_of(err_ref));
+    assert_close(s.data(), s_ref.data(), 1e-12);
     assert!(err > 0.0, "{label}: trunc_err must be nonzero");
     assert!(
         (err - err_ref).abs() <= 1e-12,
@@ -121,24 +118,33 @@ fn check_row_major_matches_native<T: Scalar>(
     let product = rank_chi_product(&u, &s, &vt);
     let product_ref = rank_chi_product(&u_ref, &s_ref, &vt_ref);
     assert!(
-        frob_dist(&product_ref, &DenseTensor::zeros(vec![m, n])) > real::<T>(0.1),
+        frob_dist(&product_ref, &DenseTensor::zeros(vec![m, n])) > 0.1,
         "{label}: reference product must be nonzero"
     );
     assert!(
-        frob_dist(&product, &product_ref) <= close,
+        frob_dist(&product, &product_ref) <= 1e-12,
         "{label}: rank-2 product differs from the native one"
     );
 
-    assert_orthonormal(&to_host(&u), &format!("{label} U columns"));
+    assert_orthonormal(&Tensor::from_data(u.clone()), &format!("{label} U columns"));
     let host = Host::shared();
-    let vt_transposed = permute_with_backend(host.as_ref(), &to_host(&vt), &[1, 0]).unwrap();
+    let vt_transposed =
+        permute_with_backend(host.as_ref(), &Tensor::from_data(vt.clone()), &[1, 0]).unwrap();
     assert_orthonormal(&vt_transposed, &format!("{label} Vt rows"));
 }
 
 #[test]
-fn trunc_svd_row_major_matches_column_major() {
+fn trunc_svd_row_major_matches_column_major_tall() {
     check_row_major_matches_native::<f64>(4, 3, hilbert);
+}
+
+#[test]
+fn trunc_svd_row_major_matches_column_major_wide() {
     check_row_major_matches_native::<f64>(3, 4, hilbert);
+}
+
+#[test]
+fn trunc_svd_row_major_matches_column_major_complex() {
     check_row_major_matches_native::<Complex<f64>>(3, 4, complex_entry);
 }
 

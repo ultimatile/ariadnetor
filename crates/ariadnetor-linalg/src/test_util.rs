@@ -43,6 +43,29 @@ pub(crate) fn tol<T: Scalar>() -> T::Real {
     T::Real::epsilon() * hundred
 }
 
+/// Assert that `a` and `b` have the same length and that each pair of
+/// entries lies less than `tol` apart in absolute value.
+pub(crate) fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], tol: f64) {
+    assert_eq!(
+        a.len(),
+        b.len(),
+        "length mismatch: {} vs {}",
+        a.len(),
+        b.len()
+    );
+    for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
+        let d = ((x.re() - y.re()).powi(2) + (x.im() - y.im()).powi(2)).sqrt();
+        assert!(
+            d < tol,
+            "index {i}: ({},{}) vs ({},{}) d={d}",
+            x.re(),
+            x.im(),
+            y.re(),
+            y.im()
+        );
+    }
+}
+
 /// Frobenius distance between two equal-shape matrices, via the
 /// order-aware accessor so mixed memory orders compare correctly.
 pub(crate) fn frob_dist<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> T::Real {
@@ -57,7 +80,7 @@ pub(crate) fn frob_dist<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> T:
     acc.sqrt()
 }
 
-/// Assert that the columns of the host-ordered matrix `q` are orthonormal:
+/// Assert that the columns of the matrix `q` are orthonormal:
 /// `Qᴴ Q` deviates from the identity by at most [`tol`] in every entry.
 pub(crate) fn assert_orthonormal<T: Scalar>(q: &DenseTensor<T>, msg: &str) {
     let backend = Host::shared();
