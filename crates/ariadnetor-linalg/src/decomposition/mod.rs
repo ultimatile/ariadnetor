@@ -98,9 +98,6 @@ pub(crate) use lq::{lq_dense, lq_with_policy_dense};
 pub use trunc_target::TruncErrTarget;
 pub(crate) use trunc_target::kept_by_target;
 
-#[cfg(test)]
-mod tests;
-
 /// Reshape tensor to 2D (m x n) using row-major axis merge, then convert to target order.
 ///
 /// For rank > 2 tensors, direct column-major flattening merges axes in
@@ -288,8 +285,8 @@ pub(crate) fn truncate_cols<T: Scalar>(
     k_t: usize,
     order: MemoryOrder,
 ) -> Vec<T> {
-    debug_assert_eq!(data.len(), m * k_f, "data is not an m × k_f matrix");
-    debug_assert!(k_t <= k_f, "cannot keep {k_t} of {k_f} columns");
+    assert_eq!(data.len(), m * k_f, "data is not an m × k_f matrix");
+    assert!(k_t <= k_f, "cannot keep {k_t} of {k_f} columns");
     match order {
         MemoryOrder::RowMajor => {
             let mut buf = vec![T::zero(); m * k_t];
@@ -312,8 +309,8 @@ pub(crate) fn truncate_rows<T: Scalar>(
     k_t: usize,
     order: MemoryOrder,
 ) -> Vec<T> {
-    debug_assert_eq!(data.len(), k_f * n, "data is not a k_f × n matrix");
-    debug_assert!(k_t <= k_f, "cannot keep {k_t} of {k_f} rows");
+    assert_eq!(data.len(), k_f * n, "data is not a k_f × n matrix");
+    assert!(k_t <= k_f, "cannot keep {k_t} of {k_f} rows");
     match order {
         MemoryOrder::RowMajor => data[..k_t * n].to_vec(),
         MemoryOrder::ColumnMajor => {
@@ -400,3 +397,6 @@ pub(crate) fn qr_with_policy_dense<T: Scalar>(
 
     Ok((q_tensor, r_tensor))
 }
+
+#[cfg(test)]
+mod tests;

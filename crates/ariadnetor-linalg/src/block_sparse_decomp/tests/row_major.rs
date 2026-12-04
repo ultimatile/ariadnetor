@@ -79,7 +79,7 @@ fn truncation_residual(
 /// correct truncation leaves exactly the discarded singular values, so the
 /// residual equals `trunc_err`.
 #[test]
-fn trunc_svd_row_major_matches_native() {
+fn trunc_svd_row_major_spectrum_and_residual_match_native() {
     let rm = RowMajorBackend::new();
     let native = backend();
     let t_rm = rank3_in(MemoryOrder::RowMajor);

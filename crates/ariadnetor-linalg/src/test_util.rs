@@ -54,8 +54,8 @@ pub(crate) fn tol<T: Scalar>() -> T::Real {
 }
 
 /// Assert that `a` and `b` have the same length and that each pair of
-/// entries lies less than `tol` apart in absolute value.
-pub(crate) fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], tol: f64) {
+/// entries lies less than `atol` apart in absolute value.
+pub(crate) fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], atol: f64) {
     assert_eq!(
         a.len(),
         b.len(),
@@ -66,7 +66,7 @@ pub(crate) fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], tol: f64) {
     for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
         let d = ((x.re() - y.re()).powi(2) + (x.im() - y.im()).powi(2)).sqrt();
         assert!(
-            d < tol,
+            d < atol,
             "index {i}: ({},{}) vs ({},{}) d={d}",
             x.re(),
             x.im(),

@@ -166,3 +166,35 @@ fn truncate_rows_keeps_leading_rows() {
         );
     }
 }
+
+/// Each precondition of the truncation helpers panics with its own message
+/// when violated, in either order.
+#[test]
+fn truncate_helpers_reject_violated_preconditions() {
+    type Case = (&'static str, fn(MemoryOrder) -> Vec<f64>);
+    let cases: [Case; 4] = [
+        ("data is not an m × k_f matrix", |o| {
+            truncate_cols(&[0.0; 5], 2, 3, 1, o)
+        }),
+        ("cannot keep 4 of 3 columns", |o| {
+            truncate_cols(&[0.0; 6], 2, 3, 4, o)
+        }),
+        ("data is not a k_f × n matrix", |o| {
+            truncate_rows(&[0.0; 5], 3, 2, 1, o)
+        }),
+        ("cannot keep 4 of 3 rows", |o| {
+            truncate_rows(&[0.0; 6], 3, 2, 4, o)
+        }),
+    ];
+    for (expected, call) in cases {
+        for order in [MemoryOrder::RowMajor, MemoryOrder::ColumnMajor] {
+            let panic = std::panic::catch_unwind(|| call(order)).expect_err(expected);
+            let message = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or_default();
+            assert!(message.contains(expected), "{order:?}: got {message:?}");
+        }
+    }
+}
