@@ -6,7 +6,8 @@ use super::{identity_mpo, product_state_mps};
 use crate::dmrg::heff::dmrg_2site_step;
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::LanczosParams;
-use ariadnetor_linalg::TruncSvdParams;
+use crate::test_fixtures::dense_fixtures::NO_TRUNC;
+use ariadnetor_linalg::{LinalgError, TruncSvdParams};
 use ariadnetor_mps::BraketEnvs;
 
 #[test]
@@ -17,10 +18,7 @@ fn heff_error_paths() {
     let mpo = identity_mpo(n, d);
     let mut envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
     let eigensolver = LocalEigensolverParams::Lanczos(LanczosParams::default());
-    let trunc = TruncSvdParams {
-        chi_max: None,
-        target_trunc_err: None,
-    };
+    let trunc = NO_TRUNC;
 
     // site + 1 == n → boundary, invalid for two-site.
     let bad = dmrg_2site_step(&envs, &mps, &mpo, n - 1, &eigensolver, &trunc);
@@ -146,16 +144,21 @@ fn heff_error_paths() {
         bad_neg
     );
 
-    // Contract: trunc_svd rejects `chi_max = Some(0)`.
+    // TruncSvd: trunc_svd rejects `chi_max = Some(0)`, and the step
+    // forwards its error unchanged.
     let envs_fresh = BraketEnvs::build(&mps, &mpo, &mps).expect("fresh build");
     let bad_trunc = TruncSvdParams {
         chi_max: Some(0),
-        target_trunc_err: None,
+        ..NO_TRUNC
     };
-    let bad_contract = dmrg_2site_step(&envs_fresh, &mps, &mpo, 0, &eigensolver, &bad_trunc);
+    let bad_svd = dmrg_2site_step(&envs_fresh, &mps, &mpo, 0, &eigensolver, &bad_trunc);
     assert!(
-        matches!(bad_contract, Err(DmrgHeffError::Contract(_))),
+        matches!(
+            &bad_svd,
+            Err(DmrgHeffError::TruncSvd(LinalgError::InvalidArgument(msg)))
+                if msg.contains("chi_max")
+        ),
         "got {:?}",
-        bad_contract
+        bad_svd
     );
 }

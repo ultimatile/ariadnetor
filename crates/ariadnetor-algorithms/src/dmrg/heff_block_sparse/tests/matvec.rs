@@ -8,15 +8,15 @@ use crate::dmrg::heff_block_sparse::{
     EffectiveHamiltonian2SiteBlockSparse, dmrg_2site_step_block_sparse,
 };
 use crate::krylov::{LanczosParams, LinearOp};
-use crate::test_fixtures::dense_fixtures::smallest_eigenvalue;
-use ariadnetor_linalg::TruncSvdParams;
+use crate::test_fixtures::dense_fixtures::{NO_TRUNC, smallest_eigenvalue};
 use ariadnetor_mps::BraketEnvs;
 use ariadnetor_mps::TensorChain;
 use ariadnetor_tensor::MemoryOrder;
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 use ariadnetor_tensor::{Sector, U1Sector};
 
-use super::fixtures::{make_n2_mpo_f64, make_n2_mps_f64, make_n3_mpo_f64, make_n3_mps_f64};
+use super::fixtures::{make_n3_mpo_f64, make_n3_mps_f64};
+use super::n2_f64_chain;
 use ariadnetor_tensor::test_fixtures::{
     build_dense_psi_from_flat, dense_to_template_flat, densify_bsp_f64, template_block_offsets,
     template_from_mps_pair,
@@ -24,9 +24,7 @@ use ariadnetor_tensor::test_fixtures::{
 
 #[test]
 fn bsp_heff_matvec_matches_dense_oracle() {
-    let mps = make_n2_mps_f64();
-    let mpo = make_n2_mpo_f64(1.5);
-    let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("envs build");
+    let (mps, mpo, envs) = n2_f64_chain();
 
     let bsp_heff = EffectiveHamiltonian2SiteBlockSparse::new(
         envs.left(0).expect("left env"),
@@ -148,10 +146,7 @@ fn bsp_heff_matvec_matches_dense_oracle_n3_bulk() {
         tol: 1e-12,
         seed: Some(7),
     });
-    let trunc = TruncSvdParams {
-        chi_max: None,
-        target_trunc_err: None,
-    };
+    let trunc = NO_TRUNC;
     let result = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, site, &params, &trunc)
         .expect("step at site=0");
     assert!(result.converged);
@@ -160,9 +155,7 @@ fn bsp_heff_matvec_matches_dense_oracle_n3_bulk() {
 
 #[test]
 fn bsp_heff_step_eigenvalue_matches_eigh_on_bsp_flat() {
-    let mps = make_n2_mps_f64();
-    let mpo = make_n2_mpo_f64(1.5);
-    let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("envs build");
+    let (mps, mpo, envs) = n2_f64_chain();
     let bsp_heff = EffectiveHamiltonian2SiteBlockSparse::new(
         envs.left(0).expect("left"),
         mpo.site(0),
@@ -210,10 +203,7 @@ fn bsp_heff_step_eigenvalue_matches_eigh_on_bsp_flat() {
         tol: 1e-12,
         seed: Some(42),
     });
-    let trunc = TruncSvdParams {
-        chi_max: None,
-        target_trunc_err: None,
-    };
+    let trunc = NO_TRUNC;
     let result = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &params, &trunc).expect("step");
     assert!(result.converged, "Lanczos must converge");
 
@@ -229,18 +219,13 @@ fn bsp_heff_step_eigenvalue_matches_eigh_on_bsp_flat() {
 
 #[test]
 fn bsp_heff_step_uvt_canonical_form() {
-    let mps = make_n2_mps_f64();
-    let mpo = make_n2_mpo_f64(1.5);
-    let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("envs build");
+    let (mps, mpo, envs) = n2_f64_chain();
     let params = LocalEigensolverParams::Lanczos(LanczosParams {
         max_iter: 200,
         tol: 1e-12,
         seed: Some(42),
     });
-    let trunc = TruncSvdParams {
-        chi_max: None,
-        target_trunc_err: None,
-    };
+    let trunc = NO_TRUNC;
     let result = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &params, &trunc).expect("step");
 
     let u_d = densify_bsp_f64(&result.u);
@@ -290,9 +275,7 @@ fn bsp_heff_step_uvt_canonical_form() {
 
 #[test]
 fn bsp_heff_step_flux_propagation() {
-    let mps = make_n2_mps_f64();
-    let mpo = make_n2_mpo_f64(1.5);
-    let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("envs build");
+    let (mps, mpo, envs) = n2_f64_chain();
 
     let psi_flux = mps.site(0).flux().fuse(mps.site(1).flux());
     assert_ne!(
@@ -306,10 +289,7 @@ fn bsp_heff_step_flux_propagation() {
         tol: 1e-12,
         seed: Some(42),
     });
-    let trunc = TruncSvdParams {
-        chi_max: None,
-        target_trunc_err: None,
-    };
+    let trunc = NO_TRUNC;
     let result = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &params, &trunc).expect("step");
 
     assert_eq!(
@@ -322,14 +302,9 @@ fn bsp_heff_step_flux_propagation() {
 
 #[test]
 fn bsp_heff_step_n2_edge_case() {
-    let mps = make_n2_mps_f64();
-    let mpo = make_n2_mpo_f64(1.5);
-    let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("envs build");
+    let (mps, mpo, envs) = n2_f64_chain();
     let params = LocalEigensolverParams::Lanczos(LanczosParams::default());
-    let trunc = TruncSvdParams {
-        chi_max: None,
-        target_trunc_err: None,
-    };
+    let trunc = NO_TRUNC;
     let result = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &params, &trunc);
     assert!(result.is_ok(), "n=2 step must succeed at site=0");
     let r = result.unwrap();

@@ -8,13 +8,12 @@
 
 use std::error::Error;
 
-use crate::test_fixtures::dense_fixtures::{heisenberg_mpo_f64, random_mps_unknown_f64};
+use crate::test_fixtures::dense_fixtures::{NO_TRUNC, heisenberg_mpo_f64, random_mps_unknown_f64};
 use ariadnetor_native::NativeBackend;
 
 use crate::dmrg::heff::dmrg_2site_step;
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::{ArpackError, ArpackParams};
-use ariadnetor_linalg::TruncSvdParams;
 use ariadnetor_mps::BraketEnvs;
 
 // ---------------------------------------------------------------------------
@@ -43,10 +42,7 @@ fn dmrg_arpack_max_iter_one_returns_arpack_error() {
         max_iter: 1,
         ncv: None,
     });
-    let trunc = TruncSvdParams {
-        chi_max: None,
-        target_trunc_err: None,
-    };
+    let trunc = NO_TRUNC;
 
     let result = dmrg_2site_step(&envs, &psi, &mpo, 1, &bad, &trunc);
     assert!(
