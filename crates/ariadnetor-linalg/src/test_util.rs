@@ -2,8 +2,9 @@
 //! `NativeBackend`: `RecordingBackend` records the descriptor `ExecPolicy`
 //! values and the svd / qr / lq / eigh / eig / solve `par_for_*` queries,
 //! and `RowMajorBackend` forces the row-major branch. The module also
-//! holds an error-message assertion, a test-tensor builder, and scalar and
-//! matrix comparison helpers.
+//! holds an error-message assertion, a test-tensor builder, a
+//! truncated-SVD parameter builder, and scalar and matrix comparison
+//! helpers.
 //!
 //! The recording backend verifies policy forwarding: BSp default wrappers
 //! hardcode `Sequential` and BSp `_with_policy` wrappers forward the caller's
@@ -22,13 +23,22 @@ use ariadnetor_tensor::{BlockSparseStorage, DenseStorage, DenseTensor, Host, Ops
 use num_traits::{Float, NumCast, One, Zero};
 
 use crate::error::LinalgError;
-use crate::tensordot;
+use crate::{TruncSvdParams, tensordot};
 
 /// Assert that `result` is an `InvalidArgument` whose message contains `substr`.
 pub(crate) fn assert_invalid_argument<T>(result: Result<T, LinalgError>, substr: &str) {
     if !matches!(&result, Err(LinalgError::InvalidArgument(msg)) if msg.contains(substr)) {
         let got = result.err().map_or("Ok".to_string(), |e| format!("{e:?}"));
         panic!("expected InvalidArgument containing {substr:?}, got {got}");
+    }
+}
+
+/// Truncated-SVD parameters that cap the kept singular values at `chi`,
+/// with no error target.
+pub(crate) fn chi_only(chi: usize) -> TruncSvdParams {
+    TruncSvdParams {
+        chi_max: Some(chi),
+        target_trunc_err: None,
     }
 }
 

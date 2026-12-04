@@ -4,10 +4,7 @@ use super::*;
 fn trunc_svd_error_and_target_err_arithmetic() {
     let bs = sample_known_svs(); // SVs = [3, 2, 1, 1]
     // chi_max=1 discards [2,1,1] → trunc_err = sqrt(4+1+1) = sqrt(6)
-    let p1 = TruncSvdParams {
-        chi_max: Some(1),
-        target_trunc_err: None,
-    };
+    let p1 = chi_only(1);
     let (_, _, _, err) =
         trunc_svd_block_sparse_with_policy_dense(&backend(), &bs, 1, &p1, ExecPolicy::Sequential)
             .unwrap();
@@ -40,10 +37,7 @@ fn trunc_svd_error_stays_finite_at_overflow_scale() {
         .unwrap()
         .copy_from_slice(&[1e200]);
 
-    let params = TruncSvdParams {
-        chi_max: Some(1),
-        target_trunc_err: None,
-    };
+    let params = chi_only(1);
     let (_, sv, _, err) = trunc_svd_block_sparse_with_policy_dense(
         &backend(),
         &bs,

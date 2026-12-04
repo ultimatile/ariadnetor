@@ -6,25 +6,28 @@
 use ariadnetor_core::backend::MemoryOrder;
 use ariadnetor_core::{Complex, Scalar};
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::{DenseTensor, DenseTensorData, Host, Tensor};
+use ariadnetor_tensor::{DenseTensor, DenseTensorData, Host, Tensor, flat_index};
 
-use super::{TruncSvdParams, trunc_svd_dense, truncate_cols, truncate_rows};
+use num_traits::Zero;
+
+use super::{svd_dense, trunc_svd_dense, truncate_cols, truncate_rows};
 use crate::permute_with_backend;
-use crate::test_util::{RowMajorBackend, assert_close, assert_orthonormal, frob_dist};
+use crate::test_util::{RowMajorBackend, assert_close, assert_orthonormal, chi_only, frob_dist};
 
 /// Flat buffer, in `order`, of the `rows × cols` matrix with entries `f(i, j)`.
-fn layout<T>(
+fn layout<T: Clone + Zero>(
     rows: usize,
     cols: usize,
     order: MemoryOrder,
     f: impl Fn(usize, usize) -> T,
 ) -> Vec<T> {
-    (0..rows * cols)
-        .map(|k| match order {
-            MemoryOrder::RowMajor => f(k / cols, k % cols),
-            MemoryOrder::ColumnMajor => f(k % rows, k / rows),
-        })
-        .collect()
+    let mut data = vec![T::zero(); rows * cols];
+    for i in 0..rows {
+        for j in 0..cols {
+            data[flat_index(&[i, j], &[rows, cols], order)] = f(i, j);
+        }
+    }
+    data
 }
 
 /// Entry of the Hilbert matrix, `1 / (i + j + 1)`.
@@ -80,23 +83,14 @@ fn check_row_major_matches_native<T: Scalar<Real = f64>>(
         vec![m, n],
         MemoryOrder::RowMajor,
     );
-    let params = TruncSvdParams {
-        chi_max: Some(2),
-        target_trunc_err: None,
-    };
+    let params = chi_only(2);
     let (u, s, vt, err) = trunc_svd_dense(&RowMajorBackend::new(), &a, 1, &params).unwrap();
     let (u_ref, s_ref, vt_ref, err_ref) =
         trunc_svd_dense(&NativeBackend::new(), &a, 1, &params).unwrap();
     let label = format!("{m}x{n} {}", std::any::type_name::<T>());
 
-    let all = TruncSvdParams {
-        chi_max: None,
-        target_trunc_err: None,
-    };
     // Only the spectrum is needed here, to check the fixture's premise.
-    let s_full = trunc_svd_dense(&NativeBackend::new(), &a, 1, &all)
-        .unwrap()
-        .1;
+    let s_full = svd_dense(&NativeBackend::new(), &a, 1).unwrap().1;
     assert!(
         s_full.data()[1] > s_full.data()[2],
         "{label}: the rank-2 truncation is unique only when sigma_2 > sigma_3"
