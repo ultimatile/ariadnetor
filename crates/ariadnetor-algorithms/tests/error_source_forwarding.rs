@@ -77,13 +77,13 @@ fn dmrg_env_error_contract_forwards_to_source() {
 }
 
 #[test]
-fn dmrg_heff_error_contract_forwards_to_source() {
+fn dmrg_heff_error_trunc_svd_forwards_to_source() {
     let child = marker_linalg_error();
     let child_display = child.to_string();
-    let err = DmrgHeffError::Contract(child);
+    let err = DmrgHeffError::TruncSvd(child);
     assert_forwards(
         &err,
-        "linalg failure during two-site DMRG step",
+        "truncated SVD failure during two-site DMRG step",
         &child_display,
     );
 }

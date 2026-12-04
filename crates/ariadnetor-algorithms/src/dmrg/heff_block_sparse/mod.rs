@@ -108,7 +108,7 @@ pub struct TwoSiteStepResultBlockSparse<T: Scalar, S: Sector> {
 /// - [`DmrgHeffError::InvalidSite`], [`DmrgHeffError::LengthMismatch`],
 ///   [`DmrgHeffError::StaleEnv`], [`DmrgHeffError::ShapeMismatch`],
 ///   [`DmrgHeffError::InvalidEigensolverParams`],
-///   [`DmrgHeffError::Contract`] — same semantics as
+///   [`DmrgHeffError::TruncSvd`] — same semantics as
 ///   [`super::heff::dmrg_2site_step`].
 /// - [`DmrgHeffError::QnMismatch`] — BlockSparse-specific QN /
 ///   Direction / sector / per-site-flux compatibility check
@@ -205,7 +205,8 @@ where
         &heff.block_offsets,
         &heff.block_coords,
     );
-    let (u, s, vt, trunc_err) = trunc_svd(Host::shared().as_ref(), &psi_4d, 2, trunc)?;
+    let (u, s, vt, trunc_err) =
+        trunc_svd(Host::shared().as_ref(), &psi_4d, 2, trunc).map_err(DmrgHeffError::TruncSvd)?;
 
     Ok(TwoSiteStepResultBlockSparse {
         eigenvalue,

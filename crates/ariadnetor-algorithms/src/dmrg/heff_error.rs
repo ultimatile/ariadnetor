@@ -125,8 +125,8 @@ pub enum DmrgHeffError {
     /// The truncated SVD that splits the optimized two-site block
     /// failed. The matvec body itself is shape-validated up
     /// front and never reaches this branch.
-    #[error("linalg failure during two-site DMRG step")]
-    Contract(#[from] LinalgError),
+    #[error("truncated SVD failure during two-site DMRG step")]
+    TruncSvd(#[source] LinalgError),
     /// The native Lanczos local eigensolver produced a non-finite
     /// result (NaN/Inf eigenpair). Forwarded without information loss
     /// from [`crate::krylov::LanczosError`]. Always present, since
