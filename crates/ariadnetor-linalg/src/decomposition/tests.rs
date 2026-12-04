@@ -165,27 +165,35 @@ fn svd_row_major_matches_native_rank3() {
     check_row_major_matches_native::<f64>(&[2, 2, 3], 2, hilbert);
 }
 
+/// Keeping 2 of 4 columns, and keeping all 4, the largest `k_t` the
+/// precondition allows.
 #[test]
 fn truncate_cols_keeps_leading_columns() {
     let entry = |i: usize, j: usize| (10 * i + j) as f64;
     for order in [MemoryOrder::RowMajor, MemoryOrder::ColumnMajor] {
+        let full = layout(3, 4, order, entry);
         assert_eq!(
-            truncate_cols(&layout(3, 4, order, entry), 3, 4, 2, order),
+            truncate_cols(&full, 3, 4, 2, order),
             layout(3, 2, order, entry),
             "{order:?}"
         );
+        assert_eq!(truncate_cols(&full, 3, 4, 4, order), full, "{order:?}");
     }
 }
 
+/// Keeping 2 of 4 rows, and keeping all 4, the largest `k_t` the
+/// precondition allows.
 #[test]
 fn truncate_rows_keeps_leading_rows() {
     let entry = |i: usize, j: usize| (10 * i + j) as f64;
     for order in [MemoryOrder::RowMajor, MemoryOrder::ColumnMajor] {
+        let full = layout(4, 3, order, entry);
         assert_eq!(
-            truncate_rows(&layout(4, 3, order, entry), 4, 3, 2, order),
+            truncate_rows(&full, 4, 3, 2, order),
             layout(2, 3, order, entry),
             "{order:?}"
         );
+        assert_eq!(truncate_rows(&full, 4, 3, 4, order), full, "{order:?}");
     }
 }
 
