@@ -1,7 +1,7 @@
 //! Block-sparse truncated SVD on a row-major backend, checked against the
 //! column-major `NativeBackend` on the same logical tensor.
 
-use ariadnetor_tensor::flat_index;
+use ariadnetor_tensor::DenseTensorData;
 
 use super::*;
 use crate::test_util::{RowMajorBackend, assert_close};
@@ -22,16 +22,10 @@ fn rank3_in(order: MemoryOrder) -> BlockSparseTensorData<f64, U1Sector> {
         order,
         |coord, shape| {
             let base: usize = coord.0.iter().sum();
-            let mut block = vec![0.0; shape.iter().product()];
-            for a in 0..shape[0] {
-                for b in 0..shape[1] {
-                    for c in 0..shape[2] {
-                        block[flat_index(&[a, b, c], shape, order)] =
-                            1.0 / (1 + a + 2 * b + 3 * c + 5 * base) as f64;
-                    }
-                }
-            }
-            block
+            DenseTensorData::<f64>::zeros_in_order(shape.to_vec(), order)
+                .map_with_index(|i, _| 1.0 / (1 + i[0] + 2 * i[1] + 3 * i[2] + 5 * base) as f64)
+                .data()
+                .to_vec()
         },
     )
 }

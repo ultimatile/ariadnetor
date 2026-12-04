@@ -1,33 +1,28 @@
-//! Unit tests for the dense truncated SVD on a row-major backend and for the
-//! truncation helpers it shares with the block-sparse path. They reach the
-//! `pub(crate)` kernel and the `pub(crate)` `RowMajorBackend`, which
-//! integration tests cannot.
+//! Unit tests for the dense full and truncated SVD on a row-major backend
+//! and for the truncation helpers the truncated SVD shares with the
+//! block-sparse path. They reach the `pub(crate)` kernels and the
+//! `pub(crate)` `RowMajorBackend`, which integration tests cannot.
 
 use ariadnetor_core::backend::MemoryOrder;
 use ariadnetor_core::{Complex, Scalar};
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::{DenseTensor, DenseTensorData, Host, Tensor, flat_index};
-
-use num_traits::Zero;
+use ariadnetor_tensor::{DenseTensor, DenseTensorData, Host, Tensor};
 
 use super::{svd_dense, trunc_svd_dense, truncate_cols, truncate_rows};
 use crate::permute_with_backend;
 use crate::test_util::{RowMajorBackend, assert_close, assert_orthonormal, chi_only, frob_dist};
 
 /// Flat buffer, in `order`, of the `rows × cols` matrix with entries `f(i, j)`.
-fn layout<T: Clone + Zero>(
+fn layout<T: Scalar>(
     rows: usize,
     cols: usize,
     order: MemoryOrder,
     f: impl Fn(usize, usize) -> T,
 ) -> Vec<T> {
-    let mut data = vec![T::zero(); rows * cols];
-    for i in 0..rows {
-        for j in 0..cols {
-            data[flat_index(&[i, j], &[rows, cols], order)] = f(i, j);
-        }
-    }
-    data
+    DenseTensorData::<T>::zeros_in_order(vec![rows, cols], order)
+        .map_with_index(|c, _| f(c[0], c[1]))
+        .data()
+        .to_vec()
 }
 
 /// Entry of the Hilbert matrix, `1 / (i + j + 1)`.
@@ -45,8 +40,9 @@ fn complex_3x4_entry(i: usize, j: usize) -> Complex<f64> {
     Complex::new(hilbert(i, j), 0.1 * flat as f64 - 0.3 * (flat % 3) as f64)
 }
 
-/// `U diag(S) Vᴴ` of a truncated SVD, read through the order-aware accessor.
-fn rank_chi_product<T: Scalar>(
+/// `U diag(S) Vᴴ` of a full or truncated SVD, read through the order-aware
+/// accessor.
+fn svd_product<T: Scalar>(
     u: &DenseTensorData<T>,
     s: &DenseTensorData<T::Real>,
     vt: &DenseTensorData<T>,
@@ -65,36 +61,55 @@ fn rank_chi_product<T: Scalar>(
     product
 }
 
-/// Truncate the row-major `m × n` matrix with entries `entry(i, j)` to
-/// `chi = 2` on `RowMajorBackend` and on `NativeBackend`, and check that the
-/// row-major result is the native one in row-major layout.
+/// Decompose the row-major tensor of shape `shape`, split after its first
+/// `nrow` axes into the `m × n` matrix with entries `entry(i, j)`, on
+/// `RowMajorBackend` and on `NativeBackend`, and check that the row-major
+/// results are the native ones in row-major layout: the full SVD, and the
+/// truncation to `chi = 2`.
 ///
 /// U and Vt are fixed only up to a sign (real) or phase (complex) per
-/// singular vector, so they are compared through the rank-2 product, which
-/// is unique because every fixture has `σ₂ > σ₃`, and through their
-/// orthonormality, rather than entry by entry.
+/// singular vector, so they are compared through `U diag(S) Vᴴ` rather than
+/// entry by entry, and the truncated factors are also checked for
+/// orthonormality. The rank-2 product is unique because every fixture has
+/// `σ₂ > σ₃`.
 fn check_row_major_matches_native<T: Scalar<Real = f64>>(
-    m: usize,
-    n: usize,
+    shape: &[usize],
+    nrow: usize,
     entry: impl Fn(usize, usize) -> T,
 ) {
+    let m: usize = shape[..nrow].iter().product();
+    let n: usize = shape[nrow..].iter().product();
+    // The dense kernels merge axes in row-major order whatever the storage
+    // order, so the row-major tensor buffer is the row-major matrix buffer.
     let a = DenseTensorData::from_raw_parts(
         layout(m, n, MemoryOrder::RowMajor, entry),
-        vec![m, n],
+        shape.to_vec(),
         MemoryOrder::RowMajor,
     );
-    let params = chi_only(2);
-    let (u, s, vt, err) = trunc_svd_dense(&RowMajorBackend::new(), &a, 1, &params).unwrap();
-    let (u_ref, s_ref, vt_ref, err_ref) =
-        trunc_svd_dense(&NativeBackend::new(), &a, 1, &params).unwrap();
-    let label = format!("{m}x{n} {}", std::any::type_name::<T>());
+    let label = format!("{shape:?}/{nrow} {}", std::any::type_name::<T>());
 
-    // Only the spectrum is needed here, to check the fixture's premise.
-    let s_full = svd_dense(&NativeBackend::new(), &a, 1).unwrap().1;
+    let (u_full, s_full, vt_full) = svd_dense(&RowMajorBackend::new(), &a, nrow).unwrap();
+    let (u_full_ref, s_full_ref, vt_full_ref) = svd_dense(&NativeBackend::new(), &a, nrow).unwrap();
+    for order in [u_full.order(), vt_full.order()] {
+        assert_eq!(order, MemoryOrder::RowMajor, "{label}");
+    }
+    assert_close(s_full.data(), s_full_ref.data(), 1e-12);
+    assert!(
+        frob_dist(
+            &svd_product(&u_full, &s_full, &vt_full),
+            &svd_product(&u_full_ref, &s_full_ref, &vt_full_ref)
+        ) <= 1e-12,
+        "{label}: full product differs from the native one"
+    );
     assert!(
         s_full.data()[1] > s_full.data()[2],
         "{label}: the rank-2 truncation is unique only when sigma_2 > sigma_3"
     );
+
+    let params = chi_only(2);
+    let (u, s, vt, err) = trunc_svd_dense(&RowMajorBackend::new(), &a, nrow, &params).unwrap();
+    let (u_ref, s_ref, vt_ref, err_ref) =
+        trunc_svd_dense(&NativeBackend::new(), &a, nrow, &params).unwrap();
 
     assert_eq!(u.shape(), &[m, 2], "{label}");
     assert_eq!(s.shape(), &[2], "{label}");
@@ -110,8 +125,8 @@ fn check_row_major_matches_native<T: Scalar<Real = f64>>(
         "{label}: trunc_err {err} vs {err_ref}"
     );
 
-    let product = rank_chi_product(&u, &s, &vt);
-    let product_ref = rank_chi_product(&u_ref, &s_ref, &vt_ref);
+    let product = svd_product(&u, &s, &vt);
+    let product_ref = svd_product(&u_ref, &s_ref, &vt_ref);
     assert!(
         frob_dist(&product_ref, &DenseTensor::zeros(vec![m, n])) > 0.1,
         "{label}: reference product must be nonzero"
@@ -129,18 +144,25 @@ fn check_row_major_matches_native<T: Scalar<Real = f64>>(
 }
 
 #[test]
-fn trunc_svd_row_major_matches_native_tall() {
-    check_row_major_matches_native::<f64>(4, 3, hilbert);
+fn svd_row_major_matches_native_tall() {
+    check_row_major_matches_native::<f64>(&[4, 3], 1, hilbert);
 }
 
 #[test]
-fn trunc_svd_row_major_matches_native_wide() {
-    check_row_major_matches_native::<f64>(3, 4, hilbert);
+fn svd_row_major_matches_native_wide() {
+    check_row_major_matches_native::<f64>(&[3, 4], 1, hilbert);
 }
 
 #[test]
-fn trunc_svd_row_major_matches_native_complex() {
-    check_row_major_matches_native::<Complex<f64>>(3, 4, complex_3x4_entry);
+fn svd_row_major_matches_native_complex() {
+    check_row_major_matches_native::<Complex<f64>>(&[3, 4], 1, complex_3x4_entry);
+}
+
+/// A rank-3 tensor whose first two axes merge into the rows of the same
+/// `4 × 3` Hilbert matrix as the tall case.
+#[test]
+fn svd_row_major_matches_native_rank3() {
+    check_row_major_matches_native::<f64>(&[2, 2, 3], 2, hilbert);
 }
 
 #[test]
