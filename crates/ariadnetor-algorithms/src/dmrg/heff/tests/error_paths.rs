@@ -149,7 +149,7 @@ fn heff_error_paths() {
     let envs_fresh = BraketEnvs::build(&mps, &mpo, &mps).expect("fresh build");
     let bad_trunc = TruncSvdParams {
         chi_max: Some(0),
-        target_trunc_err: None,
+        ..NO_TRUNC
     };
     let bad_svd = dmrg_2site_step(&envs_fresh, &mps, &mpo, 0, &eigensolver, &bad_trunc);
     assert!(
