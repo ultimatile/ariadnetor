@@ -9,7 +9,7 @@ use super::{identity_mpo, product_state_mps};
 use crate::dmrg::heff::dmrg_2site_step;
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::LanczosParams;
-use ariadnetor_linalg::TruncSvdParams;
+use crate::test_fixtures::dense_fixtures::NO_TRUNC;
 use ariadnetor_mps::BraketEnvs;
 use ariadnetor_tensor::{DenseLayout, DenseStorage};
 
@@ -26,10 +26,7 @@ fn heff_2site_step_asymmetric_length_and_zero_tol() {
     let mpo_3 = identity_mpo(3, d);
 
     let lan_default = LocalEigensolverParams::Lanczos(LanczosParams::default());
-    let trunc = TruncSvdParams {
-        chi_max: None,
-        target_trunc_err: None,
-    };
+    let trunc = NO_TRUNC;
 
     // mpo matches envs (4), mps does not (3).
     let result = dmrg_2site_step(&envs_4, &mps_3, &mpo_4, 0, &lan_default, &trunc);

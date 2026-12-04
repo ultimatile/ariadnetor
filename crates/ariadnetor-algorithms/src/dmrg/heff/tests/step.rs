@@ -17,11 +17,11 @@ use crate::dmrg::heff::{EffectiveHamiltonian2Site, dmrg_2site_step};
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::{LanczosError, LanczosParams, LinearOp};
 use crate::test_fixtures::dense_fixtures::{
-    random_mps_unknown_c64, random_mps_unknown_f64, smallest_eigenvalue,
+    NO_TRUNC, random_mps_unknown_c64, random_mps_unknown_f64, smallest_eigenvalue,
 };
 use approx::assert_abs_diff_eq;
 use ariadnetor_core::Scalar;
-use ariadnetor_linalg::{TruncSvdParams, contract, diagonal_scale};
+use ariadnetor_linalg::{contract, diagonal_scale};
 use ariadnetor_mps::BraketEnvs;
 use ariadnetor_mps::{Mpo, Mps};
 use ariadnetor_native::NativeBackend;
@@ -168,10 +168,7 @@ fn heff_identity_smoke() {
             seed: Some(7),
             ..LanczosParams::default()
         }),
-        &TruncSvdParams {
-            chi_max: None,
-            target_trunc_err: None,
-        },
+        &NO_TRUNC,
     )
     .expect("step");
     assert_abs_diff_eq!(result.eigenvalue, 1.0, epsilon = 1e-9);
@@ -256,10 +253,7 @@ fn heff_lanczos_eigvalue_matches_eigh() {
             seed: Some(11),
             ..LanczosParams::default()
         }),
-        &TruncSvdParams {
-            chi_max: None,
-            target_trunc_err: None,
-        },
+        &NO_TRUNC,
     )
     .expect("step");
 
@@ -292,10 +286,7 @@ fn heff_svd_split_is_canonical() {
             seed: Some(11),
             ..LanczosParams::default()
         }),
-        &TruncSvdParams {
-            chi_max: None,
-            target_trunc_err: None,
-        },
+        &NO_TRUNC,
     )
     .expect("step");
 
@@ -347,18 +338,7 @@ fn heff_svd_reconstruction_round_trips() {
         ..LanczosParams::default()
     };
     let eigensolver = LocalEigensolverParams::Lanczos(lan_params.clone());
-    let result = dmrg_2site_step(
-        &envs,
-        &mps,
-        &mpo,
-        site,
-        &eigensolver,
-        &TruncSvdParams {
-            chi_max: None,
-            target_trunc_err: None,
-        },
-    )
-    .expect("step");
+    let result = dmrg_2site_step(&envs, &mps, &mpo, site, &eigensolver, &NO_TRUNC).expect("step");
 
     // No truncation requested → trunc_err must be zero (within float
     // slack) and `sum(s²) = ||psi||² = 1` (psi is unit-norm).
@@ -440,10 +420,7 @@ fn heff_edge_sites_succeed() {
             seed: Some(3),
             ..LanczosParams::default()
         }),
-        &TruncSvdParams {
-            chi_max: None,
-            target_trunc_err: None,
-        },
+        &NO_TRUNC,
     )
     .expect("site=0");
     assert!(r0.converged);
@@ -466,10 +443,7 @@ fn heff_edge_sites_succeed() {
             seed: Some(5),
             ..LanczosParams::default()
         }),
-        &TruncSvdParams {
-            chi_max: None,
-            target_trunc_err: None,
-        },
+        &NO_TRUNC,
     )
     .expect("site=n-2");
     assert!(r1.converged);
@@ -582,10 +556,7 @@ fn dmrg_step_surfaces_nonfinite_lanczos_as_error() {
             seed: Some(7),
             ..LanczosParams::default()
         }),
-        &TruncSvdParams {
-            chi_max: None,
-            target_trunc_err: None,
-        },
+        &NO_TRUNC,
     );
 
     match result {

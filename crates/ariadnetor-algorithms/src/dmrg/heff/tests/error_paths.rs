@@ -6,6 +6,7 @@ use super::{identity_mpo, product_state_mps};
 use crate::dmrg::heff::dmrg_2site_step;
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::LanczosParams;
+use crate::test_fixtures::dense_fixtures::NO_TRUNC;
 use ariadnetor_linalg::{LinalgError, TruncSvdParams};
 use ariadnetor_mps::BraketEnvs;
 
@@ -17,10 +18,7 @@ fn heff_error_paths() {
     let mpo = identity_mpo(n, d);
     let mut envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
     let eigensolver = LocalEigensolverParams::Lanczos(LanczosParams::default());
-    let trunc = TruncSvdParams {
-        chi_max: None,
-        target_trunc_err: None,
-    };
+    let trunc = NO_TRUNC;
 
     // site + 1 == n → boundary, invalid for two-site.
     let bad = dmrg_2site_step(&envs, &mps, &mpo, n - 1, &eigensolver, &trunc);

@@ -6,52 +6,27 @@ use crate::dmrg::heff_block_sparse::{
 };
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::{LanczosParams, LinearOp};
+use crate::test_fixtures::dense_fixtures::NO_TRUNC;
 use ariadnetor_linalg::{LinalgError, TruncSvdParams};
 use ariadnetor_mps::BraketEnvs;
 use ariadnetor_mps::{Mpo, TensorChain};
 use ariadnetor_tensor::test_fixtures::legs;
 use ariadnetor_tensor::{
-    BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, ComputeBackendTensorExt,
-    Direction, Host, Sector, U1Sector,
+    BlockCoord, BlockSparseTensor, ComputeBackendTensorExt, Direction, Host, Sector, U1Sector,
 };
 use num_complex::Complex;
 
 use ariadnetor_mps::Mps;
 
-use super::fixtures::{
-    make_n2_mpo_c64, make_n2_mpo_f64, make_n2_mps_c64, make_n2_mps_f64, make_n3_mpo_f64,
-    make_n3_mps_f64,
-};
+use super::fixtures::{make_n2_mpo_c64, make_n2_mps_c64, make_n3_mpo_f64, make_n3_mps_f64};
+use super::n2_f64_chain;
 use ariadnetor_tensor::test_fixtures::densify_bsp_c64;
-
-type F64Storage = BlockSparseStorage<f64>;
-type U1Layout = BlockSparseLayout<U1Sector>;
-
-/// The two-site U(1) f64 chain (`make_n2_mps_f64`, `make_n2_mpo_f64(1.5)`)
-/// with its environments built.
-fn n2_f64_chain() -> (
-    Mps<F64Storage, U1Layout>,
-    Mpo<F64Storage, U1Layout>,
-    BraketEnvs<F64Storage, U1Layout>,
-) {
-    let mps = make_n2_mps_f64();
-    let mpo = make_n2_mpo_f64(1.5);
-    let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("envs build");
-    (mps, mpo, envs)
-}
-
-fn trunc_params(chi_max: Option<usize>) -> TruncSvdParams {
-    TruncSvdParams {
-        chi_max,
-        target_trunc_err: None,
-    }
-}
 
 #[test]
 fn bsp_heff_step_error_paths_invalid_site() {
     let (mps, mpo, envs) = n2_f64_chain();
     let params = LocalEigensolverParams::Lanczos(LanczosParams::default());
-    let trunc = trunc_params(None);
+    let trunc = NO_TRUNC;
     // site = n-1 = 1 is invalid (need site + 1 < n, so site < 1).
     let r = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 1, &params, &trunc);
     assert!(matches!(r, Err(DmrgHeffError::InvalidSite { .. })));
@@ -62,7 +37,7 @@ fn bsp_heff_step_error_paths_invalid_site() {
 #[test]
 fn bsp_heff_step_error_paths_invalid_eigensolver_params() {
     let (mps, mpo, envs) = n2_f64_chain();
-    let trunc = trunc_params(None);
+    let trunc = NO_TRUNC;
 
     let bad_iter = LocalEigensolverParams::Lanczos(LanczosParams {
         max_iter: 0,
@@ -105,7 +80,11 @@ fn bsp_heff_step_error_paths_trunc_svd() {
     // unchanged in `TruncSvd`.
     let (mps, mpo, envs) = n2_f64_chain();
     let params = LocalEigensolverParams::Lanczos(LanczosParams::default());
-    let r = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &params, &trunc_params(Some(0)));
+    let trunc = TruncSvdParams {
+        chi_max: Some(0),
+        ..NO_TRUNC
+    };
+    let r = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &params, &trunc);
     assert!(
         matches!(
             &r,
@@ -137,7 +116,7 @@ fn bsp_heff_step_error_paths_qn_mismatch_mpo_flux() {
     let bad_mpo = Mpo::from_sites(vec![bad_w0, mpo_good.site(1).clone()]);
 
     let params = LocalEigensolverParams::Lanczos(LanczosParams::default());
-    let trunc = trunc_params(None);
+    let trunc = NO_TRUNC;
     let r = dmrg_2site_step_block_sparse(&envs, &mps, &bad_mpo, 0, &params, &trunc);
     assert!(
         matches!(r, Err(DmrgHeffError::QnMismatch { field, .. }) if field.contains("flux")),
@@ -220,7 +199,7 @@ fn bsp_heff_step_error_paths_empty_psi_template() {
     let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("envs build");
 
     let params = LocalEigensolverParams::Lanczos(LanczosParams::default());
-    let trunc = trunc_params(None);
+    let trunc = NO_TRUNC;
     let r = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &params, &trunc);
     assert!(
         matches!(r, Err(DmrgHeffError::QnMismatch { field, .. }) if field == "psi_template"),
@@ -250,7 +229,7 @@ fn bsp_heff_step_error_paths_qn_mismatch_mpo_bra_ket() {
     let bad_mpo = Mpo::from_sites(vec![bad_w0, mpo_good.site(1).clone()]);
 
     let params = LocalEigensolverParams::Lanczos(LanczosParams::default());
-    let trunc = trunc_params(None);
+    let trunc = NO_TRUNC;
     let r = dmrg_2site_step_block_sparse(&envs, &mps, &bad_mpo, 0, &params, &trunc);
     assert!(
         matches!(r, Err(DmrgHeffError::QnMismatch { .. })),
@@ -310,7 +289,7 @@ fn bsp_heff_complex_path() {
         tol: 1e-12,
         seed: Some(42),
     });
-    let trunc = trunc_params(None);
+    let trunc = NO_TRUNC;
     let result = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &params, &trunc).expect("step");
     assert!(result.eigenvalue.is_finite());
     assert!(result.converged);
@@ -329,7 +308,7 @@ fn bsp_validate_inputs_asymmetric_length_mismatch() {
     let mpo_n3 = make_n3_mpo_f64(1.5);
 
     let params = LocalEigensolverParams::Lanczos(LanczosParams::default());
-    let trunc = trunc_params(None);
+    let trunc = NO_TRUNC;
 
     let result = dmrg_2site_step_block_sparse(&envs_n2, &mps_n3, &mpo_n2, 0, &params, &trunc);
     assert!(
@@ -378,7 +357,7 @@ fn bsp_validate_inputs_stale_right_index_pinpoint() {
         .expect("advance_left(1)");
 
     let params = LocalEigensolverParams::Lanczos(LanczosParams::default());
-    let trunc = trunc_params(None);
+    let trunc = NO_TRUNC;
     let result = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &params, &trunc);
     assert!(
         matches!(
@@ -432,7 +411,7 @@ fn bsp_validate_inputs_qn_mismatch_contracted_axis_sectors() {
     let mps_alt = Mps::from_sites(vec![mps_alt0, mps_alt1]);
 
     let params = LocalEigensolverParams::Lanczos(LanczosParams::default());
-    let trunc = trunc_params(None);
+    let trunc = NO_TRUNC;
     let result = dmrg_2site_step_block_sparse(&envs, &mps_alt, &mpo, 0, &params, &trunc);
     assert!(
         matches!(
