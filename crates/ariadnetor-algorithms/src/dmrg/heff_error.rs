@@ -123,8 +123,7 @@ pub enum DmrgHeffError {
         detail: String,
     },
     /// The truncated SVD that splits the optimized two-site block
-    /// failed. Carries that `trunc_svd` error unchanged; no other
-    /// linalg call in the step produces this variant.
+    /// failed. Carries that `trunc_svd` error unchanged.
     #[error("truncated SVD failure during two-site DMRG step")]
     TruncSvd(#[source] LinalgError),
     /// The native Lanczos local eigensolver produced a non-finite
