@@ -6,6 +6,7 @@ use ariadnetor_tensor::{U1Sector, Z2Sector};
 
 use super::*;
 use crate::decomposition::TruncErrTarget;
+use crate::test_util::chi_only;
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -147,6 +148,28 @@ fn assert_approx_eq(a: &[f64], b: &[f64], tol: f64) {
     }
 }
 
+/// Fused sector `sector`'s `U diag(S) Vᴴ`, in `order`, from the SVD factors
+/// `u` (whose first `nrow` legs are the row legs) and `vt`, with `s` the
+/// sector's singular values.
+fn svd_sector_product<S: Sector>(
+    u: &BlockSparseTensorData<f64, S>,
+    s: &[f64],
+    vt: &BlockSparseTensorData<f64, S>,
+    sector: &S,
+    nrow: usize,
+    order: MemoryOrder,
+) -> Vec<f64> {
+    let k = s.len();
+    let u_groups = compute_fused_sector_groups(u, nrow);
+    let u_g = u_groups.iter().find(|g| g.sector == *sector).unwrap();
+    let u_mat = assemble_sector_matrix(u, u_g, order);
+    let vt_groups = compute_fused_sector_groups(vt, 1);
+    let vt_g = vt_groups.iter().find(|g| g.sector == *sector).unwrap();
+    let vt_mat = assemble_sector_matrix(vt, vt_g, order);
+    let sv_vt = diag_scale_vt(s, &vt_mat, k, vt_g.n, order);
+    matmul(&u_mat, u_g.m, k, &sv_vt, vt_g.n, order)
+}
+
 /// Per-sector SVD reconstruction check: U * diag(S) * Vt ≈ original.
 fn verify_svd_reconstruction<S: Sector>(
     tensor: &BlockSparseTensorData<f64, S>,
@@ -165,15 +188,7 @@ fn verify_svd_reconstruction<S: Sector>(
             .find(|(s, _)| *s == group.sector)
             .map(|(_, v)| v.as_slice())
             .unwrap();
-        let k_s = s_data.len();
-        let u_groups = compute_fused_sector_groups(u, nrow);
-        let u_g = u_groups.iter().find(|g| g.sector == group.sector).unwrap();
-        let u_mat = assemble_sector_matrix(u, u_g, order);
-        let vt_groups = compute_fused_sector_groups(vt, 1);
-        let vt_g = vt_groups.iter().find(|g| g.sector == group.sector).unwrap();
-        let vt_mat = assemble_sector_matrix(vt, vt_g, order);
-        let sv_vt = diag_scale_vt(s_data, &vt_mat, k_s, vt_g.n, order);
-        let reconstructed = matmul(&u_mat, u_g.m, k_s, &sv_vt, vt_g.n, order);
+        let reconstructed = svd_sector_product(u, s_data, vt, &group.sector, nrow, order);
         assert_approx_eq(&reconstructed, &original, 1e-10);
     }
 }
@@ -268,10 +283,7 @@ fn nrow_ge_rank_rejected() {
 
 #[test]
 fn trunc_svd_chi_max_zero_rejected() {
-    let params = TruncSvdParams {
-        chi_max: Some(0),
-        target_trunc_err: None,
-    };
+    let params = chi_only(0);
     let err = trunc_svd_block_sparse_with_policy_dense(
         &backend(),
         &sample_u1_rank2(),
@@ -337,10 +349,7 @@ fn svd_nonzero_flux() {
 #[test]
 fn trunc_svd_chi_max() {
     let bs = sample_u1_rank2();
-    let params = TruncSvdParams {
-        chi_max: Some(3),
-        target_trunc_err: None,
-    };
+    let params = chi_only(3);
     let (u, sv, vt, trunc_err) = trunc_svd_block_sparse_with_policy_dense(
         &backend(),
         &bs,
@@ -358,10 +367,7 @@ fn trunc_svd_chi_max() {
 
 #[test]
 fn trunc_svd_no_truncation() {
-    let params = TruncSvdParams {
-        chi_max: Some(100),
-        target_trunc_err: None,
-    };
+    let params = chi_only(100);
     let (_, sv, _, trunc_err) = trunc_svd_block_sparse_with_policy_dense(
         &backend(),
         &sample_u1_rank2(),
@@ -531,10 +537,7 @@ fn trunc_svd_exact_truncation_error() {
     assert!((all_sv[3] - 1.0).abs() < 1e-10);
 
     // chi_max=2: keep [3,2], discard [1,1]
-    let params = TruncSvdParams {
-        chi_max: Some(2),
-        target_trunc_err: None,
-    };
+    let params = chi_only(2);
     let (_, _, _, trunc_err) = trunc_svd_block_sparse_with_policy_dense(
         &backend(),
         &bs,
@@ -600,10 +603,7 @@ fn trunc_svd_zero_sector_bond_structure() {
     // SVs = [3, 2, 1, 1]. chi_max=1 keeps only SV=3 (sector 1).
     // Sector 0 gets k=0, should be excluded from bond.
     let bs = sample_known_svs();
-    let params = TruncSvdParams {
-        chi_max: Some(1),
-        target_trunc_err: None,
-    };
+    let params = chi_only(1);
     let (u, sv, vt, _) = trunc_svd_block_sparse_with_policy_dense(
         &backend(),
         &bs,
@@ -669,10 +669,7 @@ fn lq_rank4_multi_tuple_reconstruction() {
 #[test]
 fn trunc_svd_rank4_multi_tuple_reconstruction() {
     let bs = sample_rank4_multi_tuple();
-    let params = TruncSvdParams {
-        chi_max: Some(2),
-        target_trunc_err: None,
-    };
+    let params = chi_only(2);
     let (u, sv, vt, trunc_err) = trunc_svd_block_sparse_with_policy_dense(
         &backend(),
         &bs,
@@ -773,4 +770,5 @@ fn trunc_svd_empty_tensor_with_target_err() {
 
 mod mutant;
 mod policy_forwarding;
+mod row_major;
 mod trunc_target;

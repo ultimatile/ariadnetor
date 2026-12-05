@@ -21,7 +21,7 @@ use ariadnetor_tensor::{
     BlockCoord, BlockSparseTensor, BlockSparseTensorData, Direction, U1Sector,
 };
 
-use crate::test_util::{RecordingBackend, assert_invalid_argument};
+use crate::test_util::{RecordingBackend, assert_invalid_argument, chi_only};
 use crate::*;
 
 /// Number of kernel descriptors a recording backend has seen across the
@@ -542,10 +542,7 @@ fn expert_lq_bsp_forwards_explicit_policy() {
 #[test]
 fn expert_trunc_svd_bsp_forwards_explicit_policy() {
     let rec = RecordingBackend::new();
-    let params = TruncSvdParams {
-        chi_max: Some(3),
-        target_trunc_err: None,
-    };
+    let params = chi_only(3);
     let _ = expert::trunc_svd(&rec, &rank2(), 1, &params, ExecPolicy::Parallel(0)).unwrap();
     assert_all_eq(
         &rec.svd_recorded(),

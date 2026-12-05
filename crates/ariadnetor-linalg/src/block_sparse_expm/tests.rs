@@ -16,6 +16,7 @@ use crate::block_sparse_decomp::fused_sector::{
 };
 use crate::block_sparse_decomp::to_vec_in_order;
 use crate::expm::{expm_antihermitian_dense, expm_dense, expm_hermitian_dense};
+use crate::test_util::assert_close;
 
 fn c(re: f64, im: f64) -> Complex<f64> {
     Complex::new(re, im)
@@ -72,27 +73,6 @@ fn fill_block<T: Scalar, S: Sector>(
         for c in 0..cols {
             data[mat_idx(r, c, rows, cols, order)] = logical_rowmajor[r * cols + c];
         }
-    }
-}
-
-fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], tol: f64) {
-    assert_eq!(
-        a.len(),
-        b.len(),
-        "length mismatch: {} vs {}",
-        a.len(),
-        b.len()
-    );
-    for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
-        let d = ((x.re() - y.re()).powi(2) + (x.im() - y.im()).powi(2)).sqrt();
-        assert!(
-            d < tol,
-            "index {i}: ({},{}) vs ({},{}) d={d}",
-            x.re(),
-            x.im(),
-            y.re(),
-            y.im()
-        );
     }
 }
 

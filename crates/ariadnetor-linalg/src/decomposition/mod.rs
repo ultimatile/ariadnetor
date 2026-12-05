@@ -263,48 +263,65 @@ pub(crate) fn trunc_svd_with_policy_dense<T: Scalar>(
     // Truncate S: [k_full] -> [chi]
     let s_trunc: Vec<T::Real> = s_data[..chi].to_vec();
 
-    // Layout-aware truncation of U and Vt
-    let order = backend.preferred_order();
-    let u_raw = u_full.data();
-    let vt_raw = vt_full.data();
+    // Truncate U: [m, k_full] -> [m, chi], and Vt: [k_full, n] -> [chi, n],
+    // each in the order its buffer is stored in.
+    let (u_order, vt_order) = (u_full.order(), vt_full.order());
+    let u_trunc = truncate_cols(u_full.data(), m, k_full, chi, u_order);
+    let vt_trunc = truncate_rows(vt_full.data(), k_full, n, chi, vt_order);
 
-    let (u_trunc, vt_trunc) = match order {
-        // TODO: this arm panics via `todo!`; the commented sketch below
-        // is untested. The arm is reachable only when `preferred_order()`
-        // is RowMajor, the backend's SVD accepts row-major descriptors,
-        // and truncation drops at least one singular value.
-        //
-        // U row-major [m, k_full] -> [m, chi]: copy first chi elements per row
-        // let mut u_t = vec![T::zero(); m * chi];
-        // for i in 0..m {
-        //     u_t[i * chi..(i + 1) * chi]
-        //         .copy_from_slice(&u_raw[i * k_full..i * k_full + chi]);
-        // }
-        // Vt row-major [k_full, n] -> [chi, n]: take first chi rows
-        // let vt_t: Vec<T> = vt_raw[..chi * n].to_vec();
-        // (u_t, vt_t)
-        MemoryOrder::RowMajor => {
-            todo!("RowMajor truncation slicing")
-        }
-        MemoryOrder::ColumnMajor => {
-            // U col-major [m, k_full]: columns are contiguous blocks of m elements.
-            // First chi columns = first m*chi elements.
-            let u_t: Vec<T> = u_raw[..m * chi].to_vec();
-            // Vt col-major [k_full, n]: each column has k_full elements.
-            // Extract first chi elements (rows) from each of the n columns.
-            let mut vt_t = vec![T::zero(); chi * n];
-            for j in 0..n {
-                vt_t[j * chi..j * chi + chi].copy_from_slice(&vt_raw[j * k_full..j * k_full + chi]);
-            }
-            (u_t, vt_t)
-        }
-    };
-
-    let u_tensor = backend.make_tensor(u_trunc, vec![m, chi]);
-    let s_tensor = DenseTensorData::from_raw_parts(s_trunc, vec![chi], order);
-    let vt_tensor = backend.make_tensor(vt_trunc, vec![chi, n]);
+    let u_tensor = DenseTensorData::from_raw_parts(u_trunc, vec![m, chi], u_order);
+    let s_tensor = DenseTensorData::from_raw_parts(s_trunc, vec![chi], s_full.order());
+    let vt_tensor = DenseTensorData::from_raw_parts(vt_trunc, vec![chi, n], vt_order);
 
     Ok((u_tensor, s_tensor, vt_tensor, trunc_err))
+}
+
+/// Keep the first `k_t` columns of an `m × k_f` matrix.
+///
+/// `data` holds the `m × k_f` matrix in `order`, and `k_t <= k_f`.
+pub(crate) fn truncate_cols<T: Scalar>(
+    data: &[T],
+    m: usize,
+    k_f: usize,
+    k_t: usize,
+    order: MemoryOrder,
+) -> Vec<T> {
+    assert_eq!(data.len(), m * k_f, "data is not an m × k_f matrix");
+    assert!(k_t <= k_f, "cannot keep {k_t} of {k_f} columns");
+    match order {
+        MemoryOrder::RowMajor => {
+            let mut buf = vec![T::zero(); m * k_t];
+            for r in 0..m {
+                buf[r * k_t..(r + 1) * k_t].copy_from_slice(&data[r * k_f..r * k_f + k_t]);
+            }
+            buf
+        }
+        MemoryOrder::ColumnMajor => data[..k_t * m].to_vec(),
+    }
+}
+
+/// Keep the first `k_t` rows of a `k_f × n` matrix.
+///
+/// `data` holds the `k_f × n` matrix in `order`, and `k_t <= k_f`.
+pub(crate) fn truncate_rows<T: Scalar>(
+    data: &[T],
+    k_f: usize,
+    n: usize,
+    k_t: usize,
+    order: MemoryOrder,
+) -> Vec<T> {
+    assert_eq!(data.len(), k_f * n, "data is not a k_f × n matrix");
+    assert!(k_t <= k_f, "cannot keep {k_t} of {k_f} rows");
+    match order {
+        MemoryOrder::RowMajor => data[..k_t * n].to_vec(),
+        MemoryOrder::ColumnMajor => {
+            let mut buf = vec![T::zero(); k_t * n];
+            for c in 0..n {
+                buf[c * k_t..(c + 1) * k_t].copy_from_slice(&data[c * k_f..c * k_f + k_t]);
+            }
+            buf
+        }
+    }
 }
 
 /// Result of a thin QR decomposition: `(Q, R)`.
@@ -381,3 +398,6 @@ pub(crate) fn qr_with_policy_dense<T: Scalar>(
 
     Ok((q_tensor, r_tensor))
 }
+
+#[cfg(test)]
+mod tests;

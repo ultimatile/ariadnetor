@@ -10,6 +10,7 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
 use super::{IncrementalQr, QrAppendOutcome};
+use crate::test_util::{assert_orthonormal, frob_dist, tol};
 use crate::{LinalgError, inverse_with_backend, qr, tensordot};
 
 /// Deterministic seeded random matrix with entries in `[-1, 1)`. The
@@ -111,46 +112,6 @@ impl ComputeBackend for FlippedOrderBackend {
 }
 
 impl<T: Scalar> OpsFor<DenseStorage<T>> for FlippedOrderBackend {}
-
-/// `a - b` for scalars without a `Sub` bound (`Scalar` carries none).
-fn sub<T: Scalar>(a: T, b: T) -> T {
-    a + b.scale_real(-T::Real::one())
-}
-
-fn tol<T: Scalar>() -> T::Real {
-    let hundred = <T::Real as NumCast>::from(100.0).expect("100 fits the real type");
-    T::Real::epsilon() * hundred
-}
-
-/// Frobenius distance between two equal-shape matrices, via the
-/// order-aware accessor so mixed memory orders compare correctly.
-fn frob_dist<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> T::Real {
-    assert_eq!(a.shape(), b.shape());
-    let mut acc = T::Real::zero();
-    for i in 0..a.shape()[0] {
-        for j in 0..a.shape()[1] {
-            let d = sub(a.get([i, j]), b.get([i, j])).abs();
-            acc = acc + d * d;
-        }
-    }
-    acc.sqrt()
-}
-
-fn assert_orthonormal<T: Scalar>(q: &DenseTensor<T>, msg: &str) {
-    let backend = Host::shared();
-    let backend = backend.as_ref();
-    let gram = tensordot(backend, &q.conj(), q, &[0], &[0]).expect("gram contraction");
-    let k = q.shape()[1];
-    for i in 0..k {
-        for j in 0..k {
-            let expected = if i == j { T::one() } else { T::zero() };
-            assert!(
-                sub(gram.get([i, j]), expected).abs() <= tol::<T>(),
-                "{msg}: gram deviates from identity at [{i},{j}]"
-            );
-        }
-    }
-}
 
 /// `Q (Q^H Y) = Y` — every appended column lies in the span of `Q`.
 fn assert_spans<T: Scalar>(q: &DenseTensor<T>, y: &DenseTensor<T>, msg: &str) {

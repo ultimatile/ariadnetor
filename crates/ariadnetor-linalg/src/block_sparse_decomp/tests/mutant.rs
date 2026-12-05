@@ -4,10 +4,7 @@ use super::*;
 fn trunc_svd_error_and_target_err_arithmetic() {
     let bs = sample_known_svs(); // SVs = [3, 2, 1, 1]
     // chi_max=1 discards [2,1,1] → trunc_err = sqrt(4+1+1) = sqrt(6)
-    let p1 = TruncSvdParams {
-        chi_max: Some(1),
-        target_trunc_err: None,
-    };
+    let p1 = chi_only(1);
     let (_, _, _, err) =
         trunc_svd_block_sparse_with_policy_dense(&backend(), &bs, 1, &p1, ExecPolicy::Sequential)
             .unwrap();
@@ -40,10 +37,7 @@ fn trunc_svd_error_stays_finite_at_overflow_scale() {
         .unwrap()
         .copy_from_slice(&[1e200]);
 
-    let params = TruncSvdParams {
-        chi_max: Some(1),
-        target_trunc_err: None,
-    };
+    let params = chi_only(1);
     let (_, sv, _, err) = trunc_svd_block_sparse_with_policy_dense(
         &backend(),
         &bs,
@@ -60,7 +54,7 @@ fn trunc_svd_error_stays_finite_at_overflow_scale() {
 }
 
 // ---------------------------------------------------------------------------
-// RowMajor: direct tests for fused sector and truncation RM paths
+// RowMajor: direct tests for fused sector RM paths
 // ---------------------------------------------------------------------------
 
 /// Rank-4 tensor where fused sector U1(1) has multi-tuple left AND right,
@@ -219,35 +213,4 @@ fn build_right_tensor_row_major() {
         result.block_data(&BlockCoord(vec![0, 1, 0])).unwrap(),
         &[3.0, 4.0, 5.0, 8.0, 9.0, 10.0]
     );
-}
-
-/// truncate_cols RM: keep first 2 cols of 3×4 RM matrix.
-#[test]
-fn truncate_cols_row_major() {
-    // 3×4 RM matrix
-    #[rustfmt::skip]
-    let data: Vec<f64> = vec![
-        1.0,  2.0,  3.0,  4.0,   // row 0
-        5.0,  6.0,  7.0,  8.0,   // row 1
-        9.0, 10.0, 11.0, 12.0,   // row 2
-    ];
-    let result = truncate_cols(&data, 3, 4, 2, MemoryOrder::RowMajor);
-    // Keep first 2 cols: [[1,2],[5,6],[9,10]]
-    assert_eq!(result, vec![1.0, 2.0, 5.0, 6.0, 9.0, 10.0]);
-}
-
-/// truncate_rows RM: keep first 2 rows of 4×3 RM matrix.
-#[test]
-fn truncate_rows_row_major() {
-    // 4×3 RM matrix
-    #[rustfmt::skip]
-    let data: Vec<f64> = vec![
-        1.0,  2.0,  3.0,   // row 0
-        4.0,  5.0,  6.0,   // row 1
-        7.0,  8.0,  9.0,   // row 2
-        10.0, 11.0, 12.0,  // row 3
-    ];
-    let result = truncate_rows(&data, 4, 3, 2, MemoryOrder::RowMajor);
-    // Keep first 2 rows: [[1,2,3],[4,5,6]]
-    assert_eq!(result, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
 }

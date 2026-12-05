@@ -76,9 +76,6 @@ fn invalid_parameters_are_rejected_without_singular_values() {
         U1Sector(5),
         order(),
     );
-    let params = TruncSvdParams {
-        chi_max: Some(0),
-        target_trunc_err: None,
-    };
+    let params = chi_only(0);
     assert_invalid_argument(trunc(&empty, &params), "chi_max");
 }
