@@ -24,7 +24,7 @@ use ariadnetor_tensor::{
 };
 use num_traits::{ToPrimitive, Zero};
 
-use crate::decomposition::{TruncSvdParams, kept_by_target};
+use crate::decomposition::{TruncSvdParams, kept_by_target, truncate_cols, truncate_rows};
 use crate::error::LinalgError;
 use fused_sector::*;
 
@@ -363,46 +363,6 @@ pub(crate) fn lq_block_sparse_with_policy_dense<T: Scalar, S: Sector>(
 }
 
 // Internal helpers ========================================================
-
-/// Keep the first `k_t` columns of an `m × k_f` matrix.
-fn truncate_cols<T: Scalar>(
-    data: &[T],
-    m: usize,
-    k_f: usize,
-    k_t: usize,
-    order: MemoryOrder,
-) -> Vec<T> {
-    match order {
-        MemoryOrder::RowMajor => {
-            let mut buf = vec![T::zero(); m * k_t];
-            for r in 0..m {
-                buf[r * k_t..(r + 1) * k_t].copy_from_slice(&data[r * k_f..r * k_f + k_t]);
-            }
-            buf
-        }
-        MemoryOrder::ColumnMajor => data[..k_t * m].to_vec(),
-    }
-}
-
-/// Keep the first `k_t` rows of a `k_f × n` matrix.
-fn truncate_rows<T: Scalar>(
-    data: &[T],
-    k_f: usize,
-    n: usize,
-    k_t: usize,
-    order: MemoryOrder,
-) -> Vec<T> {
-    match order {
-        MemoryOrder::RowMajor => data[..k_t * n].to_vec(),
-        MemoryOrder::ColumnMajor => {
-            let mut buf = vec![T::zero(); k_t * n];
-            for c in 0..n {
-                buf[c * k_t..(c + 1) * k_t].copy_from_slice(&data[c * k_f..c * k_f + k_t]);
-            }
-            buf
-        }
-    }
-}
 
 pub(crate) fn validate_nrow(rank: usize, nrow: usize) -> Result<(), LinalgError> {
     if nrow == 0 || nrow >= rank {

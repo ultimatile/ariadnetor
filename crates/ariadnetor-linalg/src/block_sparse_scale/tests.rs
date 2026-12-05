@@ -10,6 +10,7 @@ use crate::block_sparse_contract::contract_block_sparse_with_policy_dense;
 use crate::block_sparse_decomp::{
     BlockScalars, svd_block_sparse_with_policy_dense, trunc_svd_block_sparse_with_policy_dense,
 };
+use crate::test_util::chi_only;
 
 use super::diagonal_scale_block_sparse_dense;
 
@@ -190,10 +191,7 @@ fn scale_trunc_svd_reconstruction() {
         &backend(),
         &bs,
         1,
-        &TruncSvdParams {
-            chi_max: Some(2),
-            target_trunc_err: None,
-        },
+        &chi_only(2),
         ExecPolicy::Sequential,
     )
     .unwrap();

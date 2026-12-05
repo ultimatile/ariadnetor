@@ -9,6 +9,7 @@ use super::eigh_block_sparse_with_policy_dense;
 use crate::block_sparse_decomp::fused_sector::{
     assemble_sector_matrix, compute_fused_sector_groups,
 };
+use crate::test_util::assert_close;
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -90,27 +91,6 @@ fn reconstruct_eigh<T: Scalar>(v: &[T], w: &[T::Real], n: usize, order: MemoryOr
         }
     }
     h
-}
-
-fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], tol: f64) {
-    assert_eq!(
-        a.len(),
-        b.len(),
-        "length mismatch: {} vs {}",
-        a.len(),
-        b.len()
-    );
-    for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
-        let d = ((x.re() - y.re()).powi(2) + (x.im() - y.im()).powi(2)).sqrt();
-        assert!(
-            d < tol,
-            "index {i}: ({},{}) vs ({},{}) d={d}",
-            x.re(),
-            x.im(),
-            y.re(),
-            y.im()
-        );
-    }
 }
 
 /// Per-sector reconstruction check: `V_q diag(w_q) V_q† ≈ H_q`.

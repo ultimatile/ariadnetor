@@ -50,10 +50,7 @@ fn svd_with_policy_forwards_parallel() {
 #[test]
 fn trunc_svd_default_forwards_sequential() {
     let rec = RecordingBackend::new();
-    let params = TruncSvdParams {
-        chi_max: Some(3),
-        target_trunc_err: None,
-    };
+    let params = chi_only(3);
     let _ = trunc_svd_block_sparse_with_policy_dense(
         &rec,
         &multi_sector(),
@@ -68,10 +65,7 @@ fn trunc_svd_default_forwards_sequential() {
 #[test]
 fn trunc_svd_with_policy_forwards_parallel() {
     let rec = RecordingBackend::new();
-    let params = TruncSvdParams {
-        chi_max: Some(3),
-        target_trunc_err: None,
-    };
+    let params = chi_only(3);
     let _ = trunc_svd_block_sparse_with_policy_dense(
         &rec,
         &multi_sector(),

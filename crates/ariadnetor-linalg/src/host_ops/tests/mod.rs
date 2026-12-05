@@ -20,7 +20,7 @@ use ariadnetor_tensor::{
 };
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 
-use crate::test_util::assert_invalid_argument;
+use crate::test_util::{assert_invalid_argument, chi_only};
 use crate::*;
 
 fn tensor(data: Vec<f64>, shape: Vec<usize>) -> DenseTensor<f64> {
@@ -62,10 +62,7 @@ fn svd_matches_twin() {
 fn trunc_svd_matches_twin() {
     let host = NativeBackend::new();
     let t = mat23();
-    let params = TruncSvdParams {
-        chi_max: Some(1),
-        target_trunc_err: None,
-    };
+    let params = chi_only(1);
     let (u, s, vt, err) = t.trunc_svd(1, &params).unwrap();
     let (ru, rs, rvt, rerr) = trunc_svd(&host, &t, 1, &params).unwrap();
     approx_eq(u.data().data(), ru.data().data());

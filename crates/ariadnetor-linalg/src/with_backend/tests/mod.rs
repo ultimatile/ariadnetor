@@ -16,7 +16,7 @@ use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::DenseTensor;
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 
-use crate::test_util::{PolicyQuery, RecordingBackend, ramp};
+use crate::test_util::{PolicyQuery, RecordingBackend, chi_only, ramp};
 use crate::*;
 
 /// Total number of kernel descriptors a recording backend has seen across all
@@ -93,10 +93,7 @@ fn trunc_svd_routes_to_passed_backend() {
     let rec = RecordingBackend::new();
     let host = NativeBackend::new();
     let t = mat23();
-    let params = TruncSvdParams {
-        chi_max: Some(1),
-        target_trunc_err: None,
-    };
+    let params = chi_only(1);
     let (u, s, vt, err) = trunc_svd(&rec, &t, 1, &params).unwrap();
     assert!(total_recorded(&rec) > 0);
     let (hu, hs, hvt, herr) = trunc_svd(&host, &t, 1, &params).unwrap();
@@ -420,10 +417,7 @@ fn svd_queries_policy_with_matrix_dims() {
 #[test]
 fn trunc_svd_queries_policy_with_matrix_dims() {
     let rec = RecordingBackend::new();
-    let params = TruncSvdParams {
-        chi_max: Some(1),
-        target_trunc_err: None,
-    };
+    let params = chi_only(1);
     let _ = trunc_svd(&rec, &ramp(vec![2, 3, 4]), 2, &params).unwrap();
     assert_eq!(
         rec.queries_recorded(),
