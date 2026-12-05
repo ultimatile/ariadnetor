@@ -263,14 +263,15 @@ pub(crate) fn trunc_svd_with_policy_dense<T: Scalar>(
     // Truncate S: [k_full] -> [chi]
     let s_trunc: Vec<T::Real> = s_data[..chi].to_vec();
 
-    // Truncate U: [m, k_full] -> [m, chi], and Vt: [k_full, n] -> [chi, n]
-    let order = backend.preferred_order();
-    let u_trunc = truncate_cols(u_full.data(), m, k_full, chi, order);
-    let vt_trunc = truncate_rows(vt_full.data(), k_full, n, chi, order);
+    // Truncate U: [m, k_full] -> [m, chi], and Vt: [k_full, n] -> [chi, n],
+    // each in the order its buffer is stored in.
+    let (u_order, vt_order) = (u_full.order(), vt_full.order());
+    let u_trunc = truncate_cols(u_full.data(), m, k_full, chi, u_order);
+    let vt_trunc = truncate_rows(vt_full.data(), k_full, n, chi, vt_order);
 
-    let u_tensor = backend.make_tensor(u_trunc, vec![m, chi]);
-    let s_tensor = DenseTensorData::from_raw_parts(s_trunc, vec![chi], order);
-    let vt_tensor = backend.make_tensor(vt_trunc, vec![chi, n]);
+    let u_tensor = DenseTensorData::from_raw_parts(u_trunc, vec![m, chi], u_order);
+    let s_tensor = DenseTensorData::from_raw_parts(s_trunc, vec![chi], s_full.order());
+    let vt_tensor = DenseTensorData::from_raw_parts(vt_trunc, vec![chi, n], vt_order);
 
     Ok((u_tensor, s_tensor, vt_tensor, trunc_err))
 }
