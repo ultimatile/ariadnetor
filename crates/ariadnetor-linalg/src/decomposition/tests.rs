@@ -32,8 +32,7 @@ fn hilbert(i: usize, j: usize) -> f64 {
 
 /// Entry of a complex `3 × 4` matrix: the Hilbert entry plus an imaginary
 /// part that is nonzero on every entry but `(0, 0)`, so `Aᵀ ≠ Aᴴ` and a
-/// transpose / adjoint mix-up in a row-major SVD changes the result. Its
-/// singular values are about `1.8847, 0.85209, 0.52018`.
+/// transpose / adjoint mix-up in a row-major SVD changes the result.
 fn complex_3x4_entry(i: usize, j: usize) -> Complex<f64> {
     assert!(i < 3 && j < 4, "({i}, {j}) lies outside the 3 × 4 fixture");
     let flat = 4 * i + j;
@@ -120,10 +119,7 @@ fn check_row_major_matches_native<T: Scalar<Real = f64>>(
 
     assert_close(s.data(), s_ref.data(), 1e-12);
     assert!(err > 0.0, "{label}: trunc_err must be nonzero");
-    assert!(
-        (err - err_ref).abs() <= 1e-12,
-        "{label}: trunc_err {err} vs {err_ref}"
-    );
+    assert_close(&[err], &[err_ref], 1e-12);
 
     let product = svd_product(&u, &s, &vt);
     let product_ref = svd_product(&u_ref, &s_ref, &vt_ref);
@@ -197,34 +193,29 @@ fn truncate_rows_keeps_leading_rows() {
     }
 }
 
-/// Each precondition of the truncation helpers panics with its own message
-/// when violated, in either order.
+// The truncation helpers check their preconditions before branching on the
+// memory order, so one order exercises each check.
+
 #[test]
-fn truncate_helpers_reject_violated_preconditions() {
-    type Case = (&'static str, fn(MemoryOrder) -> Vec<f64>);
-    let cases: [Case; 4] = [
-        ("data is not an m × k_f matrix", |o| {
-            truncate_cols(&[0.0; 5], 2, 3, 1, o)
-        }),
-        ("cannot keep 4 of 3 columns", |o| {
-            truncate_cols(&[0.0; 6], 2, 3, 4, o)
-        }),
-        ("data is not a k_f × n matrix", |o| {
-            truncate_rows(&[0.0; 5], 3, 2, 1, o)
-        }),
-        ("cannot keep 4 of 3 rows", |o| {
-            truncate_rows(&[0.0; 6], 3, 2, 4, o)
-        }),
-    ];
-    for (expected, call) in cases {
-        for order in [MemoryOrder::RowMajor, MemoryOrder::ColumnMajor] {
-            let panic = std::panic::catch_unwind(|| call(order)).expect_err(expected);
-            let message = panic
-                .downcast_ref::<String>()
-                .map(String::as_str)
-                .or_else(|| panic.downcast_ref::<&str>().copied())
-                .unwrap_or_default();
-            assert!(message.contains(expected), "{order:?}: got {message:?}");
-        }
-    }
+#[should_panic(expected = "data is not an m × k_f matrix")]
+fn truncate_cols_rejects_a_short_buffer() {
+    truncate_cols(&[0.0; 5], 2, 3, 1, MemoryOrder::RowMajor);
+}
+
+#[test]
+#[should_panic(expected = "cannot keep 4 of 3 columns")]
+fn truncate_cols_rejects_more_columns_than_it_has() {
+    truncate_cols(&[0.0; 6], 2, 3, 4, MemoryOrder::RowMajor);
+}
+
+#[test]
+#[should_panic(expected = "data is not a k_f × n matrix")]
+fn truncate_rows_rejects_a_short_buffer() {
+    truncate_rows(&[0.0; 5], 3, 2, 1, MemoryOrder::RowMajor);
+}
+
+#[test]
+#[should_panic(expected = "cannot keep 4 of 3 rows")]
+fn truncate_rows_rejects_more_rows_than_it_has() {
+    truncate_rows(&[0.0; 6], 3, 2, 4, MemoryOrder::RowMajor);
 }
