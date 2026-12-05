@@ -110,19 +110,10 @@ fn trunc_svd_row_major_spectrum_and_residual_match_native() {
         assert_close(s, s_ref, 1e-12);
     }
     assert!(err > 0.0, "trunc_err must be nonzero");
-    assert!(
-        (err - err_ref).abs() < 1e-12,
-        "trunc_err {err} vs {err_ref}"
-    );
+    assert_close(&[err], &[err_ref], 1e-12);
 
     let residual = truncation_residual(&t_rm, &u, &sv, &vt, 2, MemoryOrder::RowMajor);
-    assert!(
-        (residual - err).abs() < 1e-12,
-        "row-major residual {residual} vs trunc_err {err}"
-    );
+    assert_close(&[residual], &[err], 1e-12);
     let residual_ref = truncation_residual(&t_cm, &u_ref, &sv_ref, &vt_ref, 2, order());
-    assert!(
-        (residual_ref - err_ref).abs() < 1e-12,
-        "native residual {residual_ref} vs trunc_err {err_ref}"
-    );
+    assert_close(&[residual_ref], &[err_ref], 1e-12);
 }

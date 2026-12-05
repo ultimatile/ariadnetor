@@ -79,6 +79,7 @@ pub(crate) fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], atol: f64) {
 /// Frobenius distance between two equal-shape matrices, via the
 /// order-aware accessor so mixed memory orders compare correctly.
 pub(crate) fn frob_dist<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> T::Real {
+    assert_eq!(a.shape().len(), 2, "frob_dist compares matrices");
     assert_eq!(a.shape(), b.shape());
     let mut acc = T::Real::zero();
     for i in 0..a.shape()[0] {
@@ -95,6 +96,7 @@ pub(crate) fn frob_dist<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> T:
 pub(crate) fn assert_orthonormal<T: Scalar>(q: &DenseTensor<T>, msg: &str) {
     let backend = Host::shared();
     let backend = backend.as_ref();
+    assert_eq!(q.shape().len(), 2, "assert_orthonormal checks a matrix");
     let gram = tensordot(backend, &q.conj(), q, &[0], &[0]).expect("gram contraction");
     let k = q.shape()[1];
     for i in 0..k {
