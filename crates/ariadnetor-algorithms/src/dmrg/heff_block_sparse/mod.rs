@@ -150,9 +150,9 @@ where
         // `BlockSparseTensor::zeros(...)` template allocates
         // zero blocks. Without this check the underlying solver's
         // `dim >= 1` assertion (Lanczos and ARPACK alike) panics on
-        // otherwise valid user input. Doing the check here (post `new`) avoids a second
-        // template allocation that a validation-time check would
-        // have required.
+        // otherwise valid user input. Doing the check here (post
+        // `new`) avoids a second template allocation that a
+        // validation-time check would have required.
         return Err(DmrgHeffError::QnMismatch {
             site,
             field: "psi_template",
