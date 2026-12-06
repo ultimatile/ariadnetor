@@ -279,14 +279,6 @@ where
         });
     }
 
-    // (The empty-psi-template guard — checking that the
-    // `BlockSparseTensor::zeros(psi_indices, psi_flux)`
-    // built from `psi_indices` / `psi_flux` has at least one
-    // flux-allowed block — is handled in the entry point after
-    // `EffectiveHamiltonian2SiteBlockSparse::new` builds the real
-    // template, to avoid allocating it twice. See the
-    // `heff.dim() == 0` branch in `mod.rs::dmrg_2site_step_block_sparse`.)
-
     // Identity-flux preconditions on env / MPO sites. Without
     // these the matvec output's flux drifts away from psi_flux and
     // the gather template flux check fails inside `apply`.

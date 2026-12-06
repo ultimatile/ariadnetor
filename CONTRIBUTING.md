@@ -16,11 +16,11 @@ cargo make gate        # Local pre-PR gate: fmt-check + clippy + test + doc-chec
 `cargo make gate` is the local pre-PR gate. Its `clippy --all-targets`
 step compiles benches; its `test` step runs unit, integration, and
 example tests and doctests but does not compile or run benches; its
-`doc-check` step builds the workspace docs, private items included, with
-rustdoc warnings denied, catching broken or private intra-doc links and
-invalid-HTML doc comments that `clippy` and the doctests do not. Run
-`cargo make --list-all-steps` for the full task surface. Plain
-`cargo test --workspace` does not run example tests;
+`doc-check` step builds the workspace docs under default features, private
+items included, with rustdoc warnings denied, catching broken or private
+intra-doc links and invalid-HTML doc comments that `clippy` and the
+doctests do not. Run `cargo make --list-all-steps` for the full task
+surface. Plain `cargo test --workspace` does not run example tests;
 `cargo make test-examples` runs them alone.
 
 ### Ad-hoc QA tools (outside the gate)

@@ -149,9 +149,8 @@ where
         // × axis_2) sector lattice — in which case the
         // `BlockSparseTensor::zeros(...)` template allocates
         // zero blocks. Without this check the underlying solver's
-        // `dim >= 1` precondition fires (Lanczos panics, ARPACK
-        // rejects with `InvalidParam`) on otherwise valid user
-        // input. Doing the check here (post `new`) avoids a second
+        // `dim >= 1` assertion (Lanczos and ARPACK alike) panics on
+        // otherwise valid user input. Doing the check here (post `new`) avoids a second
         // template allocation that a validation-time check would
         // have required.
         return Err(DmrgHeffError::QnMismatch {

@@ -17,10 +17,11 @@
 # Coverage note: `gate` is the local pre-PR gate. Its clippy step runs
 # with --all-targets, so it COMPILES benches; its test step runs unit +
 # integration + example tests and doctests but does NOT compile benches;
-# its doc-check step builds the workspace docs, private items included,
-# with rustdoc warnings denied, catching broken / private intra-doc links
-# and invalid-HTML doc comments that clippy and doctests do not. No step
-# in `gate` runs benchmarks — those are on demand via the bench* tasks.
+# its doc-check step builds the workspace docs under default features,
+# private items included, with rustdoc warnings denied, catching broken /
+# private intra-doc links and invalid-HTML doc comments that clippy and
+# doctests do not. No step in `gate` runs benchmarks — those are on
+# demand via the bench* tasks.
 
 [config]
 default_to_workspace = false
@@ -154,7 +155,7 @@ args = ["doc", "--workspace", "--no-deps", "--open"]
 # Both this task and `doc` write target/doc, so after the gate it holds
 # private-inclusive docs until `doc` rebuilds the public-only set.
 [tasks.doc-check]
-description = "Build workspace docs, private items included, denying rustdoc warnings (broken/private intra-doc links, invalid HTML); no browser. Gate step."
+description = "Build workspace docs (default features, private items included) denying rustdoc warnings (broken/private intra-doc links, invalid HTML); no browser. Gate step."
 env = { RUSTDOCFLAGS = "-D warnings" }
 command = "cargo"
 args = ["doc", "--workspace", "--no-deps", "--document-private-items"]
