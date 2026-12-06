@@ -1,14 +1,5 @@
-//! Entry-point validation for the BlockSparse 2-site DMRG step.
-//!
-//! Performs every input-side check up front so the matvec body's
-//! `.expect` calls cannot fire on user input. Covers ranks, per-axis
-//! `total_dim() >= 1`, cross-tensor dim agreement, contracted-axis
-//! QNIndex compatibility (opposite directions + matching sector
-//! lists), env free-output-leg equality with the psi template, MPO
-//! well-formedness (bra-ket duality and bra-vs-MPS-phys direction),
-//! identity-flux preconditions on env / MPO sites, and the selected
-//! local eigensolver's parameter sanity (Lanczos by default, ARPACK
-//! behind the `arpack` feature).
+//! Entry-point validation for the BlockSparse 2-site DMRG step, run
+//! before the effective Hamiltonian is built.
 
 use ariadnetor_core::Scalar;
 use ariadnetor_mps::{Mpo, Mps, TensorChain};
