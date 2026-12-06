@@ -109,12 +109,7 @@ pub struct TwoSiteStepResultBlockSparse<T: Scalar, S: Sector> {
 ///   [`DmrgHeffError::StaleEnv`], [`DmrgHeffError::ShapeMismatch`],
 ///   [`DmrgHeffError::InvalidEigensolverParams`],
 ///   [`DmrgHeffError::TruncSvd`].
-/// - [`DmrgHeffError::QnMismatch`] — BlockSparse-specific QN /
-///   Direction / sector / per-site-flux compatibility check
-///   failed. The matvec body's `.expect` calls cannot fire on user
-///   input because every contract pair, MPO well-formedness
-///   property, env-template-compatibility property, and identity-flux
-///   precondition is validated up front.
+/// - [`DmrgHeffError::QnMismatch`] — BlockSparse-specific.
 /// - [`DmrgHeffError::OrderMismatch`] — BlockSparse-specific: a
 ///   contracted operand's layout order diverged from the host
 ///   substrate's preferred order (surfaced when building the effective

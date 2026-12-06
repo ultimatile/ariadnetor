@@ -241,7 +241,7 @@ args = ["${@}"]
 # ============================================================================
 
 [tasks.gate]
-description = "Local pre-PR gate: fmt-check + clippy (--all-targets, compiles benches) + test (unit/integration/example/doctests) + doc-check (rustdoc warnings denied); does not run benchmarks"
+description = "Local pre-PR gate: fmt-check + clippy (--all-targets, compiles benches) + test (unit/integration/example/doctests) + doc-check (rustdoc warnings denied, private items included); does not run benchmarks"
 dependencies = ["fmt-check", "clippy", "test", "doc-check"]
 
 [tasks.dev]
