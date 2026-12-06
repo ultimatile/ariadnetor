@@ -73,7 +73,8 @@ pub fn permute<T: Scalar, B: OpsFor<DenseStorage<T>>>(
 /// `backend.preferred_order()`, consistent with the decomposition functions.
 ///
 /// Dispatches over the tensor type via [`LinalgContract`], so one bare name serves both
-/// Dense and BlockSparse — the policy-explicit counterpart of [`crate::contract`].
+/// Dense and BlockSparse — the policy-explicit counterpart of
+/// [`crate::contract`](fn@crate::contract).
 pub fn contract<T, Tn, B>(
     backend: &B,
     lhs: &Tn,

@@ -77,8 +77,9 @@ pub struct BlockSparseLayout<S: Sector> {
     flux: S,
     shape: Vec<usize>,
     order: MemoryOrder,
-    /// Cached sum of allowed block sizes; equals expected
-    /// [`BlockSparseStorage::flat_len`](crate::BlockSparseStorage::flat_len).
+    /// Cached sum of allowed block sizes; equals the expected
+    /// [`Storage::flat_len`](crate::Storage::flat_len) of the paired
+    /// `BlockSparseStorage`.
     storage_extent: usize,
 }
 

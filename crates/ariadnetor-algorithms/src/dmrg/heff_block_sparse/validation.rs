@@ -280,7 +280,7 @@ where
     }
 
     // (The empty-psi-template guard — checking that the
-    // `BlockSparseTensorData::zeros(psi_indices, psi_flux, order)`
+    // `BlockSparseTensor::zeros(psi_indices, psi_flux)`
     // built from `psi_indices` / `psi_flux` has at least one
     // flux-allowed block — is handled in the entry point after
     // `EffectiveHamiltonian2SiteBlockSparse::new` builds the real

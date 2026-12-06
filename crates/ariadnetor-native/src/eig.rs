@@ -102,7 +102,7 @@ pub(crate) fn eig_f32(desc: EigDescriptor<'_, f32>) -> Result<(), BackendError> 
     Ok(())
 }
 
-/// General eigenvalue decomposition for Complex<f64> via faer.
+/// General eigenvalue decomposition for `Complex<f64>` via faer.
 pub(crate) fn eig_c64(desc: EigDescriptor<'_, Complex<f64>>) -> Result<(), BackendError> {
     let EigDescriptor {
         n,
@@ -152,7 +152,7 @@ pub(crate) fn eig_c64(desc: EigDescriptor<'_, Complex<f64>>) -> Result<(), Backe
     Ok(())
 }
 
-/// General eigenvalue decomposition for Complex<f32> via faer.
+/// General eigenvalue decomposition for `Complex<f32>` via faer.
 pub(crate) fn eig_c32(desc: EigDescriptor<'_, Complex<f32>>) -> Result<(), BackendError> {
     let EigDescriptor {
         n,

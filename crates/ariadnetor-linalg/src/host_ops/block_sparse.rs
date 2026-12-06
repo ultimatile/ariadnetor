@@ -47,8 +47,9 @@ pub trait BlockSparseHostOps<T: Scalar, S: Sector> {
     /// Host-defaulting counterpart of [`crate::lq`].
     fn lq(&self, nrow: usize) -> Result<BlockSparseQrResult<T, S>, LinalgError>;
 
-    /// Host-defaulting counterpart of [`crate::contract`]; the receiver is the
-    /// left operand and `notation` is two-operand einsum notation.
+    /// Host-defaulting counterpart of [`crate::contract`](fn@crate::contract);
+    /// the receiver is the left operand and `notation` is two-operand einsum
+    /// notation.
     fn contract(
         &self,
         rhs: &BlockSparseTensor<T, S>,

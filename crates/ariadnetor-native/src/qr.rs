@@ -119,7 +119,7 @@ pub(crate) fn qr_f32(desc: QrDescriptor<'_, f32>) -> Result<(), BackendError> {
     Ok(())
 }
 
-/// Thin QR for Complex<f64> via faer: A = Q * R
+/// Thin QR for `Complex<f64>` via faer: A = Q * R
 pub(crate) fn qr_c64(desc: QrDescriptor<'_, Complex<f64>>) -> Result<(), BackendError> {
     let QrDescriptor {
         m,
@@ -177,7 +177,7 @@ pub(crate) fn qr_c64(desc: QrDescriptor<'_, Complex<f64>>) -> Result<(), Backend
     Ok(())
 }
 
-/// Thin QR for Complex<f32> via faer: A = Q * R
+/// Thin QR for `Complex<f32>` via faer: A = Q * R
 pub(crate) fn qr_c32(desc: QrDescriptor<'_, Complex<f32>>) -> Result<(), BackendError> {
     let QrDescriptor {
         m,

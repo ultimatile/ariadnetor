@@ -136,7 +136,7 @@ pub(crate) fn gemm_f32(desc: GemmDescriptor<'_, f32>) -> Result<(), BackendError
     Ok(())
 }
 
-/// GEMM for Complex<f64> via faer: C = alpha * op(A) * op(B) + beta * C
+/// GEMM for `Complex<f64>` via faer: C = alpha * op(A) * op(B) + beta * C
 pub(crate) fn gemm_c64(desc: GemmDescriptor<'_, Complex<f64>>) -> Result<(), BackendError> {
     let GemmDescriptor {
         m,
@@ -199,7 +199,7 @@ pub(crate) fn gemm_c64(desc: GemmDescriptor<'_, Complex<f64>>) -> Result<(), Bac
     Ok(())
 }
 
-/// GEMM for Complex<f32> via faer: C = alpha * op(A) * op(B) + beta * C
+/// GEMM for `Complex<f32>` via faer: C = alpha * op(A) * op(B) + beta * C
 pub(crate) fn gemm_c32(desc: GemmDescriptor<'_, Complex<f32>>) -> Result<(), BackendError> {
     let GemmDescriptor {
         m,

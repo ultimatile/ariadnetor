@@ -134,7 +134,7 @@ pub(crate) fn svd_f32(desc: SvdDescriptor<'_, f32>) -> Result<(), BackendError> 
     Ok(())
 }
 
-/// Thin SVD for Complex<f64> via faer: A = U * diag(S) * V^H
+/// Thin SVD for `Complex<f64>` via faer: A = U * diag(S) * V^H
 pub(crate) fn svd_c64(desc: SvdDescriptor<'_, Complex<f64>>) -> Result<(), BackendError> {
     let SvdDescriptor {
         m,
@@ -197,7 +197,7 @@ pub(crate) fn svd_c64(desc: SvdDescriptor<'_, Complex<f64>>) -> Result<(), Backe
     Ok(())
 }
 
-/// Thin SVD for Complex<f32> via faer: A = U * diag(S) * V^H
+/// Thin SVD for `Complex<f32>` via faer: A = U * diag(S) * V^H
 pub(crate) fn svd_c32(desc: SvdDescriptor<'_, Complex<f32>>) -> Result<(), BackendError> {
     let SvdDescriptor {
         m,

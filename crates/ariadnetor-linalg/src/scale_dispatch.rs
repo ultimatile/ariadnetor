@@ -9,7 +9,7 @@
 //! issue one generic call that serves both flavors, mirroring
 //! [`LinalgDecompose`](crate::LinalgDecompose).
 //!
-//! The trait is sealed through a crate-private [`Sealed`](crate::sealed::Sealed)
+//! The trait is sealed through a crate-private [`Sealed`]
 //! supertrait, so it cannot be implemented downstream and projects no storage /
 //! layout taxonomy onto its public bound surface — `Storage` survives only as a
 //! sealed associated type. The method is an associated function taking

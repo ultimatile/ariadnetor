@@ -9,7 +9,7 @@
 //! `Tn: LinalgDecompose<T>` issue one generic call that serves both flavors,
 //! mirroring the `MpsOps` pattern in `ariadnetor-mps`.
 //!
-//! The trait is sealed through a crate-private [`Sealed`](crate::sealed::Sealed)
+//! The trait is sealed through a crate-private [`Sealed`]
 //! supertrait, so it cannot be implemented downstream and projects no storage /
 //! layout taxonomy onto its public bound surface — `Storage` survives only as a
 //! sealed associated type. Methods are associated functions taking `t: &Self`

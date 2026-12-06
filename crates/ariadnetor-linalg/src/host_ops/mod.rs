@@ -69,7 +69,7 @@ pub trait DenseHostOps<T: Scalar> {
     /// Host-defaulting counterpart of [`crate::eigvals_with_backend`].
     fn eigvals(&self, nrow: usize) -> Result<DenseTensor<T::Complex>, LinalgError>;
 
-    /// Host-defaulting counterpart of [`crate::contract`];
+    /// Host-defaulting counterpart of [`crate::contract`](fn@crate::contract);
     /// the receiver is the left operand.
     fn contract(&self, rhs: &DenseTensor<T>, notation: &str)
     -> Result<DenseTensor<T>, LinalgError>;

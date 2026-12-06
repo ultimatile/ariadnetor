@@ -11,7 +11,7 @@
 //! The tensor carries no compute backend: operations take the backend
 //! explicitly at the call site (see `ariadnetor-linalg`). Convenience
 //! constructors that need a memory order read it from the host substrate
-//! ([`Host`](crate::Host)) without binding the tensor to any backend.
+//! ([`Host`]) without binding the tensor to any backend.
 
 use std::fmt;
 
@@ -34,7 +34,7 @@ mod tests;
 
 /// Memory order for host-resident convenience constructors.
 ///
-/// Read through the [`Host`](crate::Host) substrate alias rather than a
+/// Read through the [`Host`] substrate alias rather than a
 /// `NativeBackend` literal so the host order has a single source and the
 /// substrate can be repointed in one place.
 fn host_order() -> MemoryOrder {

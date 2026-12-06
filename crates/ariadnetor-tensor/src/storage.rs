@@ -1,9 +1,10 @@
 //! Storage abstraction: pure-data tensor element container.
 //!
 //! `Storage` is the data-only half of the tensor split. It exposes only
-//! what is needed to validate buffer length against a [`TensorLayout`]
-//! and to access the element scalar type. Interpretation metadata
-//! (shape, memory order, symmetry sector) lives on the paired
+//! what is needed to validate buffer length against a
+//! [`TensorLayout`](crate::TensorLayout) and to access the element scalar
+//! type. Interpretation metadata (shape, memory order, symmetry sector)
+//! lives on the paired
 //! [`TensorLayout`](crate::TensorLayout), not here.
 
 /// Pure-data tensor element container.

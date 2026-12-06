@@ -1,7 +1,7 @@
 //! BlockSparse / U(1) variant of the 2-site DMRG local update.
 //!
 //! Mirrors [`super::heff`] (the Dense path) for a
-//! `BlockSparseTensorData<T, S>`-backed chain. The effective
+//! `BlockSparseTensor<T, S>`-backed chain. The effective
 //! Hamiltonian built from `(left(i), W[i], W[i+1], right(i+2))` is
 //! exposed as a [`crate::krylov::LinearOp<T>`] so the existing Dense
 //! Krylov solvers (Lanczos by default, ARPACK behind the `arpack`
@@ -14,7 +14,7 @@
 //! BlockSparse Heff implements `apply(&DenseTensor<T>) -> DenseTensor<T>` via:
 //!
 //! 1. **Scatter** the flat input into a populated
-//!    `BlockSparseTensorData` 2-site tensor whose indices and flux
+//!    `BlockSparseTensor` 2-site tensor whose indices and flux
 //!    match the psi template derived from the MPS sites at
 //!    `(site, site+1)`.
 //! 2. **Contract** through the env / W tensors using
@@ -27,7 +27,7 @@
 //!    no axis swap.
 //! 3. **Gather** the rank-4 result back into a flat `DenseTensor<T>`
 //!    of the same length, walking the psi template's
-//!    [`BlockSparseTensorData::block_metas`] and looking up each block
+//!    [`BlockSparseTensor::block_metas`] and looking up each block
 //!    in the contracted output by coordinate.
 //!
 //! Symmetry preservation is structural: the psi template only
@@ -108,8 +108,7 @@ pub struct TwoSiteStepResultBlockSparse<T: Scalar, S: Sector> {
 /// - [`DmrgHeffError::InvalidSite`], [`DmrgHeffError::LengthMismatch`],
 ///   [`DmrgHeffError::StaleEnv`], [`DmrgHeffError::ShapeMismatch`],
 ///   [`DmrgHeffError::InvalidEigensolverParams`],
-///   [`DmrgHeffError::TruncSvd`] — same semantics as
-///   [`super::heff::dmrg_2site_step`].
+///   [`DmrgHeffError::TruncSvd`].
 /// - [`DmrgHeffError::QnMismatch`] — BlockSparse-specific QN /
 ///   Direction / sector / per-site-flux compatibility check
 ///   failed. The matvec body's `.expect` calls cannot fire on user
@@ -148,7 +147,7 @@ where
         // combined `psi_flux = mps_i.flux ⊕ mps_ip1.flux` may
         // still be unreachable on the (axis_0 × axis_1 × axis_1
         // × axis_2) sector lattice — in which case the
-        // `BlockSparseTensorData::zeros(...)` template allocates
+        // `BlockSparseTensor::zeros(...)` template allocates
         // zero blocks. Without this check the underlying solver's
         // `dim >= 1` precondition fires (Lanczos panics, ARPACK
         // rejects with `InvalidParam`) on otherwise valid user

@@ -1,7 +1,7 @@
 //! Sealed serialization capability for the built-in sector types.
 //!
 //! [`SerializableSector`] adds four things the codec needs on top of the
-//! plain [`Sector`](crate::Sector) algebra: a type-identity tag, panic-free
+//! plain [`Sector`] algebra: a type-identity tag, panic-free
 //! `checked_fuse` / `checked_dual` for decode-side block enumeration, and a
 //! raw value codec. It is sealed via a crate-private supertrait, so it stays
 //! strictly narrower than `Sector` — the generic
