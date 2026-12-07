@@ -1,5 +1,6 @@
-//! Shared BlockSparse test fixtures: `QNIndex` leg builders ([`legs`] and
-//! friends) and densify / template helpers ([`densify_bsp_f64`] and friends).
+//! Shared BlockSparse test fixtures: `QNIndex` leg builders
+//! ([`legs`](fn@legs) and friends) and densify / template helpers
+//! ([`densify_bsp_f64`] and friends).
 //!
 //! The module is gated on `cfg(any(test, feature = "test-fixtures"))`: this
 //! crate's own in-lib unit tests reach it as `crate::test_fixtures` under

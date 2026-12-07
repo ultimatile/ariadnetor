@@ -124,7 +124,7 @@ pub(crate) fn lq_f32(desc: LqDescriptor<'_, f32>) -> Result<(), BackendError> {
     Ok(())
 }
 
-/// Thin LQ for Complex<f64>: A = L * Q, computed via QR of A^H
+/// Thin LQ for `Complex<f64>`: A = L * Q, computed via QR of A^H
 pub(crate) fn lq_c64(desc: LqDescriptor<'_, Complex<f64>>) -> Result<(), BackendError> {
     let LqDescriptor {
         m,
@@ -187,7 +187,7 @@ pub(crate) fn lq_c64(desc: LqDescriptor<'_, Complex<f64>>) -> Result<(), Backend
     Ok(())
 }
 
-/// Thin LQ for Complex<f32>: A = L * Q, computed via QR of A^H
+/// Thin LQ for `Complex<f32>`: A = L * Q, computed via QR of A^H
 pub(crate) fn lq_c32(desc: LqDescriptor<'_, Complex<f32>>) -> Result<(), BackendError> {
     let LqDescriptor {
         m,

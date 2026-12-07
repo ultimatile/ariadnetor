@@ -9,7 +9,7 @@
 //! both flavors, mirroring the [`LinalgDecompose`](crate::LinalgDecompose)
 //! pattern for the four decompositions.
 //!
-//! The trait is sealed through a crate-private [`Sealed`](crate::sealed::Sealed)
+//! The trait is sealed through a crate-private [`Sealed`]
 //! supertrait, so it cannot be implemented downstream and projects no storage /
 //! layout taxonomy onto its public bound surface — `Storage` survives only as a
 //! sealed associated type. Methods are associated functions taking
@@ -28,9 +28,10 @@
 //!
 //! # Auto-policy vs explicit policy
 //!
-//! As with [`LinalgDecompose`], the auto-policy *choice* is layout-specific: the
-//! dense path consults the backend's GEMM hook over the reshaped `(m, n, k)`,
-//! while the block-sparse path pins [`ExecPolicy::Sequential`]. Both forms live
+//! As with [`LinalgDecompose`](crate::LinalgDecompose), the auto-policy
+//! *choice* is layout-specific: the dense path consults the backend's GEMM
+//! hook over the reshaped `(m, n, k)`, while the block-sparse path pins
+//! [`ExecPolicy::Sequential`]. Both forms live
 //! on the trait; the public auto entry point is the [`contract`] free fn below,
 //! and the policy-explicit form is published under a bare name through
 //! [`crate::expert`].

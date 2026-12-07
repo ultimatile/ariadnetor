@@ -17,10 +17,11 @@
 # Coverage note: `gate` is the local pre-PR gate. Its clippy step runs
 # with --all-targets, so it COMPILES benches; its test step runs unit +
 # integration + example tests and doctests but does NOT compile benches;
-# its doc-check step builds the workspace docs with rustdoc warnings
-# denied, catching broken / private intra-doc links and invalid-HTML doc
-# comments that clippy and doctests do not. No step in `gate` runs
-# benchmarks — those are on demand via the bench* tasks.
+# its doc-check step builds the workspace docs under default features,
+# private items included, with rustdoc warnings denied, catching broken /
+# private intra-doc links and invalid-HTML doc comments that clippy and
+# doctests do not. No step in `gate` runs benchmarks — those are on
+# demand via the bench* tasks.
 
 [config]
 default_to_workspace = false
@@ -143,16 +144,21 @@ args = ["doc", "--workspace", "--no-deps", "--open"]
 # import can invalidate a link with no compiler or clippy diagnostic; the
 # `test` step's doctests run rustdoc too, but only as a test compiler —
 # they do not lint intra-doc links or HTML, which is what this step adds.
+# --document-private-items makes rustdoc build, and so lint, the docs of
+# private and crate-internal items too; without it a broken link in a
+# private module's doc never reaches rustdoc. Public docs that link to a
+# private item are still reported, as they are without the flag.
 # RUSTDOCFLAGS carries the warnings-as-errors flag because there is no
 # equivalent `cargo doc` CLI switch. Default features only, matching the
-# rest of the gate, so doc warnings inside the feature-gated arpack region
-# are out of scope here (nothing doc-builds it under -D warnings).
-# No --open, unlike the sibling `doc` task.
+# rest of the gate, so docs on items compiled only under a feature or
+# under cfg(test) are not built here and their warnings are out of scope.
+# Both this task and `doc` write target/doc, so after the gate it holds
+# private-inclusive docs until `doc` rebuilds the public-only set.
 [tasks.doc-check]
-description = "Build workspace docs denying rustdoc warnings (broken/private intra-doc links, invalid HTML); no browser. Gate step."
+description = "Build workspace docs (default features, private items included) denying rustdoc warnings (broken/private intra-doc links, invalid HTML); no browser. Gate step."
 env = { RUSTDOCFLAGS = "-D warnings" }
 command = "cargo"
-args = ["doc", "--workspace", "--no-deps"]
+args = ["doc", "--workspace", "--no-deps", "--document-private-items"]
 
 # ============================================================================
 # Benchmark tasks
@@ -235,7 +241,7 @@ args = ["${@}"]
 # ============================================================================
 
 [tasks.gate]
-description = "Local pre-PR gate: fmt-check + clippy (--all-targets, compiles benches) + test (unit/integration/example/doctests) + doc-check (rustdoc warnings denied); does not run benchmarks"
+description = "Local pre-PR gate: fmt-check + clippy (--all-targets, compiles benches) + test (unit/integration/example/doctests) + doc-check (rustdoc warnings denied, private items included); does not run benchmarks"
 dependencies = ["fmt-check", "clippy", "test", "doc-check"]
 
 [tasks.dev]

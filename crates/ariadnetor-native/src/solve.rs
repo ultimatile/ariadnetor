@@ -118,7 +118,7 @@ pub(crate) fn solve_f32(desc: SolveDescriptor<'_, f32>) -> Result<(), BackendErr
     Ok(())
 }
 
-/// Linear solve AX = B for Complex<f64> via faer partial-pivoting LU
+/// Linear solve AX = B for `Complex<f64>` via faer partial-pivoting LU
 pub(crate) fn solve_c64(desc: SolveDescriptor<'_, Complex<f64>>) -> Result<(), BackendError> {
     let SolveDescriptor {
         n,
@@ -171,7 +171,7 @@ pub(crate) fn solve_c64(desc: SolveDescriptor<'_, Complex<f64>>) -> Result<(), B
     Ok(())
 }
 
-/// Linear solve AX = B for Complex<f32> via faer partial-pivoting LU
+/// Linear solve AX = B for `Complex<f32>` via faer partial-pivoting LU
 pub(crate) fn solve_c32(desc: SolveDescriptor<'_, Complex<f32>>) -> Result<(), BackendError> {
     let SolveDescriptor {
         n,

@@ -111,7 +111,7 @@ pub(crate) fn eigh_f32(desc: EighDescriptor<'_, f32>) -> Result<(), BackendError
     Ok(())
 }
 
-/// Self-adjoint eigenvalue decomposition for Complex<f64> via faer
+/// Self-adjoint eigenvalue decomposition for `Complex<f64>` via faer
 ///
 /// Only the lower triangle of `A` is read.
 pub(crate) fn eigh_c64(desc: EighDescriptor<'_, Complex<f64>>) -> Result<(), BackendError> {
@@ -162,7 +162,7 @@ pub(crate) fn eigh_c64(desc: EighDescriptor<'_, Complex<f64>>) -> Result<(), Bac
     Ok(())
 }
 
-/// Self-adjoint eigenvalue decomposition for Complex<f32> via faer
+/// Self-adjoint eigenvalue decomposition for `Complex<f32>` via faer
 ///
 /// Only the lower triangle of `A` is read.
 pub(crate) fn eigh_c32(desc: EighDescriptor<'_, Complex<f32>>) -> Result<(), BackendError> {

@@ -2,13 +2,13 @@
 //!
 //! `TensorLayout` is the interpretation half of the tensor split. It
 //! carries shape and storage-extent information sufficient to validate
-//! a paired [`Storage`](crate::Storage) buffer. Element data lives on
+//! a paired [`Storage`] buffer. Element data lives on
 //! the storage; metadata such as memory order, axis labels, and
 //! symmetry sector lives here.
 
 use crate::Storage;
 
-/// Interpretation metadata for a paired [`Storage`](crate::Storage) buffer.
+/// Interpretation metadata for a paired [`Storage`] buffer.
 ///
 /// A `TensorLayout` describes how to read the flat buffer: the logical
 /// shape, and the number of element slots the buffer is expected to
@@ -21,7 +21,7 @@ pub trait TensorLayout {
     fn shape(&self) -> &[usize];
 
     /// Expected flat storage length for any compatible
-    /// [`Storage`](crate::Storage).
+    /// [`Storage`].
     ///
     /// For [`DenseLayout`](crate::DenseLayout) this equals
     /// `shape().iter().product()`; for

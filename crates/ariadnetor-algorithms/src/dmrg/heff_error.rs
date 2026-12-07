@@ -16,10 +16,9 @@ use crate::krylov::ArpackError;
 /// (`dmrg_2site_step` for the Dense path, and
 /// `dmrg_2site_step_block_sparse` for the
 /// BlockSparse / U(1) path; both crate-internal). Most variants are
-/// produced by both; the
-/// [`DmrgHeffError::QnMismatch`] variant is BlockSparse-specific
-/// and only surfaces from the BlockSparse entry point's QN /
-/// Direction / sector / per-site-flux pre-validation.
+/// produced by both; [`DmrgHeffError::QnMismatch`] and
+/// [`DmrgHeffError::OrderMismatch`] are BlockSparse-specific and only
+/// surface from the BlockSparse entry point.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum DmrgHeffError {
@@ -82,21 +81,21 @@ pub enum DmrgHeffError {
         /// Extent actually found on the input.
         actual: usize,
     },
-    /// A QNIndex / Direction / sector / per-site-flux compatibility
-    /// check on a BlockSparse 2-site step's inputs failed. Surfaced
-    /// up front by `dmrg_2site_step_block_sparse` so the matvec
-    /// body's `.expect` calls cannot fire on user input. `field`
-    /// names the leg pair (or single leg for MPO well-formedness
-    /// checks), and `detail` carries a human-readable summary of
-    /// the offending `(sector list, direction, flux-if-applicable)`
-    /// data on each side.
+    /// A QNIndex / Direction / sector / flux compatibility check on a
+    /// BlockSparse 2-site step's inputs failed, or no sector tuple of
+    /// the two-site legs reaches the combined flux of the two MPS
+    /// sites, so the psi template has no block
+    /// (`field = "psi_template"`). Returned by
+    /// `dmrg_2site_step_block_sparse` before the local eigensolver
+    /// runs.
     #[error("QN mismatch at site {site}, {field}: {detail}")]
     QnMismatch {
         /// Left site of the two-site block being stepped.
         site: usize,
-        /// Names the offending leg pair (or single leg).
+        /// Names the failed check, such as a leg pair or
+        /// `"psi_template"`.
         field: &'static str,
-        /// Human-readable summary of the incompatible QN data on each side.
+        /// Human-readable summary of the QN data behind the mismatch.
         detail: String,
     },
     /// The layout `MemoryOrder` of one of the BlockSparse 2-site

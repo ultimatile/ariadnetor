@@ -30,7 +30,7 @@
 //! — a regime the diagonal test cannot see, because the offending
 //! diagonal entries sit legitimately above the tolerance. The terminal
 //! accessor [`IncrementalQr::into_orthonormal_q`] therefore repairs the
-//! basis with one plain [`qr`](crate::qr) pass whenever more than a
+//! basis with one plain [`qr`] pass whenever more than a
 //! single block was appended.
 //!
 //! The rank test itself is only meaningful over finite diagonals. A
@@ -186,7 +186,7 @@ impl<T: Scalar> IncrementalQr<T> {
     ///
     /// A single append is one plain Householder QR, whose Q is orthonormal
     /// by construction and returned as is. Any longer history gets one
-    /// re-orthonormalizing [`qr`](crate::qr) pass, which repairs both
+    /// re-orthonormalizing [`qr`] pass, which repairs both
     /// gradual block Gram-Schmidt loss and the overlap a rank-deficient
     /// final append can introduce (see the module doc), while keeping
     /// every appended column inside the span.

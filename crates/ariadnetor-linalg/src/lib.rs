@@ -13,7 +13,7 @@
 //!   [`permute_with_backend`], [`trace_with_backend`], the block-sparse family
 //!   ([`permute_block_sparse_with_backend`], …). Contraction, the four
 //!   decompositions, and diagonal scaling instead dispatch over the tensor type through
-//!   the unified [`contract`], [`svd`] / [`trunc_svd`] / [`qr`] / [`lq`], and
+//!   the unified [`contract`](fn@contract), [`svd`] / [`trunc_svd`] / [`qr`] / [`lq`], and
 //!   [`diagonal_scale`] free fns ([`LinalgContract`] / [`LinalgDecompose`] /
 //!   [`LinalgScale`]), so one call serves both Dense and BlockSparse. The
 //!   `*_with_policy` variants add an explicit

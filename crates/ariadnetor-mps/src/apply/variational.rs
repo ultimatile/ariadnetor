@@ -9,11 +9,11 @@
 //! refine the tensors without changing it.
 //!
 //! Host-pinned: the three-layer `⟨φ|W|ψ⟩` environment is the host-resident
-//! [`BraketEnvs`](crate::env::BraketEnvs) primitive, so — like DMRG — the whole
+//! [`BraketEnvs`] primitive, so — like DMRG — the whole
 //! computation runs on the [`Host`] substrate and the caller's backend is not
 //! consulted. The single-site center moves reuse the state-preserving
-//! [`left_qr_step`](crate::canonicalize::left_qr_step) /
-//! [`right_lq_step`](crate::canonicalize::right_lq_step) gauge steps, which keep
+//! [`left_qr_step`] /
+//! [`right_lq_step`] gauge steps, which keep
 //! the swept state invariant so the per-cycle objective is monotone.
 
 use ariadnetor_core::Scalar;
