@@ -16,8 +16,11 @@ use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::DenseTensor;
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 
-use crate::test_util::{PolicyQuery, RecordingBackend, chi_only, ramp};
+use crate::test_util::{PolicyQuery, RecordingBackend, assert_close, chi_only, ramp};
 use crate::*;
+
+/// Absolute tolerance of the closeness checks in this module.
+const TOL: f64 = 1e-10;
 
 /// Total number of kernel descriptors a recording backend has seen across all
 /// op families. Zero means the backend drove no computation.
@@ -50,13 +53,6 @@ fn mat22() -> DenseTensor<f64> {
     tensor(vec![4.0, 1.0, 2.0, 3.0], vec![2, 2])
 }
 
-fn approx_eq(a: &[f64], b: &[f64]) {
-    assert_eq!(a.len(), b.len(), "length mismatch");
-    for (x, y) in a.iter().zip(b) {
-        assert!((x - y).abs() < 1e-10, "value mismatch: {x} vs {y}");
-    }
-}
-
 /// Compare two complex eigenvalue multisets order-insensitively: the backend
 /// contract promises no eigenvalue ordering, so sort both by `(re, im)` before
 /// the element-wise tolerance check.
@@ -68,7 +64,7 @@ fn eigvals_eq(a: &[ariadnetor_core::Complex<f64>], b: &[ariadnetor_core::Complex
     a.sort_by(|x, y| key(x).partial_cmp(&key(y)).unwrap());
     b.sort_by(|x, y| key(x).partial_cmp(&key(y)).unwrap());
     for (x, y) in a.iter().zip(&b) {
-        assert!((x - y).norm() < 1e-10, "value mismatch: {x} vs {y}");
+        assert!((x - y).norm() < TOL, "value mismatch: {x} vs {y}");
     }
 }
 
@@ -83,9 +79,9 @@ fn svd_routes_to_passed_backend() {
         "passed backend must run the kernel"
     );
     let (hu, hs, hvt) = svd(&host, &t, 1).unwrap();
-    approx_eq(u.data().data(), hu.data().data());
-    approx_eq(s.data().data(), hs.data().data());
-    approx_eq(vt.data().data(), hvt.data().data());
+    assert_close(u.data().data(), hu.data().data(), TOL);
+    assert_close(s.data().data(), hs.data().data(), TOL);
+    assert_close(vt.data().data(), hvt.data().data(), TOL);
 }
 
 #[test]
@@ -97,10 +93,10 @@ fn trunc_svd_routes_to_passed_backend() {
     let (u, s, vt, err) = trunc_svd(&rec, &t, 1, &params).unwrap();
     assert!(total_recorded(&rec) > 0);
     let (hu, hs, hvt, herr) = trunc_svd(&host, &t, 1, &params).unwrap();
-    approx_eq(u.data().data(), hu.data().data());
-    approx_eq(s.data().data(), hs.data().data());
-    approx_eq(vt.data().data(), hvt.data().data());
-    assert!((err - herr).abs() < 1e-10);
+    assert_close(u.data().data(), hu.data().data(), TOL);
+    assert_close(s.data().data(), hs.data().data(), TOL);
+    assert_close(vt.data().data(), hvt.data().data(), TOL);
+    assert!((err - herr).abs() < TOL);
 }
 
 #[test]
@@ -111,8 +107,8 @@ fn qr_routes_to_passed_backend() {
     let (q, r) = qr(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let (hq, hr) = qr(&host, &t, 1).unwrap();
-    approx_eq(q.data().data(), hq.data().data());
-    approx_eq(r.data().data(), hr.data().data());
+    assert_close(q.data().data(), hq.data().data(), TOL);
+    assert_close(r.data().data(), hr.data().data(), TOL);
 }
 
 #[test]
@@ -123,8 +119,8 @@ fn lq_routes_to_passed_backend() {
     let (l, q) = lq(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let (hl, hq) = lq(&host, &t, 1).unwrap();
-    approx_eq(l.data().data(), hl.data().data());
-    approx_eq(q.data().data(), hq.data().data());
+    assert_close(l.data().data(), hl.data().data(), TOL);
+    assert_close(q.data().data(), hq.data().data(), TOL);
 }
 
 #[test]
@@ -135,8 +131,8 @@ fn eigh_routes_to_passed_backend() {
     let (w, v) = eigh_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let (hw, hv) = eigh_with_backend(&host, &t, 1).unwrap();
-    approx_eq(w.data().data(), hw.data().data());
-    approx_eq(v.data().data(), hv.data().data());
+    assert_close(w.data().data(), hw.data().data(), TOL);
+    assert_close(v.data().data(), hv.data().data(), TOL);
 }
 
 #[test]
@@ -148,8 +144,8 @@ fn tridiag_eigh_routes_to_passed_backend() {
     let (w, v) = tridiag_eigh_with_backend(&rec, &d, &e).unwrap();
     assert_eq!(rec.tridiag_eigh_policies.lock().unwrap().len(), 1);
     let (hw, hv) = tridiag_eigh_with_backend(&host, &d, &e).unwrap();
-    approx_eq(w.data().data(), hw.data().data());
-    approx_eq(v.data().data(), hv.data().data());
+    assert_close(w.data().data(), hw.data().data(), TOL);
+    assert_close(v.data().data(), hv.data().data(), TOL);
 }
 
 #[test]
@@ -169,9 +165,10 @@ fn eigvalsh_routes_to_passed_backend() {
     let t = sym2();
     let w = eigvalsh_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
-    approx_eq(
+    assert_close(
         w.data().data(),
         eigvalsh_with_backend(&host, &t, 1).unwrap().data().data(),
+        TOL,
     );
 }
 
@@ -206,7 +203,7 @@ fn contract_routes_to_passed_backend() {
     let out = contract(&rec, &lhs, &rhs, "ab,bc->ac").unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = contract(&host, &lhs, &rhs, "ab,bc->ac").unwrap();
-    approx_eq(out.data().data(), hout.data().data());
+    assert_close(out.data().data(), hout.data().data(), TOL);
 }
 
 #[test]
@@ -218,7 +215,7 @@ fn einsum_routes_to_passed_backend() {
     let out = einsum_with_backend(&rec, &[&lhs, &rhs], "ab,bc->ac").unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = einsum_with_backend(&host, &[&lhs, &rhs], "ab,bc->ac").unwrap();
-    approx_eq(out.data().data(), hout.data().data());
+    assert_close(out.data().data(), hout.data().data(), TOL);
 }
 
 #[test]
@@ -229,7 +226,7 @@ fn permute_routes_to_passed_backend() {
     let out = permute_with_backend(&rec, &t, &[1, 0]).unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = permute_with_backend(&host, &t, &[1, 0]).unwrap();
-    approx_eq(out.data().data(), hout.data().data());
+    assert_close(out.data().data(), hout.data().data(), TOL);
 }
 
 /// An invalid `perm` must surface as `LinalgError::InvalidArgument` rather than
@@ -281,7 +278,7 @@ fn solve_routes_to_passed_backend() {
     let out = solve_with_backend(&rec, &a, &b, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = solve_with_backend(&host, &a, &b, 1).unwrap();
-    approx_eq(out.data().data(), hout.data().data());
+    assert_close(out.data().data(), hout.data().data(), TOL);
 }
 
 #[test]
@@ -292,7 +289,7 @@ fn inverse_routes_to_passed_backend() {
     let out = inverse_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = inverse_with_backend(&host, &t, 1).unwrap();
-    approx_eq(out.data().data(), hout.data().data());
+    assert_close(out.data().data(), hout.data().data(), TOL);
 }
 
 #[test]
@@ -303,7 +300,7 @@ fn expm_hermitian_routes_to_passed_backend() {
     let out = expm_hermitian_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = expm_hermitian_with_backend(&host, &t, 1).unwrap();
-    approx_eq(out.data().data(), hout.data().data());
+    assert_close(out.data().data(), hout.data().data(), TOL);
 }
 
 #[test]
@@ -320,7 +317,7 @@ fn expm_antihermitian_routes_to_passed_backend() {
     assert!(total_recorded(&rec) > 0);
     let hout = expm_antihermitian_with_backend(&host, &t, 1).unwrap();
     for (x, y) in out.data().data().iter().zip(hout.data().data()) {
-        assert!((x - y).norm() < 1e-10, "value mismatch: {x} vs {y}");
+        assert!((x - y).norm() < TOL, "value mismatch: {x} vs {y}");
     }
 }
 
@@ -332,7 +329,7 @@ fn expm_routes_to_passed_backend() {
     let out = expm_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = expm_with_backend(&host, &t, 1).unwrap();
-    approx_eq(out.data().data(), hout.data().data());
+    assert_close(out.data().data(), hout.data().data(), TOL);
 }
 
 // --- Allocation-only ops: the backend drives no observable kernel, so only
@@ -345,7 +342,7 @@ fn trace_matches_host() {
     let t = mat22();
     let out = trace_with_backend(&rec, &t, &[(0, 1)]).unwrap();
     let hout = trace_with_backend(&host, &t, &[(0, 1)]).unwrap();
-    approx_eq(out.data().data(), hout.data().data());
+    assert_close(out.data().data(), hout.data().data(), TOL);
 }
 
 #[test]
@@ -355,7 +352,7 @@ fn diag_matches_host() {
     let t = tensor(vec![1.0, 2.0, 3.0], vec![3]);
     let out = diag_with_backend(&rec, &t).unwrap();
     let hout = diag_with_backend(&host, &t).unwrap();
-    approx_eq(out.data().data(), hout.data().data());
+    assert_close(out.data().data(), hout.data().data(), TOL);
 }
 
 #[test]
@@ -366,7 +363,7 @@ fn diagonal_scale_matches_host() {
     let weights = [10.0, 20.0];
     let out = diagonal_scale(&rec, &t, &weights, 0).unwrap();
     let hout = diagonal_scale(&host, &t, &weights, 0).unwrap();
-    approx_eq(out.data().data(), hout.data().data());
+    assert_close(out.data().data(), hout.data().data(), TOL);
 }
 
 /// Dense counterpart of the block-sparse `expert::*` policy-forwarding tests:

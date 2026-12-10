@@ -2,6 +2,7 @@ use ariadnetor_core::Complex;
 use ariadnetor_core::Scalar;
 use ariadnetor_core::backend::{ComputeBackend, MemoryOrder};
 use ariadnetor_native::NativeBackend;
+use ariadnetor_tensor::flat_index;
 use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
 use ariadnetor_tensor::{
     BlockCoord, BlockSparseTensorData, DenseTensorData, Direction, Sector, U1Sector,
@@ -16,7 +17,7 @@ use crate::block_sparse_decomp::fused_sector::{
 };
 use crate::block_sparse_decomp::to_vec_in_order;
 use crate::expm::{expm_antihermitian_dense, expm_dense, expm_hermitian_dense};
-use crate::test_util::assert_close;
+use crate::test_util::{assert_close, fill_block};
 
 fn c(re: f64, im: f64) -> Complex<f64> {
     Complex::new(re, im)
@@ -47,32 +48,6 @@ fn expect_invalid_argument<T: Scalar, S: Sector>(result: ExpmOut<T, S>, substr: 
         }
         Err(other) => panic!("expected InvalidArgument, got {other:?}"),
         Ok(_) => panic!("expected an error, got Ok"),
-    }
-}
-
-fn mat_idx(row: usize, col: usize, rows: usize, cols: usize, order: MemoryOrder) -> usize {
-    match order {
-        MemoryOrder::RowMajor => row * cols + col,
-        MemoryOrder::ColumnMajor => col * rows + row,
-    }
-}
-
-/// Write a `rows × cols` block from a logical row-major matrix into the tensor's
-/// storage order. A non-symmetric block differs between the two orders, so the
-/// placement must honor `order`.
-fn fill_block<T: Scalar, S: Sector>(
-    bs: &mut BlockSparseTensorData<T, S>,
-    coord: &[usize],
-    logical_rowmajor: &[T],
-    rows: usize,
-    cols: usize,
-    order: MemoryOrder,
-) {
-    let data = bs.block_data_mut(&BlockCoord(coord.to_vec())).unwrap();
-    for r in 0..rows {
-        for c in 0..cols {
-            data[mat_idx(r, c, rows, cols, order)] = logical_rowmajor[r * cols + c];
-        }
     }
 }
 
@@ -123,8 +98,8 @@ fn assert_adjoint_structure<T, S>(
         let a = assemble_sector_matrix(tensor, group, order);
         for i in 0..n {
             for j in 0..n {
-                let aij = a[mat_idx(i, j, n, n, order)];
-                let aji = a[mat_idx(j, i, n, n, order)];
+                let aij = a[flat_index(&[i, j], &[n, n], order)];
+                let aji = a[flat_index(&[j, i], &[n, n], order)];
                 let target = T::from_real_imag(sign * aji.re(), -sign * aji.im());
                 let d =
                     ((aij.re() - target.re()).powi(2) + (aij.im() - target.im()).powi(2)).sqrt();
@@ -146,14 +121,13 @@ fn general_rank2_f64() -> BlockSparseTensorData<f64, U1Sector> {
         U1Sector(0),
         order(),
     );
-    fill_block(&mut bs, &[0, 0], &[1.0, -2.0, 2.0, 1.0], 2, 2, order());
+    fill_block(&mut bs, &[0, 0], &[1.0, -2.0, 2.0, 1.0], 2, 2);
     fill_block(
         &mut bs,
         &[1, 1],
         &[5.0, 1.0, 2.0, 0.0, 6.0, 1.0, 1.0, 0.0, 7.0],
         3,
         3,
-        order(),
     );
     bs
 }
@@ -172,9 +146,8 @@ fn general_rank2_c64() -> BlockSparseTensorData<Complex<f64>, U1Sector> {
         &[c(1.0, 1.0), c(2.0, 0.0), c(0.0, 0.0), c(3.0, -1.0)],
         2,
         2,
-        order(),
     );
-    fill_block(&mut bs, &[1, 1], &[c(4.0, 2.0)], 1, 1, order());
+    fill_block(&mut bs, &[1, 1], &[c(4.0, 2.0)], 1, 1);
     bs
 }
 
@@ -209,8 +182,8 @@ fn hermitian_rank2_f64() -> BlockSparseTensorData<f64, U1Sector> {
         U1Sector(0),
         order(),
     );
-    fill_block(&mut bs, &[0, 0], &[2.0, 1.0, 1.0, 3.0], 2, 2, order());
-    fill_block(&mut bs, &[1, 1], &[5.0], 1, 1, order());
+    fill_block(&mut bs, &[0, 0], &[2.0, 1.0, 1.0, 3.0], 2, 2);
+    fill_block(&mut bs, &[1, 1], &[5.0], 1, 1);
     bs
 }
 
@@ -229,9 +202,8 @@ fn hermitian_rank2_c64() -> BlockSparseTensorData<Complex<f64>, U1Sector> {
         &[c(2.0, 0.0), c(1.0, 1.0), c(1.0, -1.0), c(3.0, 0.0)],
         2,
         2,
-        order(),
     );
-    fill_block(&mut bs, &[1, 1], &[c(4.0, 0.0)], 1, 1, order());
+    fill_block(&mut bs, &[1, 1], &[c(4.0, 0.0)], 1, 1);
     bs
 }
 
@@ -250,9 +222,8 @@ fn antihermitian_rank2_c64() -> BlockSparseTensorData<Complex<f64>, U1Sector> {
         &[c(0.0, 1.0), c(1.0, 1.0), c(-1.0, 1.0), c(0.0, 2.0)],
         2,
         2,
-        order(),
     );
-    fill_block(&mut bs, &[1, 1], &[c(0.0, 3.0)], 1, 1, order());
+    fill_block(&mut bs, &[1, 1], &[c(0.0, 3.0)], 1, 1);
     bs
 }
 
@@ -375,7 +346,7 @@ fn with_sector_1(
     mut bs: BlockSparseTensorData<Complex<f64>, U1Sector>,
     v: Complex<f64>,
 ) -> BlockSparseTensorData<Complex<f64>, U1Sector> {
-    fill_block(&mut bs, &[1, 1], &[v], 1, 1, order());
+    fill_block(&mut bs, &[1, 1], &[v], 1, 1);
     bs
 }
 
@@ -433,7 +404,7 @@ fn rank4_nonsquare_subblocks(
                 scale * s(i, j) + c(extra, 0.0)
             })
             .collect();
-        fill_block(&mut bs, &coord, &logical, m, n, order());
+        fill_block(&mut bs, &coord, &logical, m, n);
     }
     bs
 }

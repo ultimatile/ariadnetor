@@ -1,12 +1,13 @@
 use ariadnetor_core::backend::{ComputeBackend, MemoryOrder};
 use ariadnetor_native::NativeBackend;
+use ariadnetor_tensor::flat_index;
 use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
 use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction};
 use ariadnetor_tensor::{U1Sector, Z2Sector};
 
 use super::*;
 use crate::decomposition::TruncErrTarget;
-use crate::test_util::chi_only;
+use crate::test_util::{assert_close, chi_only};
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -99,22 +100,16 @@ fn sample_u1_nonzero_flux() -> BlockSparseTensorData<f64, U1Sector> {
 }
 // -- Dense helpers for verification ------------------------------------------
 
-fn mat_idx(row: usize, col: usize, rows: usize, cols: usize, order: MemoryOrder) -> usize {
-    match order {
-        MemoryOrder::RowMajor => row * cols + col,
-        MemoryOrder::ColumnMajor => col * rows + row,
-    }
-}
-
 fn matmul(a: &[f64], m: usize, k: usize, b: &[f64], n: usize, order: MemoryOrder) -> Vec<f64> {
     let mut c = vec![0.0; m * n];
     for i in 0..m {
         for j in 0..n {
             let mut sum = 0.0;
             for p in 0..k {
-                sum += a[mat_idx(i, p, m, k, order)] * b[mat_idx(p, j, k, n, order)];
+                sum +=
+                    a[flat_index(&[i, p], &[m, k], order)] * b[flat_index(&[p, j], &[k, n], order)];
             }
-            c[mat_idx(i, j, m, n, order)] = sum;
+            c[flat_index(&[i, j], &[m, n], order)] = sum;
         }
     }
     c
@@ -124,28 +119,11 @@ fn diag_scale_vt(s: &[f64], vt: &[f64], k: usize, n: usize, order: MemoryOrder) 
     let mut result = vt.to_vec();
     for (i, &si) in s.iter().enumerate().take(k) {
         for j in 0..n {
-            let idx = mat_idx(i, j, k, n, order);
+            let idx = flat_index(&[i, j], &[k, n], order);
             result[idx] *= si;
         }
     }
     result
-}
-
-fn assert_approx_eq(a: &[f64], b: &[f64], tol: f64) {
-    assert_eq!(
-        a.len(),
-        b.len(),
-        "length mismatch: {} vs {}",
-        a.len(),
-        b.len()
-    );
-    for (i, (&x, &y)) in a.iter().zip(b.iter()).enumerate() {
-        assert!(
-            (x - y).abs() < tol,
-            "index {i}: {x} vs {y} (diff={})",
-            (x - y).abs()
-        );
-    }
 }
 
 /// Fused sector `sector`'s `U diag(S) Vᴴ`, in `order`, from the SVD factors
@@ -189,7 +167,7 @@ fn verify_svd_reconstruction<S: Sector>(
             .map(|(_, v)| v.as_slice())
             .unwrap();
         let reconstructed = svd_sector_product(u, s_data, vt, &group.sector, nrow, order);
-        assert_approx_eq(&reconstructed, &original, 1e-10);
+        assert_close(&reconstructed, &original, 1e-10);
     }
 }
 
@@ -212,7 +190,7 @@ fn verify_two_factor_reconstruction<S: Sector>(
         let r_g = r_groups.iter().find(|g| g.sector == group.sector).unwrap();
         let r_mat = assemble_sector_matrix(right, r_g, order);
         let reconstructed = matmul(&l_mat, l_g.m, k, &r_mat, r_g.n, order);
-        assert_approx_eq(&reconstructed, &original, 1e-10);
+        assert_close(&reconstructed, &original, 1e-10);
     }
 }
 
@@ -393,8 +371,8 @@ fn assert_orthonormal_columns<S: Sector>(q: &BlockSparseTensorData<f64, S>, orde
         for i in 0..k {
             for j in 0..k {
                 for p in 0..m {
-                    qtq[i * k + j] +=
-                        q_mat[mat_idx(p, i, m, k, order)] * q_mat[mat_idx(p, j, m, k, order)];
+                    qtq[i * k + j] += q_mat[flat_index(&[p, i], &[m, k], order)]
+                        * q_mat[flat_index(&[p, j], &[m, k], order)];
                 }
             }
         }
@@ -419,8 +397,8 @@ fn assert_orthonormal_rows<S: Sector>(q: &BlockSparseTensorData<f64, S>, order: 
         for i in 0..k {
             for j in 0..k {
                 for p in 0..n {
-                    qqt[i * k + j] +=
-                        q_mat[mat_idx(i, p, k, n, order)] * q_mat[mat_idx(j, p, k, n, order)];
+                    qqt[i * k + j] += q_mat[flat_index(&[i, p], &[k, n], order)]
+                        * q_mat[flat_index(&[j, p], &[k, n], order)];
                 }
             }
         }

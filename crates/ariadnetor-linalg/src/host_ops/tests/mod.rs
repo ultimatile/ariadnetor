@@ -20,8 +20,11 @@ use ariadnetor_tensor::{
 };
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 
-use crate::test_util::{assert_invalid_argument, chi_only};
+use crate::test_util::{assert_close, assert_invalid_argument, chi_only};
 use crate::*;
+
+/// Absolute tolerance of the closeness checks in this module.
+const TOL: f64 = 1e-10;
 
 fn tensor(data: Vec<f64>, shape: Vec<usize>) -> DenseTensor<f64> {
     Host::shared().dense(data, shape)
@@ -40,22 +43,15 @@ fn mat22() -> DenseTensor<f64> {
     tensor(vec![4.0, 1.0, 2.0, 3.0], vec![2, 2])
 }
 
-fn approx_eq(a: &[f64], b: &[f64]) {
-    assert_eq!(a.len(), b.len(), "length mismatch");
-    for (x, y) in a.iter().zip(b) {
-        assert!((x - y).abs() < 1e-10, "value mismatch: {x} vs {y}");
-    }
-}
-
 #[test]
 fn svd_matches_twin() {
     let host = NativeBackend::new();
     let t = mat23();
     let (u, s, vt) = t.svd(1).unwrap();
     let (ru, rs, rvt) = svd(&host, &t, 1).unwrap();
-    approx_eq(u.data().data(), ru.data().data());
-    approx_eq(s.data().data(), rs.data().data());
-    approx_eq(vt.data().data(), rvt.data().data());
+    assert_close(u.data().data(), ru.data().data(), TOL);
+    assert_close(s.data().data(), rs.data().data(), TOL);
+    assert_close(vt.data().data(), rvt.data().data(), TOL);
 }
 
 #[test]
@@ -65,10 +61,10 @@ fn trunc_svd_matches_twin() {
     let params = chi_only(1);
     let (u, s, vt, err) = t.trunc_svd(1, &params).unwrap();
     let (ru, rs, rvt, rerr) = trunc_svd(&host, &t, 1, &params).unwrap();
-    approx_eq(u.data().data(), ru.data().data());
-    approx_eq(s.data().data(), rs.data().data());
-    approx_eq(vt.data().data(), rvt.data().data());
-    assert!((err - rerr).abs() < 1e-10);
+    assert_close(u.data().data(), ru.data().data(), TOL);
+    assert_close(s.data().data(), rs.data().data(), TOL);
+    assert_close(vt.data().data(), rvt.data().data(), TOL);
+    assert!((err - rerr).abs() < TOL);
 }
 
 #[test]
@@ -77,8 +73,8 @@ fn qr_matches_twin() {
     let t = mat23();
     let (q, r) = t.qr(1).unwrap();
     let (rq, rr) = qr(&host, &t, 1).unwrap();
-    approx_eq(q.data().data(), rq.data().data());
-    approx_eq(r.data().data(), rr.data().data());
+    assert_close(q.data().data(), rq.data().data(), TOL);
+    assert_close(r.data().data(), rr.data().data(), TOL);
 }
 
 #[test]
@@ -87,8 +83,8 @@ fn lq_matches_twin() {
     let t = mat23();
     let (l, q) = t.lq(1).unwrap();
     let (rl, rq) = lq(&host, &t, 1).unwrap();
-    approx_eq(l.data().data(), rl.data().data());
-    approx_eq(q.data().data(), rq.data().data());
+    assert_close(l.data().data(), rl.data().data(), TOL);
+    assert_close(q.data().data(), rq.data().data(), TOL);
 }
 
 #[test]
@@ -97,8 +93,8 @@ fn eigh_matches_twin() {
     let t = sym2();
     let (w, v) = t.eigh(1).unwrap();
     let (rw, rv) = eigh_with_backend(&host, &t, 1).unwrap();
-    approx_eq(w.data().data(), rw.data().data());
-    approx_eq(v.data().data(), rv.data().data());
+    assert_close(w.data().data(), rw.data().data(), TOL);
+    assert_close(v.data().data(), rv.data().data(), TOL);
 }
 
 #[test]
@@ -107,7 +103,7 @@ fn eigvalsh_matches_twin() {
     let t = sym2();
     let w = t.eigvalsh(1).unwrap();
     let rw = eigvalsh_with_backend(&host, &t, 1).unwrap();
-    approx_eq(w.data().data(), rw.data().data());
+    assert_close(w.data().data(), rw.data().data(), TOL);
 }
 
 /// Eigenvalues as (re, im) pairs sorted for order-insensitive comparison.
@@ -121,7 +117,7 @@ fn approx_eq_pairs(a: &[(f64, f64)], b: &[(f64, f64)]) {
     assert_eq!(a.len(), b.len());
     for (x, y) in a.iter().zip(b) {
         assert!(
-            (x.0 - y.0).abs() < 1e-10 && (x.1 - y.1).abs() < 1e-10,
+            (x.0 - y.0).abs() < TOL && (x.1 - y.1).abs() < TOL,
             "eigenvalue mismatch: {x:?} vs {y:?}"
         );
     }
@@ -147,7 +143,7 @@ fn eig_matches_twin() {
         for i in 0..2 {
             let av = a[i] * vd[2 * j] + a[2 + i] * vd[2 * j + 1];
             let res = av - wd[j] * vd[2 * j + i];
-            assert!(res.norm() < 1e-10, "residual too large: {res}");
+            assert!(res.norm() < TOL, "residual too large: {res}");
         }
     }
 }
@@ -168,7 +164,7 @@ fn contract_matches_twin() {
     let rhs = mat22();
     let out = lhs.contract(&rhs, "ab,bc->ac").unwrap();
     let r = contract(&host, &lhs, &rhs, "ab,bc->ac").unwrap();
-    approx_eq(out.data().data(), r.data().data());
+    assert_close(out.data().data(), r.data().data(), TOL);
 }
 
 #[test]
@@ -215,7 +211,7 @@ fn solve_matches_twin() {
     let rhs = mat22();
     let out = a.solve(&rhs, 1).unwrap();
     let r = solve_with_backend(&host, &a, &rhs, 1).unwrap();
-    approx_eq(out.data().data(), r.data().data());
+    assert_close(out.data().data(), r.data().data(), TOL);
 }
 
 #[test]
@@ -224,7 +220,7 @@ fn inverse_matches_twin() {
     let t = mat22();
     let out = t.inverse(1).unwrap();
     let r = inverse_with_backend(&host, &t, 1).unwrap();
-    approx_eq(out.data().data(), r.data().data());
+    assert_close(out.data().data(), r.data().data(), TOL);
 }
 
 #[test]
@@ -235,7 +231,7 @@ fn expm_matches_twin() {
     let t = mat22();
     let out = t.expm(1).unwrap();
     let r = expm_with_backend(&host, &t, 1).unwrap();
-    approx_eq(out.data().data(), r.data().data());
+    assert_close(out.data().data(), r.data().data(), TOL);
 }
 
 #[test]
@@ -244,7 +240,7 @@ fn expm_hermitian_matches_twin() {
     let t = sym2();
     let out = t.expm_hermitian(1).unwrap();
     let r = expm_hermitian_with_backend(&host, &t, 1).unwrap();
-    approx_eq(out.data().data(), r.data().data());
+    assert_close(out.data().data(), r.data().data(), TOL);
 }
 
 #[test]
@@ -284,7 +280,7 @@ fn expm_antihermitian_matches_twin() {
     let out = t.expm_antihermitian(1).unwrap();
     let r = expm_antihermitian_with_backend(&host, &t, 1).unwrap();
     for (x, y) in out.data().data().iter().zip(r.data().data()) {
-        assert!((x - y).norm() < 1e-10, "value mismatch: {x} vs {y}");
+        assert!((x - y).norm() < TOL, "value mismatch: {x} vs {y}");
     }
 }
 
@@ -346,10 +342,7 @@ fn bsp_approx_eq(a: &BlockSparseTensor<f64, U1Sector>, b: &BlockSparseTensor<f64
     for meta in da.block_metas() {
         let xa = da.block_data(&meta.coord).unwrap();
         let xb = db.block_data(&meta.coord).unwrap();
-        assert_eq!(xa.len(), xb.len());
-        for (x, y) in xa.iter().zip(xb) {
-            assert!((x - y).abs() < 1e-10, "value mismatch: {x} vs {y}");
-        }
+        assert_close(xa, xb, TOL);
     }
 }
 
@@ -358,10 +351,7 @@ fn sv_approx_eq(a: &BlockScalars<f64, U1Sector>, b: &BlockScalars<f64, U1Sector>
     assert_eq!(a.values.len(), b.values.len(), "sector count mismatch");
     for ((sa, va), (sb, vb)) in a.values.iter().zip(&b.values) {
         assert_eq!(sa, sb, "sector mismatch");
-        assert_eq!(va.len(), vb.len(), "singular-value count mismatch");
-        for (x, y) in va.iter().zip(vb) {
-            assert!((x - y).abs() < 1e-10, "singular value mismatch: {x} vs {y}");
-        }
+        assert_close(va, vb, TOL);
     }
 }
 
@@ -389,7 +379,7 @@ fn bsp_trunc_svd_matches_twin() {
     bsp_approx_eq(&u, &ru);
     sv_approx_eq(&s, &rs);
     bsp_approx_eq(&vt, &rvt);
-    assert!((err - rerr).abs() < 1e-10, "truncation error mismatch");
+    assert!((err - rerr).abs() < TOL, "truncation error mismatch");
 }
 
 #[test]
