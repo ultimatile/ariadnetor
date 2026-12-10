@@ -501,15 +501,26 @@ mod tests {
         fill_block(&mut bs, &[1, 0], &[0.0; 3], 1, 3);
     }
 
+    /// A `[2, 2, 3, 1]` block filled as `4 × 3` from the values `1..=12`.
+    /// Row-major storage index `(2 i0 + i1) · 3 + i2` fuses the row as
+    /// `2 i0 + i1`, which matches the logical row-major order, so the
+    /// buffer is stored as given. Column-major storage index
+    /// `i0 + 2 i1 + 4 i2` fuses the row as `i0 + 2 i1`, so storage slot
+    /// `k` holds logical entry `(k mod 4, k div 4)`.
     #[test]
     fn fill_block_writes_rank4_block_in_storage_order() {
-        let logical = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let logical: Vec<f64> = (1..=12).map(f64::from).collect();
         for (order, expected) in [
-            (MemoryOrder::RowMajor, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
-            (MemoryOrder::ColumnMajor, [1.0, 4.0, 2.0, 5.0, 3.0, 6.0]),
+            (MemoryOrder::RowMajor, logical.clone()),
+            (
+                MemoryOrder::ColumnMajor,
+                vec![
+                    1.0, 4.0, 7.0, 10.0, 2.0, 5.0, 8.0, 11.0, 3.0, 6.0, 9.0, 12.0,
+                ],
+            ),
         ] {
-            let mut bs = one_block(&[1, 2, 3, 1], 2, order);
-            fill_block(&mut bs, &[0, 0, 0, 0], &logical, 2, 3);
+            let mut bs = one_block(&[2, 2, 3, 1], 2, order);
+            fill_block(&mut bs, &[0, 0, 0, 0], &logical, 4, 3);
             let data = bs.block_data(&BlockCoord(vec![0, 0, 0, 0])).unwrap();
             assert_eq!(data, expected, "{order:?}");
         }
