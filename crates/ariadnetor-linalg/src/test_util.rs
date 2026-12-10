@@ -3,8 +3,8 @@
 //! values and the svd / qr / lq / eigh / eig / solve `par_for_*` queries,
 //! and `RowMajorBackend` forces the row-major branch. The module also
 //! holds an error-message assertion, a test-tensor builder, a
-//! truncated-SVD parameter builder, and scalar and matrix comparison
-//! helpers.
+//! truncated-SVD parameter builder, scalar and matrix comparison
+//! helpers, and a block-sparse block filler.
 //!
 //! The recording backend verifies policy forwarding: BSp default wrappers
 //! hardcode `Sequential` and BSp `_with_policy` wrappers forward the caller's
@@ -19,7 +19,10 @@ use ariadnetor_core::backend::{
     TransposeDescriptor, TridiagEighDescriptor,
 };
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::{BlockSparseStorage, DenseStorage, DenseTensor, Host, OpsFor};
+use ariadnetor_tensor::{
+    BlockCoord, BlockSparseStorage, BlockSparseTensorData, DenseStorage, DenseTensor, Host, OpsFor,
+    Sector, flat_index,
+};
 use num_traits::{Float, NumCast, One, Zero};
 
 use crate::error::LinalgError;
@@ -73,6 +76,54 @@ pub(crate) fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], atol: f64) {
             y.re(),
             y.im()
         );
+    }
+}
+
+/// Write the block at `coord` from `logical_rowmajor`, a `rows × cols`
+/// matrix in row-major order, into the tensor's storage order.
+///
+/// The block's leading half of axes fuses into the matrix row and its
+/// trailing half into the column, each in the storage order, so `rows` and
+/// `cols` are the products of the two halves' extents.
+///
+/// # Panics
+///
+/// If `coord` is out of the tensor's range, the block has an odd number of
+/// axes or extents whose halves do not multiply to `rows` and `cols`,
+/// `logical_rowmajor` does not hold `rows * cols` entries, or the block is
+/// not stored.
+pub(crate) fn fill_block<T: Scalar, S: Sector>(
+    bs: &mut BlockSparseTensorData<T, S>,
+    coord: &[usize],
+    logical_rowmajor: &[T],
+    rows: usize,
+    cols: usize,
+) {
+    let order = bs.order();
+    let block_coord = BlockCoord(coord.to_vec());
+    let shape = bs
+        .layout()
+        .block_shape(&block_coord)
+        .unwrap_or_else(|| panic!("fill_block: coordinate {coord:?} is out of range"));
+    let (row_axes, col_axes) = shape.split_at(shape.len() / 2);
+    assert!(
+        shape.len().is_multiple_of(2)
+            && row_axes.iter().product::<usize>() == rows
+            && col_axes.iter().product::<usize>() == cols,
+        "fill_block: block {coord:?} of shape {shape:?} is not a {rows} x {cols} matrix"
+    );
+    assert_eq!(
+        logical_rowmajor.len(),
+        rows * cols,
+        "fill_block: logical buffer length differs from {rows} x {cols}"
+    );
+    let data = bs
+        .block_data_mut(&block_coord)
+        .unwrap_or_else(|| panic!("fill_block: block {coord:?} is not stored"));
+    for r in 0..rows {
+        for c in 0..cols {
+            data[flat_index(&[r, c], &[rows, cols], order)] = logical_rowmajor[r * cols + c];
+        }
     }
 }
 
@@ -400,3 +451,95 @@ impl ComputeBackend for RowMajorBackend {
 // capability would advertise support it does not have.
 impl<T: Scalar> OpsFor<DenseStorage<T>> for RecordingBackend {}
 impl<T: Scalar> OpsFor<BlockSparseStorage<T>> for RecordingBackend {}
+
+mod tests {
+    use ariadnetor_core::backend::MemoryOrder;
+    use ariadnetor_tensor::test_fixtures::{legs, out_in_legs};
+    use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction, U1Sector};
+
+    use super::fill_block;
+
+    /// Tensor of one charge-0 sector per leg, `extents[i]` wide on leg `i`;
+    /// the first `n_out` legs point out and the rest in, so the single
+    /// block at the all-zero coordinate has shape `extents`.
+    fn one_block(
+        extents: &[usize],
+        n_out: usize,
+        order: MemoryOrder,
+    ) -> BlockSparseTensorData<f64, U1Sector> {
+        let specs = extents.iter().enumerate().map(|(i, &d)| {
+            let dir = if i < n_out {
+                Direction::Out
+            } else {
+                Direction::In
+            };
+            (vec![(U1Sector(0), d)], dir)
+        });
+        BlockSparseTensorData::zeros(legs(specs), U1Sector(0), order)
+    }
+
+    #[test]
+    #[should_panic(expected = "coordinate [1, 0] is out of range")]
+    fn fill_block_rejects_an_out_of_range_coordinate() {
+        let mut bs = one_block(&[2, 3], 1, MemoryOrder::ColumnMajor);
+        fill_block(&mut bs, &[1, 0], &[0.0; 6], 2, 3);
+    }
+
+    /// The block `[1, 0]` pairs an outgoing charge 1 with an incoming
+    /// charge 0, which flux 0 forbids, so the tensor stores no data for it.
+    #[test]
+    #[should_panic(expected = "block [1, 0] is not stored")]
+    fn fill_block_rejects_a_block_the_flux_forbids() {
+        let mut bs = BlockSparseTensorData::<f64, U1Sector>::zeros(
+            out_in_legs(
+                vec![(U1Sector(0), 2), (U1Sector(1), 1)],
+                vec![(U1Sector(0), 3)],
+            ),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        fill_block(&mut bs, &[1, 0], &[0.0; 3], 1, 3);
+    }
+
+    #[test]
+    fn fill_block_writes_rank4_block_in_storage_order() {
+        let logical = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        for (order, expected) in [
+            (MemoryOrder::RowMajor, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+            (MemoryOrder::ColumnMajor, [1.0, 4.0, 2.0, 5.0, 3.0, 6.0]),
+        ] {
+            let mut bs = one_block(&[1, 2, 3, 1], 2, order);
+            fill_block(&mut bs, &[0, 0, 0, 0], &logical, 2, 3);
+            let data = bs.block_data(&BlockCoord(vec![0, 0, 0, 0])).unwrap();
+            assert_eq!(data, expected, "{order:?}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "block [0, 0] of shape [2, 3] is not a 3 x 2 matrix")]
+    fn fill_block_rejects_transposed_extents() {
+        let mut bs = one_block(&[2, 3], 1, MemoryOrder::ColumnMajor);
+        fill_block(&mut bs, &[0, 0], &[0.0; 6], 3, 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "block [0, 0, 0, 0] of shape [2, 1, 3, 1] is not a 1 x 6 matrix")]
+    fn fill_block_rejects_an_off_middle_axis_split() {
+        let mut bs = one_block(&[2, 1, 3, 1], 2, MemoryOrder::ColumnMajor);
+        fill_block(&mut bs, &[0, 0, 0, 0], &[0.0; 6], 1, 6);
+    }
+
+    #[test]
+    #[should_panic(expected = "block [0, 0, 0] of shape [2, 3, 1] is not a 2 x 3 matrix")]
+    fn fill_block_rejects_an_odd_rank_block() {
+        let mut bs = one_block(&[2, 3, 1], 1, MemoryOrder::ColumnMajor);
+        fill_block(&mut bs, &[0, 0, 0], &[0.0; 6], 2, 3);
+    }
+
+    #[test]
+    #[should_panic(expected = "logical buffer length differs from 2 x 3")]
+    fn fill_block_rejects_a_long_logical_buffer() {
+        let mut bs = one_block(&[2, 3], 1, MemoryOrder::ColumnMajor);
+        fill_block(&mut bs, &[0, 0], &[0.0; 7], 2, 3);
+    }
+}

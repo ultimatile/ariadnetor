@@ -2,6 +2,7 @@ use ariadnetor_core::Complex;
 use ariadnetor_core::Scalar;
 use ariadnetor_core::backend::{ComputeBackend, ExecPolicy, MemoryOrder};
 use ariadnetor_native::NativeBackend;
+use ariadnetor_tensor::flat_index;
 use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
 use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction, Sector, U1Sector};
 use num_traits::Zero;
@@ -11,7 +12,7 @@ use crate::block_sparse_decomp::BlockScalars;
 use crate::block_sparse_decomp::fused_sector::{
     assemble_sector_matrix, compute_fused_sector_groups,
 };
-use crate::test_util::assert_close;
+use crate::test_util::{assert_close, fill_block};
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -54,32 +55,6 @@ fn expect_invalid_argument<C: Scalar>(result: EigOut<C, U1Sector>, substr: Optio
     }
 }
 
-fn mat_idx(row: usize, col: usize, rows: usize, cols: usize, order: MemoryOrder) -> usize {
-    match order {
-        MemoryOrder::RowMajor => row * cols + col,
-        MemoryOrder::ColumnMajor => col * rows + row,
-    }
-}
-
-/// Write a `rows × cols` block from a logical row-major matrix into the
-/// tensor's storage order. A non-symmetric block differs between row-major and
-/// column-major, so the placement must honor `order`.
-fn fill_block<T: Scalar, S: Sector>(
-    bs: &mut BlockSparseTensorData<T, S>,
-    coord: &[usize],
-    logical_rowmajor: &[T],
-    rows: usize,
-    cols: usize,
-    order: MemoryOrder,
-) {
-    let data = bs.block_data_mut(&BlockCoord(coord.to_vec())).unwrap();
-    for r in 0..rows {
-        for c in 0..cols {
-            data[mat_idx(r, c, rows, cols, order)] = logical_rowmajor[r * cols + c];
-        }
-    }
-}
-
 /// Per-sector eigenpair check: `A_q V_q ≈ V_q diag(w_q)`, i.e. each column is a
 /// right eigenvector. This holds for the raw eigenpairs regardless of
 /// diagonalizability (no `V⁻¹`), so it covers defective and repeated-spectrum
@@ -116,11 +91,13 @@ fn verify_reconstruction<T, S: Sector>(
         let mut rhs = vec![T::Complex::zero(); n * n];
         for i in 0..n {
             for k in 0..n {
-                lhs[mat_idx(i, k, n, n, order)] = (0..n).fold(T::Complex::zero(), |acc, j| {
-                    acc + original[mat_idx(i, j, n, n, order)].into_complex()
-                        * v_mat[mat_idx(j, k, n, n, order)]
-                });
-                rhs[mat_idx(i, k, n, n, order)] = v_mat[mat_idx(i, k, n, n, order)] * w_q[k];
+                lhs[flat_index(&[i, k], &[n, n], order)] =
+                    (0..n).fold(T::Complex::zero(), |acc, j| {
+                        acc + original[flat_index(&[i, j], &[n, n], order)].into_complex()
+                            * v_mat[flat_index(&[j, k], &[n, n], order)]
+                    });
+                rhs[flat_index(&[i, k], &[n, n], order)] =
+                    v_mat[flat_index(&[i, k], &[n, n], order)] * w_q[k];
             }
         }
         assert_close(&lhs, &rhs, 1e-10);
@@ -139,14 +116,13 @@ fn general_rank2_f64() -> BlockSparseTensorData<f64, U1Sector> {
         U1Sector(0),
         order(),
     );
-    fill_block(&mut bs, &[0, 0], &[1.0, -2.0, 2.0, 1.0], 2, 2, order());
+    fill_block(&mut bs, &[0, 0], &[1.0, -2.0, 2.0, 1.0], 2, 2);
     fill_block(
         &mut bs,
         &[1, 1],
         &[5.0, 1.0, 2.0, 0.0, 6.0, 1.0, 1.0, 0.0, 7.0],
         3,
         3,
-        order(),
     );
     bs
 }
@@ -167,9 +143,8 @@ fn general_rank2_c64() -> BlockSparseTensorData<Complex<f64>, U1Sector> {
         &[c(1.0, 1.0), c(2.0, 0.0), c(0.0, 0.0), c(3.0, -1.0)],
         2,
         2,
-        order(),
     );
-    fill_block(&mut bs, &[1, 1], &[c(4.0, 2.0)], 1, 1, order());
+    fill_block(&mut bs, &[1, 1], &[c(4.0, 2.0)], 1, 1);
     bs
 }
 

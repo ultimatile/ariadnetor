@@ -2,6 +2,7 @@ use ariadnetor_core::Complex;
 use ariadnetor_core::Scalar;
 use ariadnetor_core::backend::{ComputeBackend, ExecPolicy, MemoryOrder};
 use ariadnetor_native::NativeBackend;
+use ariadnetor_tensor::flat_index;
 use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
 use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction, Sector, U1Sector};
 
@@ -9,7 +10,7 @@ use super::eigh_block_sparse_with_policy_dense;
 use crate::block_sparse_decomp::fused_sector::{
     assemble_sector_matrix, compute_fused_sector_groups,
 };
-use crate::test_util::assert_close;
+use crate::test_util::{assert_close, fill_block};
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -53,40 +54,14 @@ fn expect_invalid_argument<T: Scalar>(result: EighRunResult<T, U1Sector>, substr
     }
 }
 
-fn mat_idx(row: usize, col: usize, rows: usize, cols: usize, order: MemoryOrder) -> usize {
-    match order {
-        MemoryOrder::RowMajor => row * cols + col,
-        MemoryOrder::ColumnMajor => col * rows + row,
-    }
-}
-
-/// Write a `rows × cols` block from a logical row-major matrix into the
-/// tensor's storage order. A complex Hermitian block differs between
-/// row-major and column-major, so the placement must honor `order`.
-fn fill_block<T: Scalar, S: Sector>(
-    bs: &mut BlockSparseTensorData<T, S>,
-    coord: &[usize],
-    logical_rowmajor: &[T],
-    rows: usize,
-    cols: usize,
-    order: MemoryOrder,
-) {
-    let data = bs.block_data_mut(&BlockCoord(coord.to_vec())).unwrap();
-    for r in 0..rows {
-        for c in 0..cols {
-            data[mat_idx(r, c, rows, cols, order)] = logical_rowmajor[r * cols + c];
-        }
-    }
-}
-
 /// Reconstruct `V diag(w) V†` for one sector block (`n × n`, in `order`).
 fn reconstruct_eigh<T: Scalar>(v: &[T], w: &[T::Real], n: usize, order: MemoryOrder) -> Vec<T> {
     let mut h = vec![T::zero(); n * n];
     for i in 0..n {
         for j in 0..n {
-            h[mat_idx(i, j, n, n, order)] = (0..n).fold(T::zero(), |acc, k| {
-                acc + v[mat_idx(i, k, n, n, order)].scale_real(w[k])
-                    * v[mat_idx(j, k, n, n, order)].conj()
+            h[flat_index(&[i, j], &[n, n], order)] = (0..n).fold(T::zero(), |acc, k| {
+                acc + v[flat_index(&[i, k], &[n, n], order)].scale_real(w[k])
+                    * v[flat_index(&[j, k], &[n, n], order)].conj()
             });
         }
     }
@@ -132,14 +107,13 @@ fn hermitian_rank2_f64() -> BlockSparseTensorData<f64, U1Sector> {
         order(),
     );
     // Symmetric matrices are order-agnostic in flat form.
-    fill_block(&mut bs, &[0, 0], &[2.0, 1.0, 1.0, 3.0], 2, 2, order());
+    fill_block(&mut bs, &[0, 0], &[2.0, 1.0, 1.0, 3.0], 2, 2);
     fill_block(
         &mut bs,
         &[1, 1],
         &[5.0, 1.0, 0.0, 1.0, 6.0, 2.0, 0.0, 2.0, 7.0],
         3,
         3,
-        order(),
     );
     bs
 }
@@ -159,10 +133,9 @@ fn hermitian_rank2_c64() -> BlockSparseTensorData<Complex<f64>, U1Sector> {
         &[c(2.0, 0.0), c(1.0, 1.0), c(1.0, -1.0), c(3.0, 0.0)],
         2,
         2,
-        order(),
     );
     // dim-1 sector: a single real value.
-    fill_block(&mut bs, &[1, 1], &[c(4.0, 0.0)], 1, 1, order());
+    fill_block(&mut bs, &[1, 1], &[c(4.0, 0.0)], 1, 1);
     bs
 }
 
@@ -243,8 +216,8 @@ fn eigenvectors_orthonormal_complex() {
         for k in 0..n {
             for l in 0..n {
                 let sum = (0..n).fold(Complex::new(0.0, 0.0), |acc, i| {
-                    acc + mat[mat_idx(i, k, n, n, order())].conj()
-                        * mat[mat_idx(i, l, n, n, order())]
+                    acc + mat[flat_index(&[i, k], &[n, n], order())].conj()
+                        * mat[flat_index(&[i, l], &[n, n], order())]
                 });
                 let expected = if k == l { 1.0 } else { 0.0 };
                 assert!(
