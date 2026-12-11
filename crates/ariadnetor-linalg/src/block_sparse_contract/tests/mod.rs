@@ -662,8 +662,7 @@ fn z2_rank2_matmul() {
     // (0,0): [[1,2],[3,4]]×2I = [[2,4],[6,8]]
     let e00 = to_order(&[2.0, 4.0, 6.0, 8.0], &[2, 2]);
     let d00 = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    assert!((d00[0] - e00[0]).abs() < 1e-10);
-    assert!((d00[3] - e00[3]).abs() < 1e-10);
+    assert_close(d00, &e00, 1e-10);
     // (1,1): [5]×[3] = [15]
     let d11 = out.block_data(&BlockCoord(vec![1, 1])).unwrap();
     assert!((d11[0] - 15.0).abs() < 1e-10);

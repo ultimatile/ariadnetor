@@ -84,7 +84,7 @@ fn trunc_svd_routes_to_passed_backend() {
     assert_close(u.data().data(), hu.data().data(), TOL);
     assert_close(s.data().data(), hs.data().data(), TOL);
     assert_close(vt.data().data(), hvt.data().data(), TOL);
-    assert!((err - herr).abs() < TOL);
+    assert_close(&[err], &[herr], TOL);
 }
 
 #[test]

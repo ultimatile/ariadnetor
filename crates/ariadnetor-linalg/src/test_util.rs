@@ -82,33 +82,39 @@ pub(crate) fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], atol: f64) {
     }
 }
 
-/// Assert that `a` and `b` have the same shape, memory order and stored
-/// blocks, each block of the same shape, and that each pair of blocks
-/// passes [`assert_close`] with `atol`.
-///
-/// Flux and leg directions are not compared: tensors that store the same
-/// coordinates with the same block shapes pass whatever their fluxes and
-/// directions.
+/// Assert that `a` and `b` have the same shape, memory order, flux and legs
+/// (each leg's sectors, their extents and its direction). Tensors equal on
+/// all of these store the same blocks, each of the same shape.
+pub(crate) fn assert_same_block_layout<T: Scalar, S: Sector>(
+    a: &BlockSparseTensorData<T, S>,
+    b: &BlockSparseTensorData<T, S>,
+) {
+    assert_eq!(a.shape(), b.shape(), "tensor shape mismatch");
+    assert_eq!(a.order(), b.order(), "memory order mismatch");
+    assert_eq!(a.flux(), b.flux(), "flux mismatch");
+    // `QNIndex` has no `PartialEq`, so the legs compare through `Debug`.
+    assert_eq!(
+        format!("{:?}", a.indices()),
+        format!("{:?}", b.indices()),
+        "leg mismatch"
+    );
+}
+
+/// Assert that `a` and `b` pass [`assert_same_block_layout`] and that each
+/// pair of blocks passes [`assert_close`] with `atol`.
 pub(crate) fn assert_block_sparse_close<T: Scalar<Real = f64>, S: Sector>(
     a: &BlockSparseTensorData<T, S>,
     b: &BlockSparseTensorData<T, S>,
     atol: f64,
 ) {
-    assert_eq!(a.shape(), b.shape(), "tensor shape mismatch");
-    assert_eq!(a.order(), b.order(), "memory order mismatch");
-    assert_eq!(a.num_blocks(), b.num_blocks(), "block count mismatch");
+    assert_same_block_layout(a, b);
     for meta in a.block_metas() {
-        let coord = &meta.coord;
+        let xa = a
+            .block_data(&meta.coord)
+            .expect("a tensor stores its own blocks");
         let xb = b
-            .block_data(coord)
-            .unwrap_or_else(|| panic!("block {:?} is missing from the second tensor", coord.0));
-        assert_eq!(
-            a.layout().block_shape(coord),
-            b.layout().block_shape(coord),
-            "block {:?} has a different shape",
-            coord.0
-        );
-        let xa = a.block_data(coord).expect("a tensor stores its own blocks");
+            .block_data(&meta.coord)
+            .expect("equal legs and flux store the same blocks");
         assert_close(xa, xb, atol);
     }
 }
@@ -724,11 +730,10 @@ mod tests {
         assert_block_sparse_close(&a, &b, 1e-10);
     }
 
-    /// Out/In legs over charges `{0, 1}` store `(0,0), (1,1)` at flux 0 and
-    /// only `(1,0)` at flux 1, on the same `[2, 2]` shape.
+    /// The same Out/In legs at flux 0 and at flux 1.
     #[test]
-    #[should_panic(expected = "block count mismatch")]
-    fn block_sparse_close_rejects_a_block_count_mismatch() {
+    #[should_panic(expected = "flux mismatch")]
+    fn block_sparse_close_rejects_a_flux_mismatch() {
         let legs = square_legs(two_unit_sectors());
         let a = BlockSparseTensorData::<f64, U1Sector>::zeros(
             legs.clone(),
@@ -743,22 +748,21 @@ mod tests {
         assert_block_sparse_close(&a, &b, 1e-10);
     }
 
-    /// Out/Out legs at flux 1 store `(0,1), (1,0)`; Out/In legs at flux 0
-    /// store `(0,0), (1,1)`. Shape `[2, 2]` and two blocks each, with no
-    /// coordinate in common.
+    /// Out/In and In/Out legs over charges `{0, 1}` both store `(0,0)` and
+    /// `(1,1)` at flux 0, as `1 x 1` blocks: only the directions differ.
     #[test]
-    #[should_panic(expected = "is missing from the second tensor")]
-    fn block_sparse_close_rejects_a_missing_block() {
+    #[should_panic(expected = "leg mismatch")]
+    fn block_sparse_close_rejects_flipped_directions() {
         let a = BlockSparseTensorData::<f64, U1Sector>::zeros(
-            legs([
-                (two_unit_sectors(), Direction::Out),
-                (two_unit_sectors(), Direction::Out),
-            ]),
-            U1Sector(1),
+            square_legs(two_unit_sectors()),
+            U1Sector(0),
             MemoryOrder::ColumnMajor,
         );
         let b = BlockSparseTensorData::<f64, U1Sector>::zeros(
-            square_legs(two_unit_sectors()),
+            legs([
+                (two_unit_sectors(), Direction::In),
+                (two_unit_sectors(), Direction::Out),
+            ]),
             U1Sector(0),
             MemoryOrder::ColumnMajor,
         );
@@ -769,8 +773,8 @@ mod tests {
     /// coordinates `(0,0), (1,1)` and six entries per block, but turns each
     /// `2 x 3` block into `3 x 2` and back.
     #[test]
-    #[should_panic(expected = "block [0, 0] has a different shape")]
-    fn block_sparse_close_rejects_a_block_shape_mismatch() {
+    #[should_panic(expected = "leg mismatch")]
+    fn block_sparse_close_rejects_swapped_sector_widths() {
         let (narrow, wide) = (
             vec![(U1Sector(0), 2), (U1Sector(1), 3)],
             vec![(U1Sector(0), 3), (U1Sector(1), 2)],
@@ -853,6 +857,11 @@ mod tests {
         assert_eigvals_close(&a, &b, 1e-10);
     }
 
+    /// The eigenvalues of [`eigen_fixture`]'s `A`.
+    const TRUE_W: [f64; 2] = [2.0, 5.0];
+    /// The matching eigenvectors as the columns of a row-major `2 x 2`.
+    const TRUE_V: [f64; 4] = [1.0, 2.0, -1.0, 1.0];
+
     /// `A = [[4, 2], [1, 3]]` has eigenvalue 2 with eigenvector `(1, -1)`
     /// and eigenvalue 5 with eigenvector `(2, 1)`.
     fn eigen_fixture(
@@ -875,28 +884,28 @@ mod tests {
 
     #[test]
     fn eigenpairs_accepts_true_eigenpairs() {
-        let (a, w, v) = eigen_fixture([2.0, 5.0], [1.0, 2.0, -1.0, 1.0]);
+        let (a, w, v) = eigen_fixture(TRUE_W, TRUE_V);
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }
 
     #[test]
     #[should_panic(expected = "eigenvector 0 is zero")]
     fn eigenpairs_rejects_a_zero_column() {
-        let (a, w, v) = eigen_fixture([2.0, 5.0], [0.0, 2.0, 0.0, 1.0]);
+        let (a, w, v) = eigen_fixture(TRUE_W, [0.0, 2.0, 0.0, 1.0]);
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }
 
     #[test]
     #[should_panic(expected = "index 0:")]
     fn eigenpairs_rejects_a_wrong_eigenvalue() {
-        let (a, w, v) = eigen_fixture([3.0, 5.0], [1.0, 2.0, -1.0, 1.0]);
+        let (a, w, v) = eigen_fixture([3.0, 5.0], TRUE_V);
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }
 
     #[test]
     #[should_panic(expected = "a is not a matrix")]
     fn eigenpairs_rejects_a_vector() {
-        let (_, w, v) = eigen_fixture([2.0, 5.0], [1.0, 2.0, -1.0, 1.0]);
+        let (_, w, v) = eigen_fixture(TRUE_W, TRUE_V);
         let a = Host::shared().dense(vec![1.0, 2.0], vec![2]);
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }
@@ -904,7 +913,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "a is not square")]
     fn eigenpairs_rejects_a_non_square_matrix() {
-        let (_, w, v) = eigen_fixture([2.0, 5.0], [1.0, 2.0, -1.0, 1.0]);
+        let (_, w, v) = eigen_fixture(TRUE_W, TRUE_V);
         let a = Host::shared().dense(vec![0.0; 6], vec![2, 3]);
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }
@@ -912,7 +921,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "v does not match a's shape")]
     fn eigenpairs_rejects_a_mismatched_v() {
-        let (a, w, _) = eigen_fixture([2.0, 5.0], [1.0, 2.0, -1.0, 1.0]);
+        let (a, w, _) = eigen_fixture(TRUE_W, TRUE_V);
         let v = Host::shared().dense(vec![Complex::new(1.0, 0.0); 3], vec![3, 1]);
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }
@@ -920,7 +929,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "w does not hold one eigenvalue per column")]
     fn eigenpairs_rejects_a_short_w() {
-        let (a, _, v) = eigen_fixture([2.0, 5.0], [1.0, 2.0, -1.0, 1.0]);
+        let (a, _, v) = eigen_fixture(TRUE_W, TRUE_V);
         let w = Host::shared().dense(vec![Complex::new(2.0, 0.0)], vec![1]);
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }

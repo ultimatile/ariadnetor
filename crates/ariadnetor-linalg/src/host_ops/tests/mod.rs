@@ -22,7 +22,7 @@ use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 
 use crate::test_util::{
     assert_block_scalars_close, assert_block_sparse_close, assert_close, assert_eigenpairs,
-    assert_eigvals_close, assert_invalid_argument, chi_only,
+    assert_eigvals_close, assert_invalid_argument, assert_same_block_layout, chi_only,
 };
 use crate::*;
 
@@ -67,7 +67,7 @@ fn trunc_svd_matches_twin() {
     assert_close(u.data().data(), ru.data().data(), TOL);
     assert_close(s.data().data(), rs.data().data(), TOL);
     assert_close(vt.data().data(), rvt.data().data(), TOL);
-    assert!((err - rerr).abs() < TOL);
+    assert_close(&[err], &[rerr], TOL);
 }
 
 #[test]
@@ -279,38 +279,16 @@ fn rank2() -> BlockSparseTensor<f64, U1Sector> {
     BlockSparseTensor::from_data(rank2_data(NativeBackend::new().preferred_order()))
 }
 
-/// Compare two block-sparse tensors' structural metadata: shape, block
-/// count, flux, memory order, and indices (sectors / dims / directions;
-/// `QNIndex` has no `PartialEq`, so indices compare via `Debug`).
-fn bsp_meta_eq(a: &BlockSparseTensor<f64, U1Sector>, b: &BlockSparseTensor<f64, U1Sector>) {
-    let (da, db) = (a.data(), b.data());
-    assert_eq!(da.shape(), db.shape(), "shape mismatch");
-    assert_eq!(da.num_blocks(), db.num_blocks(), "block count mismatch");
-    assert_eq!(da.flux(), db.flux(), "flux mismatch");
-    assert_eq!(da.order(), db.order(), "order mismatch");
-    assert_eq!(
-        format!("{:?}", da.indices()),
-        format!("{:?}", db.indices()),
-        "indices mismatch"
-    );
-}
-
-/// Compare two block-sparse tensors' metadata and data block by block,
+/// Compare two block-sparse tensors' layout and data block by block,
 /// exactly.
 fn bsp_eq(a: &BlockSparseTensor<f64, U1Sector>, b: &BlockSparseTensor<f64, U1Sector>) {
-    bsp_meta_eq(a, b);
     let (da, db) = (a.data(), b.data());
+    assert_same_block_layout(da, db);
     for meta in da.block_metas() {
         let xa = da.block_data(&meta.coord).unwrap();
         let xb = db.block_data(&meta.coord).unwrap();
         assert_eq!(xa, xb, "block {:?} mismatch", meta.coord);
     }
-}
-
-/// Like [`bsp_eq`] but with tolerance, for FP-reduction results.
-fn bsp_approx_eq(a: &BlockSparseTensor<f64, U1Sector>, b: &BlockSparseTensor<f64, U1Sector>) {
-    bsp_meta_eq(a, b);
-    assert_block_sparse_close(a.data(), b.data(), TOL);
 }
 
 #[test]
@@ -319,9 +297,9 @@ fn bsp_svd_matches_twin() {
     let t = rank2();
     let (u, s, vt) = t.svd(1).unwrap();
     let (ru, rs, rvt) = svd(&host, &t, 1).unwrap();
-    bsp_approx_eq(&u, &ru);
+    assert_block_sparse_close(u.data(), ru.data(), TOL);
     assert_block_scalars_close(&s, &rs, TOL);
-    bsp_approx_eq(&vt, &rvt);
+    assert_block_sparse_close(vt.data(), rvt.data(), TOL);
 }
 
 #[test]
@@ -334,10 +312,10 @@ fn bsp_trunc_svd_matches_twin() {
     };
     let (u, s, vt, err) = t.trunc_svd(1, &params).unwrap();
     let (ru, rs, rvt, rerr) = trunc_svd(&host, &t, 1, &params).unwrap();
-    bsp_approx_eq(&u, &ru);
+    assert_block_sparse_close(u.data(), ru.data(), TOL);
     assert_block_scalars_close(&s, &rs, TOL);
-    bsp_approx_eq(&vt, &rvt);
-    assert!((err - rerr).abs() < TOL, "truncation error mismatch");
+    assert_block_sparse_close(vt.data(), rvt.data(), TOL);
+    assert_close(&[err], &[rerr], TOL);
 }
 
 #[test]
@@ -346,8 +324,8 @@ fn bsp_qr_matches_twin() {
     let t = rank2();
     let (q, r) = t.qr(1).unwrap();
     let (rq, rr) = qr(&host, &t, 1).unwrap();
-    bsp_approx_eq(&q, &rq);
-    bsp_approx_eq(&r, &rr);
+    assert_block_sparse_close(q.data(), rq.data(), TOL);
+    assert_block_sparse_close(r.data(), rr.data(), TOL);
 }
 
 #[test]
@@ -356,8 +334,8 @@ fn bsp_lq_matches_twin() {
     let t = rank2();
     let (l, q) = t.lq(1).unwrap();
     let (rl, rq) = lq(&host, &t, 1).unwrap();
-    bsp_approx_eq(&l, &rl);
-    bsp_approx_eq(&q, &rq);
+    assert_block_sparse_close(l.data(), rl.data(), TOL);
+    assert_block_sparse_close(q.data(), rq.data(), TOL);
 }
 
 #[test]
@@ -370,7 +348,7 @@ fn bsp_contract_matches_twin() {
     // t1's In leg (axis 1) ↔ t2's Out leg (axis 0): a_{ab} b_{bc} -> ab_{ac}.
     let out = t1.contract(&t2, "ab,bc->ac").unwrap();
     let r = tensordot(&host, &t1, &t2, &[1], &[0]).unwrap();
-    bsp_approx_eq(&out, &r);
+    assert_block_sparse_close(out.data(), r.data(), TOL);
 }
 
 #[test]
