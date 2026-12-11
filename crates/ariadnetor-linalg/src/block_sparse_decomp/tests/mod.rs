@@ -2,7 +2,7 @@ use ariadnetor_core::backend::{ComputeBackend, MemoryOrder};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::flat_index;
 use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
-use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction};
+use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, DenseTensorData, Direction};
 use ariadnetor_tensor::{U1Sector, Z2Sector};
 
 use super::*;
@@ -376,12 +376,7 @@ fn assert_orthonormal_columns<S: Sector>(q: &BlockSparseTensorData<f64, S>, orde
                 }
             }
         }
-        for i in 0..k {
-            for j in 0..k {
-                let expected = if i == j { 1.0 } else { 0.0 };
-                assert!((qtq[i * k + j] - expected).abs() < 1e-10);
-            }
-        }
+        assert_close(&qtq, DenseTensorData::eye_in_order(k, order).data(), 1e-10);
     }
 }
 
@@ -402,12 +397,7 @@ fn assert_orthonormal_rows<S: Sector>(q: &BlockSparseTensorData<f64, S>, order: 
                 }
             }
         }
-        for i in 0..k {
-            for j in 0..k {
-                let expected = if i == j { 1.0 } else { 0.0 };
-                assert!((qqt[i * k + j] - expected).abs() < 1e-10);
-            }
-        }
+        assert_close(&qqt, DenseTensorData::eye_in_order(k, order).data(), 1e-10);
     }
 }
 

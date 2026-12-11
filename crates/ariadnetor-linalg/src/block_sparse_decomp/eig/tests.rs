@@ -12,7 +12,7 @@ use crate::block_sparse_decomp::BlockScalars;
 use crate::block_sparse_decomp::fused_sector::{
     assemble_sector_matrix, compute_fused_sector_groups,
 };
-use crate::test_util::{assert_close, fill_block};
+use crate::test_util::{assert_close, assert_invalid_argument, fill_block};
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -34,25 +34,6 @@ fn run<T: Scalar, S: Sector>(
     nrow: usize,
 ) -> EigOut<T::Complex, S> {
     eig_block_sparse_with_policy_dense(&backend(), tensor, nrow, ExecPolicy::Sequential)
-}
-
-/// Assert a result is `Err(LinalgError::InvalidArgument)`, optionally carrying
-/// a message substring. Matching the variant explicitly fails a test when the
-/// error comes from a different variant or code path, not just any error whose
-/// message happens to contain the substring.
-fn expect_invalid_argument<C: Scalar>(result: EigOut<C, U1Sector>, substr: Option<&str>) {
-    match result {
-        Err(crate::error::LinalgError::InvalidArgument(msg)) => {
-            if let Some(s) = substr {
-                assert!(
-                    msg.contains(s),
-                    "expected InvalidArgument containing {s:?}, got: {msg}"
-                );
-            }
-        }
-        Err(other) => panic!("expected InvalidArgument, got {other:?}"),
-        Ok(_) => panic!("expected an error, got Ok"),
-    }
 }
 
 /// Per-sector eigenpair check: `A_q V_q ≈ V_q diag(w_q)`, i.e. each column is a
@@ -228,7 +209,7 @@ fn nonidentity_flux_rejected() {
         U1Sector(1),
         order(),
     );
-    expect_invalid_argument(run(&bs, 1), Some("flux"));
+    assert_invalid_argument(run(&bs, 1), "flux");
 }
 
 #[test]
@@ -243,7 +224,7 @@ fn missing_partner_sector_rejected() {
         U1Sector(0),
         order(),
     );
-    expect_invalid_argument(run(&bs, 1), Some("square"));
+    assert_invalid_argument(run(&bs, 1), "square");
 }
 
 #[test]
@@ -254,12 +235,12 @@ fn dimension_mismatch_rejected() {
         U1Sector(0),
         order(),
     );
-    expect_invalid_argument(run(&bs, 1), Some("square"));
+    assert_invalid_argument(run(&bs, 1), "square");
 }
 
 #[test]
 fn nrow_out_of_range_rejected() {
     let a = general_rank2_f64();
-    expect_invalid_argument(run(&a, 0), Some("nrow"));
-    expect_invalid_argument(run(&a, 2), Some("nrow"));
+    assert_invalid_argument(run(&a, 0), "nrow");
+    assert_invalid_argument(run(&a, 2), "nrow");
 }

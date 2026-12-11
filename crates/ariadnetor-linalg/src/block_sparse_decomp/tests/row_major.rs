@@ -4,7 +4,7 @@
 use ariadnetor_tensor::DenseTensorData;
 
 use super::*;
-use crate::test_util::{RowMajorBackend, assert_close};
+use crate::test_util::{RowMajorBackend, assert_block_scalars_close, assert_close};
 
 /// Rank-3 U1 tensor stored in `order`, whose entry at in-block index
 /// `(a, b, c)` of the block at `coord` is `1 / (1 + a + 2b + 3c + 5 Σcoord)`.
@@ -104,11 +104,7 @@ fn trunc_svd_row_major_spectrum_and_residual_match_native() {
     assert_eq!(u.order(), MemoryOrder::RowMajor);
     assert_eq!(vt.order(), MemoryOrder::RowMajor);
 
-    assert_eq!(sv.values.len(), sv_ref.values.len());
-    for ((sector, s), (sector_ref, s_ref)) in sv.values.iter().zip(&sv_ref.values) {
-        assert_eq!(sector, sector_ref);
-        assert_close(s, s_ref, 1e-12);
-    }
+    assert_block_scalars_close(&sv, &sv_ref, 1e-12);
     assert!(err > 0.0, "trunc_err must be nonzero");
     assert_close(&[err], &[err_ref], 1e-12);
 

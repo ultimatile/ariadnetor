@@ -1,5 +1,5 @@
 use crate::error::LinalgError;
-use crate::test_util::{RecordingBackend, ramp};
+use crate::test_util::{RecordingBackend, assert_close, ramp};
 use crate::{contract, tensordot};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::DenseTensor;
@@ -25,12 +25,7 @@ fn assert_tensordot_matches_contract(
         ct.shape(),
         "tensordot vs contract shape ({natural_notation})"
     );
-    for (x, y) in td.data_slice().iter().zip(ct.data_slice()) {
-        assert!(
-            (x - y).abs() < 1e-12,
-            "tensordot vs contract value ({natural_notation}): {x} vs {y}"
-        );
-    }
+    assert_close(td.data_slice(), ct.data_slice(), 1e-12);
 }
 
 #[test]

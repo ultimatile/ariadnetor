@@ -20,7 +20,10 @@ use ariadnetor_tensor::{
 };
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 
-use crate::test_util::{assert_close, assert_invalid_argument, chi_only};
+use crate::test_util::{
+    assert_block_scalars_close, assert_block_sparse_close, assert_close, assert_eigvals_close,
+    assert_invalid_argument, chi_only,
+};
 use crate::*;
 
 /// Absolute tolerance of the closeness checks in this module.
@@ -106,23 +109,6 @@ fn eigvalsh_matches_twin() {
     assert_close(w.data().data(), rw.data().data(), TOL);
 }
 
-/// Eigenvalues as (re, im) pairs sorted for order-insensitive comparison.
-fn sorted_eigvals(t: &DenseTensor<Complex<f64>>) -> Vec<(f64, f64)> {
-    let mut v: Vec<(f64, f64)> = t.data().data().iter().map(|z| (z.re, z.im)).collect();
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    v
-}
-
-fn approx_eq_pairs(a: &[(f64, f64)], b: &[(f64, f64)]) {
-    assert_eq!(a.len(), b.len());
-    for (x, y) in a.iter().zip(b) {
-        assert!(
-            (x.0 - y.0).abs() < TOL && (x.1 - y.1).abs() < TOL,
-            "eigenvalue mismatch: {x:?} vs {y:?}"
-        );
-    }
-}
-
 #[test]
 fn eig_matches_twin() {
     let host = NativeBackend::new();
@@ -130,21 +116,20 @@ fn eig_matches_twin() {
     let (w, v) = t.eig(1).unwrap();
     // Order-insensitive eigenvalue comparison against the explicit path.
     let (rw, _rv) = eig_with_backend(&host, &t, 1).unwrap();
-    approx_eq_pairs(&sorted_eigvals(&w), &sorted_eigvals(&rw));
-    // Eigenvectors verified by residual A v - w v = 0 per pair (column-major
+    assert_eigvals_close(w.data().data(), rw.data().data(), TOL);
+    // Eigenvectors verified by residual A v = w v per pair (column-major
     // 2x2: A[i][k] = a[k * 2 + i], v[:, j] = vd[j * 2..][..2]). A zero vector
     // would satisfy the residual vacuously, so each column must be nonzero.
     let a = t.data().data();
     let wd = w.data().data();
     let vd = v.data().data();
     for j in 0..2 {
-        let norm = (vd[2 * j].norm_sqr() + vd[2 * j + 1].norm_sqr()).sqrt();
+        let col = &vd[2 * j..2 * j + 2];
+        let norm = (col[0].norm_sqr() + col[1].norm_sqr()).sqrt();
         assert!(norm > 1e-6, "eigenvector {j} must be nonzero, norm {norm}");
-        for i in 0..2 {
-            let av = a[i] * vd[2 * j] + a[2 + i] * vd[2 * j + 1];
-            let res = av - wd[j] * vd[2 * j + i];
-            assert!(res.norm() < TOL, "residual too large: {res}");
-        }
+        let av: Vec<Complex<f64>> = (0..2).map(|i| a[i] * col[0] + a[2 + i] * col[1]).collect();
+        let wv: Vec<Complex<f64>> = col.iter().map(|&x| wd[j] * x).collect();
+        assert_close(&av, &wv, TOL);
     }
 }
 
@@ -154,7 +139,7 @@ fn eigvals_matches_twin() {
     let t = mat22();
     let w = t.eigvals(1).unwrap();
     let rw = eigvals_with_backend(&host, &t, 1).unwrap();
-    approx_eq_pairs(&sorted_eigvals(&w), &sorted_eigvals(&rw));
+    assert_eigvals_close(w.data().data(), rw.data().data(), TOL);
 }
 
 #[test]
@@ -279,9 +264,7 @@ fn expm_antihermitian_matches_twin() {
         Host::shared().dense(vec![z(0.0), z(1.0), z(-1.0), z(0.0)], vec![2, 2]);
     let out = t.expm_antihermitian(1).unwrap();
     let r = expm_antihermitian_with_backend(&host, &t, 1).unwrap();
-    for (x, y) in out.data().data().iter().zip(r.data().data()) {
-        assert!((x - y).norm() < TOL, "value mismatch: {x} vs {y}");
-    }
+    assert_close(out.data().data(), r.data().data(), TOL);
 }
 
 // --- Block-sparse surface ---------------------------------------------------
@@ -338,21 +321,7 @@ fn bsp_eq(a: &BlockSparseTensor<f64, U1Sector>, b: &BlockSparseTensor<f64, U1Sec
 /// Like [`bsp_eq`] but with tolerance, for FP-reduction results.
 fn bsp_approx_eq(a: &BlockSparseTensor<f64, U1Sector>, b: &BlockSparseTensor<f64, U1Sector>) {
     bsp_meta_eq(a, b);
-    let (da, db) = (a.data(), b.data());
-    for meta in da.block_metas() {
-        let xa = da.block_data(&meta.coord).unwrap();
-        let xb = db.block_data(&meta.coord).unwrap();
-        assert_close(xa, xb, TOL);
-    }
-}
-
-/// Compare two singular-value sets sector by sector, with tolerance.
-fn sv_approx_eq(a: &BlockScalars<f64, U1Sector>, b: &BlockScalars<f64, U1Sector>) {
-    assert_eq!(a.values.len(), b.values.len(), "sector count mismatch");
-    for ((sa, va), (sb, vb)) in a.values.iter().zip(&b.values) {
-        assert_eq!(sa, sb, "sector mismatch");
-        assert_close(va, vb, TOL);
-    }
+    assert_block_sparse_close(a.data(), b.data(), TOL);
 }
 
 #[test]
@@ -362,7 +331,7 @@ fn bsp_svd_matches_twin() {
     let (u, s, vt) = t.svd(1).unwrap();
     let (ru, rs, rvt) = svd(&host, &t, 1).unwrap();
     bsp_approx_eq(&u, &ru);
-    sv_approx_eq(&s, &rs);
+    assert_block_scalars_close(&s, &rs, TOL);
     bsp_approx_eq(&vt, &rvt);
 }
 
@@ -377,7 +346,7 @@ fn bsp_trunc_svd_matches_twin() {
     let (u, s, vt, err) = t.trunc_svd(1, &params).unwrap();
     let (ru, rs, rvt, rerr) = trunc_svd(&host, &t, 1, &params).unwrap();
     bsp_approx_eq(&u, &ru);
-    sv_approx_eq(&s, &rs);
+    assert_block_scalars_close(&s, &rs, TOL);
     bsp_approx_eq(&vt, &rvt);
     assert!((err - rerr).abs() < TOL, "truncation error mismatch");
 }

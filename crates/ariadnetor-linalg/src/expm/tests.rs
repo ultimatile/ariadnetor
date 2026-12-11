@@ -2,7 +2,7 @@ use super::{
     compute_scaling_decision, expm_antihermitian_dense, expm_hermitian_dense, validate_expm_nrow,
 };
 use crate::error::LinalgError;
-use crate::test_util::{RowMajorBackend, assert_invalid_argument};
+use crate::test_util::{RowMajorBackend, assert_close, assert_invalid_argument};
 use ariadnetor_core::Complex;
 use ariadnetor_core::backend::{BackendError, MemoryOrder};
 use ariadnetor_tensor::DenseTensorData;
@@ -100,13 +100,8 @@ fn compute_scaling_decision_above_shift_threshold() {
     let (b, s) = compute_scaling_decision::<f64>(a, norm, theta);
     assert_eq!(s, 63);
     let expected_factor = 1.0_f64 / 2.0_f64.powi(63);
-    for (i, &x) in b.data().iter().enumerate() {
-        let expected = (i + 1) as f64 * expected_factor;
-        assert!(
-            (x - expected).abs() < 1e-30,
-            "b[{i}] = {x}, expected {expected}"
-        );
-    }
+    let expected: Vec<f64> = (1..=4).map(|k| k as f64 * expected_factor).collect();
+    assert_close(b.data(), &expected, 1e-30);
 }
 
 /// `s == 0` early-return path: when `norm <= theta`, the helper returns

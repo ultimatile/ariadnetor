@@ -1,6 +1,8 @@
 use super::*;
 use ariadnetor_tensor::{MemoryOrder, reorder_data};
 
+use crate::test_util::assert_close;
+
 /// RM/CM invariance: the same logical tensor, laid out in RM and CM,
 /// should produce logically identical results.
 #[test]
@@ -48,10 +50,5 @@ fn rm_cm_invariance_rank3() {
 
     let r_cm_as_rm = reorder_data(&r_cm, MemoryOrder::RowMajor);
 
-    for (a, b) in r_rm.data().iter().zip(r_cm_as_rm.data()) {
-        assert!(
-            (a - b).abs() < 1e-10,
-            "rank3 axis1 RM/CM mismatch: {a} vs {b}"
-        );
-    }
+    assert_close(r_rm.data(), r_cm_as_rm.data(), 1e-10);
 }

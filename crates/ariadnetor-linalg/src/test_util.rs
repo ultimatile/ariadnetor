@@ -4,7 +4,8 @@
 //! and `RowMajorBackend` forces the row-major branch. The module also
 //! holds an error-message assertion, a test-tensor builder, a
 //! truncated-SVD parameter builder, scalar and matrix comparison
-//! helpers, and a block-sparse block filler.
+//! helpers, comparisons of block-sparse tensors, per-sector scalars and
+//! unordered eigenvalue lists, and a block-sparse block filler.
 //!
 //! The recording backend verifies policy forwarding: BSp default wrappers
 //! hardcode `Sequential` and BSp `_with_policy` wrappers forward the caller's
@@ -12,12 +13,12 @@
 
 use std::sync::Mutex;
 
-use ariadnetor_core::Scalar;
 use ariadnetor_core::backend::{
     BackendError, ComputeBackend, DeviceType, EigDescriptor, EighDescriptor, ExecPolicy,
     GemmDescriptor, LqDescriptor, MemoryOrder, QrDescriptor, SolveDescriptor, SvdDescriptor,
     TransposeDescriptor, TridiagEighDescriptor,
 };
+use ariadnetor_core::{Complex, Scalar};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::{
     BlockCoord, BlockSparseStorage, BlockSparseTensorData, DenseStorage, DenseTensor, Host, OpsFor,
@@ -25,6 +26,7 @@ use ariadnetor_tensor::{
 };
 use num_traits::{Float, NumCast, One, Zero};
 
+use crate::block_sparse_decomp::BlockScalars;
 use crate::error::LinalgError;
 use crate::{TruncSvdParams, tensordot};
 
@@ -77,6 +79,71 @@ pub(crate) fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], atol: f64) {
             y.im()
         );
     }
+}
+
+/// Assert that `a` and `b` have the same shape, memory order and stored
+/// blocks, each block of the same shape, and that each pair of blocks
+/// passes [`assert_close`] with `atol`.
+///
+/// Flux and leg directions are not compared: tensors that store the same
+/// coordinates with the same block shapes pass whatever their fluxes and
+/// directions.
+pub(crate) fn assert_block_sparse_close<T: Scalar<Real = f64>, S: Sector>(
+    a: &BlockSparseTensorData<T, S>,
+    b: &BlockSparseTensorData<T, S>,
+    atol: f64,
+) {
+    assert_eq!(a.shape(), b.shape(), "tensor shape mismatch");
+    assert_eq!(a.order(), b.order(), "memory order mismatch");
+    assert_eq!(a.num_blocks(), b.num_blocks(), "block count mismatch");
+    for meta in a.block_metas() {
+        let coord = &meta.coord;
+        let xb = b
+            .block_data(coord)
+            .unwrap_or_else(|| panic!("block {:?} is missing from the second tensor", coord.0));
+        assert_eq!(
+            a.layout().block_shape(coord),
+            b.layout().block_shape(coord),
+            "block {:?} has a different shape",
+            coord.0
+        );
+        let xa = a.block_data(coord).expect("a tensor stores its own blocks");
+        assert_close(xa, xb, atol);
+    }
+}
+
+/// Assert that `a` and `b` list the same sectors in the same order and
+/// that each sector's values pass [`assert_close`] with `atol`.
+pub(crate) fn assert_block_scalars_close<T: Scalar<Real = f64>, S: Sector>(
+    a: &BlockScalars<T, S>,
+    b: &BlockScalars<T, S>,
+    atol: f64,
+) {
+    assert_eq!(a.values.len(), b.values.len(), "sector count mismatch");
+    for ((sa, va), (sb, vb)) in a.values.iter().zip(&b.values) {
+        assert_eq!(sa, sb, "sector mismatch");
+        assert_close(va, vb, atol);
+    }
+}
+
+/// Assert that `a` and `b` hold the same eigenvalues in any order: both
+/// lists are sorted by real part, then imaginary part, and compared by
+/// [`assert_close`] with `atol`.
+///
+/// Sorted position pairs the eigenvalues only when both lists sort alike,
+/// so two eigenvalues whose real parts lie within `atol` of each other and
+/// swap order between `a` and `b` are paired wrongly.
+pub(crate) fn assert_eigvals_close(a: &[Complex<f64>], b: &[Complex<f64>], atol: f64) {
+    let sorted = |v: &[Complex<f64>]| {
+        let mut v = v.to_vec();
+        v.sort_by(|x, y| {
+            (x.re, x.im)
+                .partial_cmp(&(y.re, y.im))
+                .expect("eigenvalues are not NaN")
+        });
+        v
+    };
+    assert_close(&sorted(a), &sorted(b), atol);
 }
 
 /// Write the block at `coord` from `logical_rowmajor`, a `rows × cols`
@@ -453,11 +520,15 @@ impl<T: Scalar> OpsFor<DenseStorage<T>> for RecordingBackend {}
 impl<T: Scalar> OpsFor<BlockSparseStorage<T>> for RecordingBackend {}
 
 mod tests {
+    use ariadnetor_core::Complex;
     use ariadnetor_core::backend::MemoryOrder;
-    use ariadnetor_tensor::test_fixtures::{legs, out_in_legs};
+    use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
     use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction, U1Sector};
 
-    use super::fill_block;
+    use super::{
+        BlockScalars, assert_block_scalars_close, assert_block_sparse_close, assert_eigvals_close,
+        fill_block,
+    };
 
     /// Tensor of one charge-0 sector per leg, `extents[i]` wide on leg `i`;
     /// the first `n_out` legs point out and the rest in, so the single
@@ -552,5 +623,203 @@ mod tests {
     fn fill_block_rejects_a_long_logical_buffer() {
         let mut bs = one_block(&[2, 3], 1, MemoryOrder::ColumnMajor);
         fill_block(&mut bs, &[0, 0], &[0.0; 7], 2, 3);
+    }
+
+    /// Two charge sectors of width 1 on each of two legs.
+    fn two_unit_sectors() -> Vec<(U1Sector, usize)> {
+        vec![(U1Sector(0), 1), (U1Sector(1), 1)]
+    }
+
+    /// `square_legs([(0,2),(1,3)])` at flux 0 in `order`, entries `1, 2, …`
+    /// block by block.
+    fn ramp_square(order: MemoryOrder) -> BlockSparseTensorData<f64, U1Sector> {
+        let mut bs = BlockSparseTensorData::zeros(
+            square_legs(vec![(U1Sector(0), 2), (U1Sector(1), 3)]),
+            U1Sector(0),
+            order,
+        );
+        let coords: Vec<BlockCoord> = bs.block_metas().iter().map(|m| m.coord.clone()).collect();
+        let mut next = 0.0;
+        for coord in &coords {
+            for v in bs.block_data_mut(coord).unwrap() {
+                next += 1.0;
+                *v = next;
+            }
+        }
+        bs
+    }
+
+    #[test]
+    fn block_sparse_close_accepts_a_difference_below_atol() {
+        for order in [MemoryOrder::RowMajor, MemoryOrder::ColumnMajor] {
+            let a = ramp_square(order);
+            let mut b = a.clone();
+            b.block_data_mut(&BlockCoord(vec![0, 0])).unwrap()[0] += 1e-12;
+            assert_block_sparse_close(&a, &b, 1e-10);
+        }
+    }
+
+    #[test]
+    fn block_sparse_close_accepts_complex_entries() {
+        let mut a = BlockSparseTensorData::<Complex<f64>, U1Sector>::zeros(
+            square_legs(two_unit_sectors()),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        a.block_data_mut(&BlockCoord(vec![1, 1])).unwrap()[0] = Complex::new(1.0, -2.0);
+        assert_block_sparse_close(&a, &a.clone(), 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "tensor shape mismatch")]
+    fn block_sparse_close_rejects_a_shape_mismatch() {
+        let a = one_block(&[2, 3], 1, MemoryOrder::ColumnMajor);
+        let b = one_block(&[3, 2], 1, MemoryOrder::ColumnMajor);
+        assert_block_sparse_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "memory order mismatch")]
+    fn block_sparse_close_rejects_an_order_mismatch() {
+        let a = one_block(&[2, 3], 1, MemoryOrder::ColumnMajor);
+        let b = one_block(&[2, 3], 1, MemoryOrder::RowMajor);
+        assert_block_sparse_close(&a, &b, 1e-10);
+    }
+
+    /// Out/In legs over charges `{0, 1}` store `(0,0), (1,1)` at flux 0 and
+    /// only `(1,0)` at flux 1, on the same `[2, 2]` shape.
+    #[test]
+    #[should_panic(expected = "block count mismatch")]
+    fn block_sparse_close_rejects_a_block_count_mismatch() {
+        let legs = square_legs(two_unit_sectors());
+        let a = BlockSparseTensorData::<f64, U1Sector>::zeros(
+            legs.clone(),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        let b = BlockSparseTensorData::<f64, U1Sector>::zeros(
+            legs,
+            U1Sector(1),
+            MemoryOrder::ColumnMajor,
+        );
+        assert_block_sparse_close(&a, &b, 1e-10);
+    }
+
+    /// Out/Out legs at flux 1 store `(0,1), (1,0)`; Out/In legs at flux 0
+    /// store `(0,0), (1,1)`. Shape `[2, 2]` and two blocks each, with no
+    /// coordinate in common.
+    #[test]
+    #[should_panic(expected = "is missing from the second tensor")]
+    fn block_sparse_close_rejects_a_missing_block() {
+        let a = BlockSparseTensorData::<f64, U1Sector>::zeros(
+            legs([
+                (two_unit_sectors(), Direction::Out),
+                (two_unit_sectors(), Direction::Out),
+            ]),
+            U1Sector(1),
+            MemoryOrder::ColumnMajor,
+        );
+        let b = BlockSparseTensorData::<f64, U1Sector>::zeros(
+            square_legs(two_unit_sectors()),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        assert_block_sparse_close(&a, &b, 1e-10);
+    }
+
+    /// Swapping the sector widths of both legs keeps shape `[5, 5]`, the
+    /// coordinates `(0,0), (1,1)` and six entries per block, but turns each
+    /// `2 x 3` block into `3 x 2` and back.
+    #[test]
+    #[should_panic(expected = "block [0, 0] has a different shape")]
+    fn block_sparse_close_rejects_a_block_shape_mismatch() {
+        let (narrow, wide) = (
+            vec![(U1Sector(0), 2), (U1Sector(1), 3)],
+            vec![(U1Sector(0), 3), (U1Sector(1), 2)],
+        );
+        let a = BlockSparseTensorData::<f64, U1Sector>::zeros(
+            out_in_legs(narrow.clone(), wide.clone()),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        let b = BlockSparseTensorData::<f64, U1Sector>::zeros(
+            out_in_legs(wide, narrow),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        assert_block_sparse_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "index 0:")]
+    fn block_sparse_close_rejects_a_differing_entry() {
+        let a = ramp_square(MemoryOrder::ColumnMajor);
+        let mut b = a.clone();
+        b.block_data_mut(&BlockCoord(vec![0, 0])).unwrap()[0] += 1.0;
+        assert_block_sparse_close(&a, &b, 1e-10);
+    }
+
+    fn scalars(values: Vec<(i32, Vec<f64>)>) -> BlockScalars<f64, U1Sector> {
+        BlockScalars {
+            values: values.into_iter().map(|(q, v)| (U1Sector(q), v)).collect(),
+        }
+    }
+
+    #[test]
+    fn block_scalars_close_accepts_a_difference_below_atol() {
+        let a = scalars(vec![(0, vec![1.0, 2.0]), (1, vec![3.0])]);
+        let b = scalars(vec![(0, vec![1.0, 2.0 + 1e-12]), (1, vec![3.0])]);
+        assert_block_scalars_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "sector count mismatch")]
+    fn block_scalars_close_rejects_a_sector_count_mismatch() {
+        let a = scalars(vec![(0, vec![1.0]), (1, vec![3.0])]);
+        let b = scalars(vec![(0, vec![1.0])]);
+        assert_block_scalars_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "sector mismatch")]
+    fn block_scalars_close_rejects_a_sector_mismatch() {
+        let a = scalars(vec![(0, vec![1.0])]);
+        let b = scalars(vec![(1, vec![1.0])]);
+        assert_block_scalars_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "length mismatch")]
+    fn block_scalars_close_rejects_a_value_count_mismatch() {
+        let a = scalars(vec![(0, vec![1.0, 2.0])]);
+        let b = scalars(vec![(0, vec![1.0])]);
+        assert_block_scalars_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "index 1:")]
+    fn block_scalars_close_rejects_a_differing_value() {
+        let a = scalars(vec![(0, vec![1.0, 2.0])]);
+        let b = scalars(vec![(0, vec![1.0, 2.5])]);
+        assert_block_scalars_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    fn eigvals_close_ignores_order() {
+        let a = [
+            Complex::new(2.0, 0.0),
+            Complex::new(1.0, 1.0),
+            Complex::new(1.0, -1.0),
+        ];
+        let b = [a[2], a[0], a[1]];
+        assert_eigvals_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "index 1:")]
+    fn eigvals_close_rejects_a_differing_value() {
+        let a = [Complex::new(1.0, 0.0), Complex::new(2.0, 0.0)];
+        let b = [Complex::new(2.5, 0.0), Complex::new(1.0, 0.0)];
+        assert_eigvals_close(&a, &b, 1e-10);
     }
 }

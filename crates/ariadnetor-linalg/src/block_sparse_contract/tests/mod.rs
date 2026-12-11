@@ -2,7 +2,12 @@ use super::*;
 use ariadnetor_core::backend::{ComputeBackend, MemoryOrder};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
-use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction};
+use ariadnetor_tensor::{
+    BlockCoord, BlockSparseTensorData, DenseTensorData, Direction, flat_index,
+};
+
+use crate::block_sparse_decomp::to_vec_in_order;
+use crate::test_util::assert_close;
 use ariadnetor_tensor::{U1Sector, Z2Sector};
 
 mod predicates;
@@ -16,56 +21,12 @@ fn order() -> MemoryOrder {
     b().preferred_order()
 }
 
-/// Compute strides for the given memory order (test helper for index math).
-fn compute_strides(shape: &[usize], order: MemoryOrder) -> Vec<usize> {
-    let rank = shape.len();
-    let mut strides = vec![1usize; rank];
-    match order {
-        MemoryOrder::RowMajor => {
-            for i in (0..rank.saturating_sub(1)).rev() {
-                strides[i] = strides[i + 1] * shape[i + 1];
-            }
-        }
-        MemoryOrder::ColumnMajor => {
-            for i in 1..rank {
-                strides[i] = strides[i - 1] * shape[i - 1];
-            }
-        }
-    }
-    strides
-}
-
-/// Compute flat index from multi-index in the backend's preferred order.
-fn flat_idx(multi: &[usize], shape: &[usize]) -> usize {
-    let strides = compute_strides(shape, order());
-    multi.iter().zip(strides.iter()).map(|(&m, &s)| m * s).sum()
-}
-
 /// Convert data from conceptual RowMajor layout to the backend's preferred order.
 /// This preserves the mathematical meaning of the data regardless of backend convention.
 fn to_order(data: &[f64], shape: &[usize]) -> Vec<f64> {
-    let ord = order();
-    if matches!(ord, MemoryOrder::RowMajor) || shape.len() <= 1 {
-        return data.to_vec();
-    }
-    let rm_strides = compute_strides(shape, MemoryOrder::RowMajor);
-    let cm_strides = compute_strides(shape, MemoryOrder::ColumnMajor);
-    let mut result = vec![0.0; data.len()];
-    for (flat_rm, &val) in data.iter().enumerate() {
-        let mut multi = vec![0; shape.len()];
-        let mut rem = flat_rm;
-        for i in 0..shape.len() {
-            multi[i] = rem / rm_strides[i];
-            rem %= rm_strides[i];
-        }
-        let flat_cm: usize = multi
-            .iter()
-            .zip(cm_strides.iter())
-            .map(|(&m, &s)| m * s)
-            .sum();
-        result[flat_cm] = val;
-    }
-    result
+    let row_major =
+        DenseTensorData::from_raw_parts(data.to_vec(), shape.to_vec(), MemoryOrder::RowMajor);
+    to_vec_in_order(&row_major, order())
 }
 
 // ---------------------------------------------------------------------------
@@ -303,7 +264,7 @@ fn rank2_nonzero_flux() {
     // Output block (1,1): 3×3, each element = 4 (inner product of 4 ones)
     let d11 = out.block_data(&BlockCoord(vec![1, 1])).unwrap();
     assert_eq!(d11.len(), 9);
-    assert!(d11.iter().all(|&v| (v - 4.0).abs() < 1e-10));
+    assert_close(d11, &[4.0; 9], 1e-10);
     // Block (0,0) stays zero (no contributing pairs)
     let d00 = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
     assert!(d00.iter().all(|&v| v == 0.0));
@@ -488,9 +449,9 @@ fn contraction_with_axis_transpose() {
     // C[j,k,l] = Σ_i A[i,j,k] * B[l,i]
     // A[0,0,0]=1, A[1,0,0]=7, B[0,0]=1, B[0,1]=2
     // C[0,0,0] = 1*1 + 7*2 = 15
-    assert!((d[flat_idx(&[0, 0, 0], &[3, 2, 3])] - 15.0).abs() < 1e-10);
+    assert!((d[flat_index(&[0, 0, 0], &[3, 2, 3], order())] - 15.0).abs() < 1e-10);
     // C[2,1,2] = A[0,2,1]*B[2,0] + A[1,2,1]*B[2,1] = 6*5 + 12*6 = 102
-    assert!((d[flat_idx(&[2, 1, 2], &[3, 2, 3])] - 102.0).abs() < 1e-10);
+    assert!((d[flat_index(&[2, 1, 2], &[3, 2, 3], order())] - 102.0).abs() < 1e-10);
 }
 
 // ---------------------------------------------------------------------------
@@ -648,7 +609,11 @@ fn outer_product_of_two_vectors() {
     let d = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
     for (i, x) in [1.0, 2.0].into_iter().enumerate() {
         for (j, y) in [3.0, 4.0, 5.0].into_iter().enumerate() {
-            assert_eq!(d[flat_idx(&[i, j], &[2, 3])], x * y, "out[{i},{j}]");
+            assert_eq!(
+                d[flat_index(&[i, j], &[2, 3], order())],
+                x * y,
+                "out[{i},{j}]"
+            );
         }
     }
 }
@@ -740,20 +705,8 @@ fn contract_permuted_axes_rank2() {
     // Standard in RM: [7, 10, 15, 22]. Permuted (transpose) in RM: [7, 15, 10, 22].
     let s00_rm = to_order(&[7.0, 10.0, 15.0, 22.0], &[2, 2]);
     let p00_rm = to_order(&[7.0, 15.0, 10.0, 22.0], &[2, 2]);
-    for i in 0..4 {
-        assert!(
-            (s00[i] - s00_rm[i]).abs() < 1e-10,
-            "standard[{i}]: {} vs {}",
-            s00[i],
-            s00_rm[i]
-        );
-        assert!(
-            (p00[i] - p00_rm[i]).abs() < 1e-10,
-            "permuted[{i}]: {} vs {}",
-            p00[i],
-            p00_rm[i]
-        );
-    }
+    assert_close(s00, &s00_rm, 1e-10);
+    assert_close(p00, &p00_rm, 1e-10);
 
     // Block (1,1): scalar 5*5=25 for both
     let s11 = standard.block_data(&BlockCoord(vec![1, 1])).unwrap();
