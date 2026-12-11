@@ -62,17 +62,17 @@ pub(crate) fn tol<T: Scalar>() -> T::Real {
 /// Assert that `a` and `b` have the same length and that each pair of
 /// entries lies less than `atol` apart in absolute value.
 pub(crate) fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], atol: f64) {
-    assert_close_in("", a, b, atol);
+    assert_close_labeled(None, a, b, atol);
 }
 
 /// [`assert_close`] whose failure message starts with `what`, naming the
-/// compared pair (a block, a sector, a case), when `what` is not empty.
+/// compared pair (a block, a sector, a case).
 pub(crate) fn assert_close_in<T: Scalar<Real = f64>>(what: &str, a: &[T], b: &[T], atol: f64) {
-    let at = if what.is_empty() {
-        String::new()
-    } else {
-        format!("{what}: ")
-    };
+    assert_close_labeled(Some(what), a, b, atol);
+}
+
+fn assert_close_labeled<T: Scalar<Real = f64>>(what: Option<&str>, a: &[T], b: &[T], atol: f64) {
+    let at = what.map_or_else(String::new, |what| format!("{what}: "));
     assert!(
         a.len() == b.len(),
         "{at}length mismatch: {} vs {}",
@@ -145,24 +145,33 @@ pub(crate) fn assert_block_scalars_close<T: Scalar<Real = f64>, S: Sector>(
     }
 }
 
-/// Assert that `a` and `b` hold the same eigenvalues in any order: both
-/// lists are sorted by real part, then imaginary part, and compared by
-/// [`assert_close`] with `atol`.
+/// Assert that `a` and `b` hold the same eigenvalues in any order: each
+/// eigenvalue of `a` in turn is paired with the nearest eigenvalue of `b`
+/// not yet paired, and the two must pass [`assert_close`] with `atol`.
 ///
-/// Sorted position pairs the eigenvalues only when both lists sort alike,
-/// so two eigenvalues whose real parts lie within `atol` of each other and
-/// swap order between `a` and `b` are paired wrongly.
+/// The pairing cannot cross when the eigenvalues of `a` lie at least
+/// `2 atol` apart: an eigenvalue of `b` nearer to `a[i]` than its own
+/// partner, both within `atol`, would put two eigenvalues of `a` within
+/// `2 atol` of each other. Closer eigenvalues can pair crosswise and fail
+/// two lists that hold the same values.
 pub(crate) fn assert_eigvals_close(a: &[Complex<f64>], b: &[Complex<f64>], atol: f64) {
-    let sorted = |v: &[Complex<f64>]| {
-        let mut v = v.to_vec();
-        v.sort_by(|x, y| {
-            (x.re, x.im)
-                .partial_cmp(&(y.re, y.im))
-                .expect("eigenvalues are not NaN")
-        });
-        v
-    };
-    assert_close(&sorted(a), &sorted(b), atol);
+    assert!(
+        a.len() == b.len(),
+        "length mismatch: {} vs {}",
+        a.len(),
+        b.len()
+    );
+    let mut unpaired = b.to_vec();
+    for (i, &x) in a.iter().enumerate() {
+        let (j, _) = unpaired
+            .iter()
+            .map(|&y| (x - y).norm())
+            .enumerate()
+            .min_by(|p, q| p.1.total_cmp(&q.1))
+            .expect("b has as many eigenvalues left as a");
+        let y = unpaired.swap_remove(j);
+        assert_close_in(&format!("eigenvalue {i}"), &[x], &[y], atol);
+    }
 }
 
 /// Assert that `m`, the flat buffer of an `n × n` matrix in either memory
@@ -177,6 +186,10 @@ pub(crate) fn assert_identity<T: Scalar<Real = f64>>(what: &str, m: &[T], n: usi
 /// matrix `a` for the eigenvalue `w[j]`: the entries of `A v_j` and
 /// `w_j v_j` pass [`assert_close`] with `atol`. A zero column would pass
 /// that residual check vacuously, so each column's norm must exceed `1e-6`.
+///
+/// `atol` bounds the residual absolutely, while its rounding error grows
+/// with the norms of `a` and `v_j`, so the check suits matrices and
+/// eigenvectors of norm near one.
 pub(crate) fn assert_eigenpairs(
     a: &DenseTensor<f64>,
     w: &DenseTensor<Complex<f64>>,
@@ -806,11 +819,11 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "block [0, 0]: index 0:")]
+    #[should_panic(expected = "block [1, 1]: index 4:")]
     fn block_sparse_close_rejects_a_differing_entry() {
         let a = ramp_square(MemoryOrder::ColumnMajor);
         let mut b = a.clone();
-        b.block_data_mut(&BlockCoord(vec![0, 0])).unwrap()[0] += 1.0;
+        b.block_data_mut(&BlockCoord(vec![1, 1])).unwrap()[4] += 1.0;
         assert_block_sparse_close(&a, &b, 1e-10);
     }
 
@@ -852,11 +865,22 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "sector U1Sector(0): index 1:")]
+    #[should_panic(expected = "sector U1Sector(1): index 1:")]
     fn block_scalars_close_rejects_a_differing_value() {
-        let a = scalars(vec![(0, vec![1.0, 2.0])]);
-        let b = scalars(vec![(0, vec![1.0, 2.5])]);
+        let a = scalars(vec![(0, vec![1.0, 2.0]), (1, vec![3.0, 4.0])]);
+        let b = scalars(vec![(0, vec![1.0, 2.0]), (1, vec![3.0, 4.5])]);
         assert_block_scalars_close(&a, &b, 1e-10);
+    }
+
+    /// A pair `1 ± i` whose real parts differ by rounding noise sorts by
+    /// that noise, so sorting both lists by real part would pair `1 - i`
+    /// with `1 + i`; nearest pairing does not.
+    #[test]
+    fn eigvals_close_pairs_a_noisy_conjugate_pair() {
+        let noisy = 1.0 + f64::EPSILON;
+        let a = [Complex::new(noisy, 1.0), Complex::new(1.0, -1.0)];
+        let b = [Complex::new(1.0, 1.0), Complex::new(noisy, -1.0)];
+        assert_eigvals_close(&a, &b, 1e-10);
     }
 
     #[test]
@@ -948,7 +972,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "eigenvalues are not NaN")]
+    #[should_panic(expected = "eigenvalue 0: index 0: (NaN,0)")]
     fn eigvals_close_rejects_a_nan() {
         let a = [Complex::new(f64::NAN, 0.0), Complex::new(1.0, 0.0)];
         assert_eigvals_close(&a, &a, 1e-10);
@@ -956,9 +980,9 @@ mod tests {
 
     #[test]
     fn identity_accepts_a_near_identity() {
-        assert_identity("", &[1.0, 1e-12, 0.0, 1.0], 2, 1e-10);
+        assert_identity("case", &[1.0, 1e-12, 0.0, 1.0], 2, 1e-10);
         let c = |re: f64| Complex::new(re, 0.0);
-        assert_identity("", &[c(1.0), c(0.0), c(1e-12), c(1.0)], 2, 1e-10);
+        assert_identity("case", &[c(1.0), c(0.0), c(1e-12), c(1.0)], 2, 1e-10);
     }
 
     #[test]
@@ -981,7 +1005,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "index 1:")]
+    #[should_panic(expected = "eigenvalue 1: index 0:")]
     fn eigvals_close_rejects_a_differing_value() {
         let a = [Complex::new(1.0, 0.0), Complex::new(2.0, 0.0)];
         let b = [Complex::new(2.5, 0.0), Complex::new(1.0, 0.0)];
