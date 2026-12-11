@@ -260,6 +260,7 @@ pub(crate) fn assert_rows_orthonormal<T: Scalar<Real = f64>>(
         "{what}: {} entries do not form a {m} x {n} matrix",
         q.len()
     );
+    assert!(m > 0, "{what}: a 0 x {n} matrix has no rows to check");
     let transposed = match order {
         MemoryOrder::RowMajor => MemoryOrder::ColumnMajor,
         MemoryOrder::ColumnMajor => MemoryOrder::RowMajor,
@@ -1165,14 +1166,37 @@ mod tests {
         assert_eigvals_close(&[r(1.0), r(1.0)], &[r(1.0), r(2.0)], 1e-10);
     }
 
-    /// Column-major `[1, 0, 0, 0, 1, 0]` is the `3 x 2` matrix with columns
-    /// `e1` and `e2`; read row-major it is the `2 x 3` matrix with rows `e1`
-    /// and `e2`.
+    /// `[1, 0, 0, 0, 1, 0]` is, column-major, the `3 x 2` matrix with
+    /// columns `e1` and `e2`, and, row-major, the `2 x 3` matrix with rows
+    /// `e1` and `e2`. `[1, 0, 0, 1, 0, 0]` is the same pair of matrices in
+    /// the other order.
     #[test]
-    fn orthonormal_accepts_unit_vectors_in_either_layout() {
-        let q = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-        assert_columns_orthonormal("case", &q, (3, 2), MemoryOrder::ColumnMajor, 1e-12);
-        assert_rows_orthonormal("case", &q, (2, 3), MemoryOrder::RowMajor, 1e-12);
+    fn orthonormal_accepts_unit_vectors_in_both_orders() {
+        let first = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let second = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        for (q, cols_order, rows_order) in [
+            (first, MemoryOrder::ColumnMajor, MemoryOrder::RowMajor),
+            (second, MemoryOrder::RowMajor, MemoryOrder::ColumnMajor),
+        ] {
+            assert_columns_orthonormal("case", &q, (3, 2), cols_order, 1e-12);
+            assert_rows_orthonormal("case", &q, (2, 3), rows_order, 1e-12);
+        }
+    }
+
+    /// Column-major `[1, 1, 0, 1, 0, 0]` is the `2 x 3` matrix with rows
+    /// `e1` and `e1 + e2`, whose Gram matrix `[[1, 1], [1, 2]]` is off the
+    /// identity first at index 1.
+    #[test]
+    #[should_panic(expected = "case: index 1:")]
+    fn rows_orthonormal_rejects_non_orthogonal_column_major_rows() {
+        let q = [1.0, 1.0, 0.0, 1.0, 0.0, 0.0];
+        assert_rows_orthonormal("case", &q, (2, 3), MemoryOrder::ColumnMajor, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "case: a 0 x 3 matrix has no rows to check")]
+    fn rows_orthonormal_rejects_a_matrix_without_rows() {
+        assert_rows_orthonormal::<f64>("case", &[], (0, 3), MemoryOrder::RowMajor, 1e-12);
     }
 
     /// `(1, i) / √2` has unit norm only under the conjugate inner product:

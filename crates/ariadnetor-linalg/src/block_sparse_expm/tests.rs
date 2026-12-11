@@ -75,6 +75,11 @@ fn assert_adjoint_structure<T, S>(
 {
     for group in &compute_fused_sector_groups(tensor, nrow) {
         let n = group.n;
+        let what = format!("sector {:?}", group.sector());
+        assert_eq!(
+            group.m, n,
+            "{what}: an adjoint structure needs a square block"
+        );
         let a = assemble_sector_matrix(tensor, group, order);
         let mut target = a.clone();
         for i in 0..n {
@@ -84,7 +89,7 @@ fn assert_adjoint_structure<T, S>(
                     T::from_real_imag(sign * aji.re(), -sign * aji.im());
             }
         }
-        assert_close_in(&format!("sector {:?}", group.sector()), &a, &target, 1e-12);
+        assert_close_in(&what, &a, &target, 1e-12);
     }
 }
 
