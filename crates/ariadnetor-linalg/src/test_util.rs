@@ -5,7 +5,8 @@
 //! holds an error-message assertion, a test-tensor builder, a
 //! truncated-SVD parameter builder, scalar and matrix comparison
 //! helpers, comparisons of block-sparse tensors, per-sector scalars and
-//! unordered eigenvalue lists, and a block-sparse block filler.
+//! unordered eigenvalue lists, an eigenpair residual check, and a
+//! block-sparse block filler.
 //!
 //! The recording backend verifies policy forwarding: BSp default wrappers
 //! hardcode `Sequential` and BSp `_with_policy` wrappers forward the caller's
@@ -21,8 +22,8 @@ use ariadnetor_core::backend::{
 use ariadnetor_core::{Complex, Scalar};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::{
-    BlockCoord, BlockSparseStorage, BlockSparseTensorData, DenseStorage, DenseTensor, Host, OpsFor,
-    Sector, flat_index,
+    BlockCoord, BlockSparseStorage, BlockSparseTensorData, DenseStorage, DenseTensor,
+    DenseTensorData, Host, OpsFor, Sector, flat_index,
 };
 use num_traits::{Float, NumCast, One, Zero};
 
@@ -144,6 +145,40 @@ pub(crate) fn assert_eigvals_close(a: &[Complex<f64>], b: &[Complex<f64>], atol:
         v
     };
     assert_close(&sorted(a), &sorted(b), atol);
+}
+
+/// Assert that `m`, the flat buffer of an `n × n` matrix in either memory
+/// order, passes [`assert_close`] with `atol` against the identity.
+pub(crate) fn assert_identity<T: Scalar<Real = f64>>(m: &[T], n: usize, atol: f64) {
+    let eye = DenseTensorData::<T>::eye_in_order(n, MemoryOrder::ColumnMajor);
+    assert_close(m, eye.data(), atol);
+}
+
+/// Assert that each column `v[:, j]` is a nonzero eigenvector of the square
+/// matrix `a` for the eigenvalue `w[j]`: the entries of `A v_j` and
+/// `w_j v_j` pass [`assert_close`] with `atol`. A zero column would pass
+/// that residual check vacuously, so each column's norm must exceed `1e-6`.
+pub(crate) fn assert_eigenpairs(
+    a: &DenseTensor<f64>,
+    w: &DenseTensor<Complex<f64>>,
+    v: &DenseTensor<Complex<f64>>,
+    atol: f64,
+) {
+    assert_eq!(a.shape().len(), 2, "a is not a matrix");
+    let n = a.shape()[0];
+    assert_eq!(a.shape(), [n, n], "a is not square");
+    assert_eq!(v.shape(), [n, n], "v does not match a's shape");
+    assert_eq!(w.shape(), [n], "w does not hold one eigenvalue per column");
+    for j in 0..n {
+        let col: Vec<Complex<f64>> = (0..n).map(|i| v.get([i, j])).collect();
+        let norm = col.iter().map(|z| z.norm_sqr()).sum::<f64>().sqrt();
+        assert!(norm > 1e-6, "eigenvector {j} is zero, norm {norm}");
+        let av: Vec<Complex<f64>> = (0..n)
+            .map(|i| (0..n).map(|k| col[k] * a.get([i, k])).sum())
+            .collect();
+        let wv: Vec<Complex<f64>> = col.iter().map(|&x| w.get([j]) * x).collect();
+        assert_close(&av, &wv, atol);
+    }
 }
 
 /// Write the block at `coord` from `logical_rowmajor`, a `rows × cols`
@@ -523,11 +558,14 @@ mod tests {
     use ariadnetor_core::Complex;
     use ariadnetor_core::backend::MemoryOrder;
     use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
-    use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction, U1Sector};
+    use ariadnetor_tensor::{
+        BlockCoord, BlockSparseTensorData, ComputeBackendTensorExt, DenseTensor, Direction, Host,
+        U1Sector,
+    };
 
     use super::{
-        BlockScalars, assert_block_scalars_close, assert_block_sparse_close, assert_eigvals_close,
-        fill_block,
+        BlockScalars, assert_block_scalars_close, assert_block_sparse_close, assert_eigenpairs,
+        assert_eigvals_close, assert_identity, fill_block,
     };
 
     /// Tensor of one charge-0 sector per leg, `extents[i]` wide on leg `i`;
@@ -625,7 +663,7 @@ mod tests {
         fill_block(&mut bs, &[0, 0], &[0.0; 7], 2, 3);
     }
 
-    /// Two charge sectors of width 1 on each of two legs.
+    /// One leg's sector list: charges 0 and 1, each of width 1.
     fn two_unit_sectors() -> Vec<(U1Sector, usize)> {
         vec![(U1Sector(0), 1), (U1Sector(1), 1)]
     }
@@ -813,6 +851,105 @@ mod tests {
         ];
         let b = [a[2], a[0], a[1]];
         assert_eigvals_close(&a, &b, 1e-10);
+    }
+
+    /// `A = [[4, 2], [1, 3]]` has eigenvalue 2 with eigenvector `(1, -1)`
+    /// and eigenvalue 5 with eigenvector `(2, 1)`.
+    fn eigen_fixture(
+        w: [f64; 2],
+        v_rowmajor: [f64; 4],
+    ) -> (
+        DenseTensor<f64>,
+        DenseTensor<Complex<f64>>,
+        DenseTensor<Complex<f64>>,
+    ) {
+        let host = Host::shared();
+        let a = host.dense(vec![4.0, 1.0, 2.0, 3.0], vec![2, 2]);
+        let w = host.dense(w.map(|x| Complex::new(x, 0.0)).to_vec(), vec![2]);
+        let mut v = host.dense(vec![Complex::new(0.0, 0.0); 4], vec![2, 2]);
+        for (k, &x) in v_rowmajor.iter().enumerate() {
+            v.set([k / 2, k % 2], Complex::new(x, 0.0));
+        }
+        (a, w, v)
+    }
+
+    #[test]
+    fn eigenpairs_accepts_true_eigenpairs() {
+        let (a, w, v) = eigen_fixture([2.0, 5.0], [1.0, 2.0, -1.0, 1.0]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "eigenvector 0 is zero")]
+    fn eigenpairs_rejects_a_zero_column() {
+        let (a, w, v) = eigen_fixture([2.0, 5.0], [0.0, 2.0, 0.0, 1.0]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "index 0:")]
+    fn eigenpairs_rejects_a_wrong_eigenvalue() {
+        let (a, w, v) = eigen_fixture([3.0, 5.0], [1.0, 2.0, -1.0, 1.0]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "a is not a matrix")]
+    fn eigenpairs_rejects_a_vector() {
+        let (_, w, v) = eigen_fixture([2.0, 5.0], [1.0, 2.0, -1.0, 1.0]);
+        let a = Host::shared().dense(vec![1.0, 2.0], vec![2]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "a is not square")]
+    fn eigenpairs_rejects_a_non_square_matrix() {
+        let (_, w, v) = eigen_fixture([2.0, 5.0], [1.0, 2.0, -1.0, 1.0]);
+        let a = Host::shared().dense(vec![0.0; 6], vec![2, 3]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "v does not match a's shape")]
+    fn eigenpairs_rejects_a_mismatched_v() {
+        let (a, w, _) = eigen_fixture([2.0, 5.0], [1.0, 2.0, -1.0, 1.0]);
+        let v = Host::shared().dense(vec![Complex::new(1.0, 0.0); 3], vec![3, 1]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "w does not hold one eigenvalue per column")]
+    fn eigenpairs_rejects_a_short_w() {
+        let (a, _, v) = eigen_fixture([2.0, 5.0], [1.0, 2.0, -1.0, 1.0]);
+        let w = Host::shared().dense(vec![Complex::new(2.0, 0.0)], vec![1]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "eigenvalues are not NaN")]
+    fn eigvals_close_rejects_a_nan() {
+        let a = [Complex::new(f64::NAN, 0.0), Complex::new(1.0, 0.0)];
+        assert_eigvals_close(&a, &a, 1e-10);
+    }
+
+    #[test]
+    fn identity_accepts_a_near_identity() {
+        assert_identity(&[1.0, 1e-12, 0.0, 1.0], 2, 1e-10);
+        let c = |re: f64| Complex::new(re, 0.0);
+        assert_identity(&[c(1.0), c(0.0), c(1e-12), c(1.0)], 2, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "index 2:")]
+    fn identity_rejects_an_off_diagonal_entry() {
+        assert_identity(&[1.0, 0.0, 0.5, 1.0], 2, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "length mismatch")]
+    fn eigvals_close_rejects_a_count_mismatch() {
+        let a = [Complex::new(1.0, 0.0), Complex::new(2.0, 0.0)];
+        assert_eigvals_close(&a, &a[..1], 1e-10);
     }
 
     #[test]

@@ -4,15 +4,13 @@ use ariadnetor_core::backend::{ComputeBackend, ExecPolicy, MemoryOrder};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::flat_index;
 use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
-use ariadnetor_tensor::{
-    BlockCoord, BlockSparseTensorData, DenseTensorData, Direction, Sector, U1Sector,
-};
+use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction, Sector, U1Sector};
 
 use super::eigh_block_sparse_with_policy_dense;
 use crate::block_sparse_decomp::fused_sector::{
     assemble_sector_matrix, compute_fused_sector_groups,
 };
-use crate::test_util::{assert_close, assert_invalid_argument, fill_block};
+use crate::test_util::{assert_close, assert_identity, assert_invalid_argument, fill_block};
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -206,8 +204,7 @@ fn eigenvectors_orthonormal_complex() {
                     });
             }
         }
-        let eye = DenseTensorData::<Complex<f64>>::eye_in_order(n, order());
-        assert_close(&gram, eye.data(), 1e-10);
+        assert_identity(&gram, n, 1e-10);
     }
 }
 

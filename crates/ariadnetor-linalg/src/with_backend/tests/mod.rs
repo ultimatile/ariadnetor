@@ -17,7 +17,8 @@ use ariadnetor_tensor::DenseTensor;
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 
 use crate::test_util::{
-    PolicyQuery, RecordingBackend, assert_close, assert_eigvals_close, chi_only, ramp,
+    PolicyQuery, RecordingBackend, assert_close, assert_eigenpairs, assert_eigvals_close, chi_only,
+    ramp,
 };
 use crate::*;
 
@@ -164,10 +165,13 @@ fn eig_routes_to_passed_backend() {
     let rec = RecordingBackend::new();
     let host = NativeBackend::new();
     let t = mat22();
-    let (w, _v) = eig_with_backend(&rec, &t, 1).unwrap();
+    let (w, v) = eig_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
-    let (hw, _hv) = eig_with_backend(&host, &t, 1).unwrap();
+    let (hw, hv) = eig_with_backend(&host, &t, 1).unwrap();
     assert_eigvals_close(w.data().data(), hw.data().data(), TOL);
+    // Eigenvectors verified by residual, which needs no ordering.
+    assert_eigenpairs(&t, &w, &v, TOL);
+    assert_eigenpairs(&t, &hw, &hv, TOL);
 }
 
 #[test]

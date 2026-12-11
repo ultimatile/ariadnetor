@@ -21,8 +21,8 @@ use ariadnetor_tensor::{
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 
 use crate::test_util::{
-    assert_block_scalars_close, assert_block_sparse_close, assert_close, assert_eigvals_close,
-    assert_invalid_argument, chi_only,
+    assert_block_scalars_close, assert_block_sparse_close, assert_close, assert_eigenpairs,
+    assert_eigvals_close, assert_invalid_argument, chi_only,
 };
 use crate::*;
 
@@ -115,22 +115,11 @@ fn eig_matches_twin() {
     let t = mat22();
     let (w, v) = t.eig(1).unwrap();
     // Order-insensitive eigenvalue comparison against the explicit path.
-    let (rw, _rv) = eig_with_backend(&host, &t, 1).unwrap();
+    let (rw, rv) = eig_with_backend(&host, &t, 1).unwrap();
     assert_eigvals_close(w.data().data(), rw.data().data(), TOL);
-    // Eigenvectors verified by residual A v = w v per pair (column-major
-    // 2x2: A[i][k] = a[k * 2 + i], v[:, j] = vd[j * 2..][..2]). A zero vector
-    // would satisfy the residual vacuously, so each column must be nonzero.
-    let a = t.data().data();
-    let wd = w.data().data();
-    let vd = v.data().data();
-    for j in 0..2 {
-        let col = &vd[2 * j..2 * j + 2];
-        let norm = (col[0].norm_sqr() + col[1].norm_sqr()).sqrt();
-        assert!(norm > 1e-6, "eigenvector {j} must be nonzero, norm {norm}");
-        let av: Vec<Complex<f64>> = (0..2).map(|i| a[i] * col[0] + a[2 + i] * col[1]).collect();
-        let wv: Vec<Complex<f64>> = col.iter().map(|&x| wd[j] * x).collect();
-        assert_close(&av, &wv, TOL);
-    }
+    // Eigenvectors verified by residual, which needs no ordering.
+    assert_eigenpairs(&t, &w, &v, TOL);
+    assert_eigenpairs(&t, &rw, &rv, TOL);
 }
 
 #[test]

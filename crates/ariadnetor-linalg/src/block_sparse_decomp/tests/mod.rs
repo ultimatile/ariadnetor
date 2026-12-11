@@ -2,12 +2,12 @@ use ariadnetor_core::backend::{ComputeBackend, MemoryOrder};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::flat_index;
 use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
-use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, DenseTensorData, Direction};
+use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction};
 use ariadnetor_tensor::{U1Sector, Z2Sector};
 
 use super::*;
 use crate::decomposition::TruncErrTarget;
-use crate::test_util::{assert_close, chi_only};
+use crate::test_util::{assert_close, assert_identity, chi_only};
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -376,7 +376,7 @@ fn assert_orthonormal_columns<S: Sector>(q: &BlockSparseTensorData<f64, S>, orde
                 }
             }
         }
-        assert_close(&qtq, DenseTensorData::eye_in_order(k, order).data(), 1e-10);
+        assert_identity(&qtq, k, 1e-10);
     }
 }
 
@@ -397,7 +397,7 @@ fn assert_orthonormal_rows<S: Sector>(q: &BlockSparseTensorData<f64, S>, order: 
                 }
             }
         }
-        assert_close(&qqt, DenseTensorData::eye_in_order(k, order).data(), 1e-10);
+        assert_identity(&qqt, k, 1e-10);
     }
 }
 

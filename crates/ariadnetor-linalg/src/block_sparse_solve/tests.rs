@@ -15,7 +15,7 @@ use crate::block_sparse_decomp::fused_sector::{
 use crate::block_sparse_decomp::to_vec_in_order;
 use crate::solve::{inverse_dense, solve_dense};
 use crate::test_util::{
-    assert_block_sparse_close, assert_close, assert_invalid_argument, fill_block,
+    assert_block_sparse_close, assert_close, assert_identity, assert_invalid_argument, fill_block,
 };
 
 fn backend() -> NativeBackend {
@@ -311,8 +311,7 @@ fn inverse_contracts_to_identity() {
     for group in &compute_fused_sector_groups(prod.data(), 1) {
         let n = group.n;
         let block = assemble_sector_matrix(prod.data(), group, order);
-        let eye = ariadnetor_tensor::DenseTensorData::<f64>::eye_in_order(n, order);
-        assert_close(&block, eye.data(), 1e-9);
+        assert_identity(&block, n, 1e-9);
     }
 }
 

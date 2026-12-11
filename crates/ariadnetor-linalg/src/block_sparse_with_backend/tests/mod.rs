@@ -22,12 +22,12 @@ use ariadnetor_tensor::{
 };
 
 use crate::test_util::{
-    RecordingBackend, assert_block_scalars_close, assert_block_sparse_close,
+    RecordingBackend, assert_block_scalars_close, assert_block_sparse_close, assert_close,
     assert_invalid_argument, chi_only,
 };
 use crate::*;
 
-/// Tolerance of the comparisons against an independent `NativeBackend` run.
+/// Absolute tolerance of the closeness checks in this module.
 const TOL: f64 = 1e-10;
 
 /// Number of kernel descriptors a recording backend has seen across the
@@ -66,13 +66,14 @@ fn svd_routes_to_passed_backend() {
     let rec = RecordingBackend::new();
     let host = NativeBackend::new();
     let t = rank2();
-    let (u, _s, vt) = svd(&rec, &t, 1).unwrap();
+    let (u, s, vt) = svd(&rec, &t, 1).unwrap();
     assert!(
         total_recorded(&rec) > 0,
         "passed backend must run the kernel"
     );
-    let (hu, _hs, hvt) = svd(&host, &t, 1).unwrap();
+    let (hu, hs, hvt) = svd(&host, &t, 1).unwrap();
     assert_block_sparse_close(u.data(), hu.data(), TOL);
+    assert_block_scalars_close(&s, &hs, TOL);
     assert_block_sparse_close(vt.data(), hvt.data(), TOL);
 }
 
@@ -85,11 +86,13 @@ fn trunc_svd_routes_to_passed_backend() {
         chi_max: None,
         target_trunc_err: None,
     };
-    let (u, _s, vt, _err) = trunc_svd(&rec, &t, 1, &params).unwrap();
+    let (u, s, vt, err) = trunc_svd(&rec, &t, 1, &params).unwrap();
     assert!(total_recorded(&rec) > 0);
-    let (hu, _hs, hvt, _herr) = trunc_svd(&host, &t, 1, &params).unwrap();
+    let (hu, hs, hvt, herr) = trunc_svd(&host, &t, 1, &params).unwrap();
     assert_block_sparse_close(u.data(), hu.data(), TOL);
+    assert_block_scalars_close(&s, &hs, TOL);
     assert_block_sparse_close(vt.data(), hvt.data(), TOL);
+    assert_close(&[err], &[herr], TOL);
 }
 
 #[test]
