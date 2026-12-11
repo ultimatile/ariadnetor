@@ -23,8 +23,8 @@ use ariadnetor_core::backend::{
 use ariadnetor_core::{Complex, Scalar};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::{
-    BlockCoord, BlockSparseStorage, BlockSparseTensorData, DenseStorage, DenseTensor,
-    DenseTensorData, Host, OpsFor, Sector, flat_index,
+    BlockCoord, BlockSparseStorage, BlockSparseTensorData, DenseStorage, DenseTensor, Host, OpsFor,
+    Sector, flat_index,
 };
 use num_traits::{Float, NumCast, One, Zero};
 
@@ -199,13 +199,25 @@ fn pair_by_augmenting_path(
 /// order, passes [`assert_close_in`] with `what` and `atol` against the
 /// identity.
 pub(crate) fn assert_identity<T: Scalar<Real = f64>>(what: &str, m: &[T], n: usize, atol: f64) {
-    let eye = DenseTensorData::<T>::eye_in_order(n, MemoryOrder::ColumnMajor);
-    assert_close_in(what, m, eye.data(), atol);
+    // Built here rather than by `eye_in_order`, which the inverse kernels
+    // use themselves, so the expected identity stays independent of them.
+    // Diagonal entry `(i, i)` sits at flat index `i (n + 1)` in either order.
+    let eye: Vec<T> = (0..n * n)
+        .map(|f| {
+            if f % (n + 1) == 0 {
+                T::one()
+            } else {
+                T::zero()
+            }
+        })
+        .collect();
+    assert_close_in(what, m, &eye, atol);
 }
 
 /// Assert that the columns of the `m × n` matrix `q`, a flat buffer in
 /// `order`, are orthonormal: `Qᴴ Q` passes [`assert_identity`] with `what`
-/// and `atol`.
+/// and `atol`. A matrix without columns would pass vacuously, so `n` must
+/// be positive.
 pub(crate) fn assert_columns_orthonormal<T: Scalar<Real = f64>>(
     what: &str,
     q: &[T],
@@ -218,6 +230,7 @@ pub(crate) fn assert_columns_orthonormal<T: Scalar<Real = f64>>(
         "{what}: {} entries do not form a {m} x {n} matrix",
         q.len()
     );
+    assert!(n > 0, "{what}: a {m} x 0 matrix has no columns to check");
     let at = |i: usize, j: usize| q[flat_index(&[i, j], &[m, n], order)];
     let mut gram = vec![T::zero(); n * n];
     for k in 0..n {
@@ -1066,8 +1079,10 @@ mod tests {
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }
 
-    /// Conjugating the eigenvalues keeps every real part and flips only the
-    /// imaginary ones, so the residual must read them to fail.
+    /// Conjugating the eigenvalues leaves `A v_0 = (i, 1)` against
+    /// `-i (1, -i) = (-i, -1)`, off at index 0. With
+    /// `eigenpairs_accepts_complex_eigenpairs`, which fails if the imaginary
+    /// part of `w` is dropped, this pins the residual to the full eigenvalue.
     #[test]
     #[should_panic(expected = "eigenpair 0: index 0:")]
     fn eigenpairs_rejects_conjugated_complex_eigenvalues() {
@@ -1183,6 +1198,28 @@ mod tests {
     fn orthonormal_rejects_a_wrong_size() {
         let q = [1.0, 0.0, 0.0, 0.0, 1.0];
         assert_columns_orthonormal("case", &q, (3, 2), MemoryOrder::ColumnMajor, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "case: a 3 x 0 matrix has no columns to check")]
+    fn orthonormal_rejects_a_matrix_without_columns() {
+        assert_columns_orthonormal::<f64>("case", &[], (3, 0), MemoryOrder::ColumnMajor, 1e-12);
+    }
+
+    /// Row-major `[1, 0, 0, 1, 1, 0]` has rows `e1` and `e1 + e2`, whose
+    /// Gram matrix `[[1, 1], [1, 2]]` is off the identity first at index 1.
+    #[test]
+    #[should_panic(expected = "case: index 1:")]
+    fn rows_orthonormal_rejects_non_orthogonal_rows() {
+        let q = [1.0, 0.0, 0.0, 1.0, 1.0, 0.0];
+        assert_rows_orthonormal("case", &q, (2, 3), MemoryOrder::RowMajor, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "case: 5 entries do not form a 2 x 3 matrix")]
+    fn rows_orthonormal_rejects_a_wrong_size() {
+        let q = [1.0, 0.0, 0.0, 0.0, 1.0];
+        assert_rows_orthonormal("case", &q, (2, 3), MemoryOrder::RowMajor, 1e-12);
     }
 
     #[test]
