@@ -62,10 +62,20 @@ pub(crate) fn tol<T: Scalar>() -> T::Real {
 /// Assert that `a` and `b` have the same length and that each pair of
 /// entries lies less than `atol` apart in absolute value.
 pub(crate) fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], atol: f64) {
-    assert_eq!(
-        a.len(),
-        b.len(),
-        "length mismatch: {} vs {}",
+    assert_close_in("", a, b, atol);
+}
+
+/// [`assert_close`] whose failure message starts with `what`, naming the
+/// compared pair (a block, a sector, a case), when `what` is not empty.
+pub(crate) fn assert_close_in<T: Scalar<Real = f64>>(what: &str, a: &[T], b: &[T], atol: f64) {
+    let at = if what.is_empty() {
+        String::new()
+    } else {
+        format!("{what}: ")
+    };
+    assert!(
+        a.len() == b.len(),
+        "{at}length mismatch: {} vs {}",
         a.len(),
         b.len()
     );
@@ -73,7 +83,7 @@ pub(crate) fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], atol: f64) {
         let d = ((x.re() - y.re()).powi(2) + (x.im() - y.im()).powi(2)).sqrt();
         assert!(
             d < atol,
-            "index {i}: ({},{}) vs ({},{}) d={d}",
+            "{at}index {i}: ({},{}) vs ({},{}) d={d}",
             x.re(),
             x.im(),
             y.re(),
@@ -101,7 +111,8 @@ pub(crate) fn assert_same_block_layout<T: Scalar, S: Sector>(
 }
 
 /// Assert that `a` and `b` pass [`assert_same_block_layout`] and that each
-/// pair of blocks passes [`assert_close`] with `atol`.
+/// pair of blocks passes [`assert_close`] with `atol`, a failure naming
+/// the block's coordinate.
 pub(crate) fn assert_block_sparse_close<T: Scalar<Real = f64>, S: Sector>(
     a: &BlockSparseTensorData<T, S>,
     b: &BlockSparseTensorData<T, S>,
@@ -115,12 +126,13 @@ pub(crate) fn assert_block_sparse_close<T: Scalar<Real = f64>, S: Sector>(
         let xb = b
             .block_data(&meta.coord)
             .expect("equal legs and flux store the same blocks");
-        assert_close(xa, xb, atol);
+        assert_close_in(&format!("block {:?}", meta.coord.0), xa, xb, atol);
     }
 }
 
 /// Assert that `a` and `b` list the same sectors in the same order and
-/// that each sector's values pass [`assert_close`] with `atol`.
+/// that each sector's values pass [`assert_close`] with `atol`, a failure
+/// naming the sector.
 pub(crate) fn assert_block_scalars_close<T: Scalar<Real = f64>, S: Sector>(
     a: &BlockScalars<T, S>,
     b: &BlockScalars<T, S>,
@@ -129,7 +141,7 @@ pub(crate) fn assert_block_scalars_close<T: Scalar<Real = f64>, S: Sector>(
     assert_eq!(a.values.len(), b.values.len(), "sector count mismatch");
     for ((sa, va), (sb, vb)) in a.values.iter().zip(&b.values) {
         assert_eq!(sa, sb, "sector mismatch");
-        assert_close(va, vb, atol);
+        assert_close_in(&format!("sector {sa:?}"), va, vb, atol);
     }
 }
 
@@ -154,10 +166,11 @@ pub(crate) fn assert_eigvals_close(a: &[Complex<f64>], b: &[Complex<f64>], atol:
 }
 
 /// Assert that `m`, the flat buffer of an `n × n` matrix in either memory
-/// order, passes [`assert_close`] with `atol` against the identity.
-pub(crate) fn assert_identity<T: Scalar<Real = f64>>(m: &[T], n: usize, atol: f64) {
+/// order, passes [`assert_close_in`] with `what` and `atol` against the
+/// identity.
+pub(crate) fn assert_identity<T: Scalar<Real = f64>>(what: &str, m: &[T], n: usize, atol: f64) {
     let eye = DenseTensorData::<T>::eye_in_order(n, MemoryOrder::ColumnMajor);
-    assert_close(m, eye.data(), atol);
+    assert_close_in(what, m, eye.data(), atol);
 }
 
 /// Assert that each column `v[:, j]` is a nonzero eigenvector of the square
@@ -793,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "index 0:")]
+    #[should_panic(expected = "block [0, 0]: index 0:")]
     fn block_sparse_close_rejects_a_differing_entry() {
         let a = ramp_square(MemoryOrder::ColumnMajor);
         let mut b = a.clone();
@@ -839,7 +852,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "index 1:")]
+    #[should_panic(expected = "sector U1Sector(0): index 1:")]
     fn block_scalars_close_rejects_a_differing_value() {
         let a = scalars(vec![(0, vec![1.0, 2.0])]);
         let b = scalars(vec![(0, vec![1.0, 2.5])]);
@@ -943,15 +956,21 @@ mod tests {
 
     #[test]
     fn identity_accepts_a_near_identity() {
-        assert_identity(&[1.0, 1e-12, 0.0, 1.0], 2, 1e-10);
+        assert_identity("", &[1.0, 1e-12, 0.0, 1.0], 2, 1e-10);
         let c = |re: f64| Complex::new(re, 0.0);
-        assert_identity(&[c(1.0), c(0.0), c(1e-12), c(1.0)], 2, 1e-10);
+        assert_identity("", &[c(1.0), c(0.0), c(1e-12), c(1.0)], 2, 1e-10);
     }
 
     #[test]
-    #[should_panic(expected = "index 2:")]
+    #[should_panic(expected = "case: length mismatch: 3 vs 4")]
+    fn identity_rejects_a_wrong_size() {
+        assert_identity("case", &[1.0, 0.0, 1.0], 2, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "case: index 2:")]
     fn identity_rejects_an_off_diagonal_entry() {
-        assert_identity(&[1.0, 0.0, 0.5, 1.0], 2, 1e-10);
+        assert_identity("case", &[1.0, 0.0, 0.5, 1.0], 2, 1e-10);
     }
 
     #[test]

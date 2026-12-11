@@ -376,7 +376,7 @@ fn assert_orthonormal_columns<S: Sector>(q: &BlockSparseTensorData<f64, S>, orde
                 }
             }
         }
-        assert_identity(&qtq, k, 1e-10);
+        assert_identity(&format!("sector {:?}", g.sector), &qtq, k, 1e-10);
     }
 }
 
@@ -397,7 +397,7 @@ fn assert_orthonormal_rows<S: Sector>(q: &BlockSparseTensorData<f64, S>, order: 
                 }
             }
         }
-        assert_identity(&qqt, k, 1e-10);
+        assert_identity(&format!("sector {:?}", g.sector), &qqt, k, 1e-10);
     }
 }
 

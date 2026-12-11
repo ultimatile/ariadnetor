@@ -204,7 +204,7 @@ fn eigenvectors_orthonormal_complex() {
                     });
             }
         }
-        assert_identity(&gram, n, 1e-10);
+        assert_identity(&format!("sector {:?}", g.sector), &gram, n, 1e-10);
     }
 }
 

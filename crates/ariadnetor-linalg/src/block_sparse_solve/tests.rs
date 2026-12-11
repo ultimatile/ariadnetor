@@ -311,7 +311,7 @@ fn inverse_contracts_to_identity() {
     for group in &compute_fused_sector_groups(prod.data(), 1) {
         let n = group.n;
         let block = assemble_sector_matrix(prod.data(), group, order);
-        assert_identity(&block, n, 1e-9);
+        assert_identity(&format!("sector {:?}", group.sector()), &block, n, 1e-9);
     }
 }
 
