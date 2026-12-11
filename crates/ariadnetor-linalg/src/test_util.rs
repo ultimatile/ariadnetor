@@ -275,9 +275,9 @@ pub(crate) fn assert_rows_orthonormal<T: Scalar<Real = f64>>(
 /// a fixed cutoff that suits columns of order-one norm such as normalized
 /// eigenvectors.
 ///
-/// `atol` bounds the residual absolutely, while its rounding error grows
-/// with the norms of `a` and `v_j`, so `atol` must grow with them: a
-/// tolerance set for norms of order one fails correct eigenpairs of a
+/// `atol` bounds the residual absolutely, while the rounding error the
+/// residual can carry scales with the norms of `a` and `v_j`, so a
+/// tolerance set for norms of order one can fail correct eigenpairs of a
 /// matrix scaled up by orders of magnitude.
 pub(crate) fn assert_eigenpairs(
     a: &DenseTensor<f64>,
