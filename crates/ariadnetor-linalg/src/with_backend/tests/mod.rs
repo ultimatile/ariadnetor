@@ -166,7 +166,11 @@ fn eig_routes_to_passed_backend() {
     let (hw, hv) = eig_with_backend(&host, &t, 1).unwrap();
     assert_eigvals_close(w.data().data(), hw.data().data(), TOL);
     assert_eigvals_close(w.data().data(), &mat22_spectrum(), TOL);
-    // Eigenvectors verified by residual, which needs no ordering.
+    // Eigenvectors verified by residual, which needs no ordering. The
+    // residual reads entries through the declared layout, so the layout
+    // itself is pinned to the Host's order separately.
+    assert_eq!(v.order(), host.preferred_order(), "eigenvector layout");
+    assert_eq!(hv.order(), host.preferred_order(), "eigenvector layout");
     assert_eigenpairs(&t, &w, &v, TOL);
     assert_eigenpairs(&t, &hw, &hv, TOL);
 }
