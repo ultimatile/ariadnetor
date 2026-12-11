@@ -10,7 +10,9 @@ use super::eigh_block_sparse_with_policy_dense;
 use crate::block_sparse_decomp::fused_sector::{
     assemble_sector_matrix, compute_fused_sector_groups,
 };
-use crate::test_util::{assert_close, fill_block};
+use crate::test_util::{
+    assert_close, assert_columns_orthonormal, assert_invalid_argument, fill_block,
+};
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -33,25 +35,6 @@ fn run<T: Scalar, S: Sector>(
     nrow: usize,
 ) -> EighRunResult<T, S> {
     eigh_block_sparse_with_policy_dense(&backend(), tensor, nrow, ExecPolicy::Sequential)
-}
-
-/// Assert a result is `Err(LinalgError::InvalidArgument)`, optionally carrying
-/// a message substring. Matching the variant explicitly fails a test when the
-/// error comes from a different variant or code path, not just any error whose
-/// message happens to contain the substring.
-fn expect_invalid_argument<T: Scalar>(result: EighRunResult<T, U1Sector>, substr: Option<&str>) {
-    match result {
-        Err(crate::error::LinalgError::InvalidArgument(msg)) => {
-            if let Some(s) = substr {
-                assert!(
-                    msg.contains(s),
-                    "expected InvalidArgument containing {s:?}, got: {msg}"
-                );
-            }
-        }
-        Err(other) => panic!("expected InvalidArgument, got {other:?}"),
-        Ok(_) => panic!("expected an error, got Ok"),
-    }
 }
 
 /// Reconstruct `V diag(w) V†` for one sector block (`n × n`, in `order`).
@@ -211,22 +194,11 @@ fn eigenvectors_orthonormal_complex() {
     let v_groups = compute_fused_sector_groups(&v, 1);
     for g in &v_groups {
         let mat = assemble_sector_matrix(&v, g, order());
-        let n = g.n;
-        // (V† V)[k,l] = Σ_i conj(V[i,k]) V[i,l] ≈ δ_kl.
-        for k in 0..n {
-            for l in 0..n {
-                let sum = (0..n).fold(Complex::new(0.0, 0.0), |acc, i| {
-                    acc + mat[flat_index(&[i, k], &[n, n], order())].conj()
-                        * mat[flat_index(&[i, l], &[n, n], order())]
-                });
-                let expected = if k == l { 1.0 } else { 0.0 };
-                assert!(
-                    (sum.re - expected).abs() < 1e-10 && sum.im.abs() < 1e-10,
-                    "sector {:?} (V†V)[{k},{l}] = {sum} expected {expected}",
-                    g.sector
-                );
-            }
-        }
+        let what = format!("sector {:?}", g.sector);
+        // A full eigenbasis is square; a dropped eigenvector would leave
+        // fewer, still orthonormal, columns.
+        assert_eq!(g.m, g.n, "{what}: eigenvector block is not square");
+        assert_columns_orthonormal(&what, &mat, (g.m, g.n), order(), 1e-10);
     }
 }
 
@@ -242,7 +214,7 @@ fn nonidentity_flux_rejected() {
         U1Sector(1),
         order(),
     );
-    expect_invalid_argument(run(&bs, 1), Some("flux"));
+    assert_invalid_argument(run(&bs, 1), "flux");
 }
 
 #[test]
@@ -257,7 +229,7 @@ fn missing_partner_sector_rejected() {
         U1Sector(0),
         order(),
     );
-    expect_invalid_argument(run(&bs, 1), Some("square"));
+    assert_invalid_argument(run(&bs, 1), "square");
 }
 
 #[test]
@@ -268,12 +240,12 @@ fn dimension_mismatch_rejected() {
         U1Sector(0),
         order(),
     );
-    expect_invalid_argument(run(&bs, 1), Some("square"));
+    assert_invalid_argument(run(&bs, 1), "square");
 }
 
 #[test]
 fn nrow_out_of_range_rejected() {
     let h = hermitian_rank2_f64();
-    expect_invalid_argument(run(&h, 0), Some("nrow"));
-    expect_invalid_argument(run(&h, 2), Some("nrow"));
+    assert_invalid_argument(run(&h, 0), "nrow");
+    assert_invalid_argument(run(&h, 2), "nrow");
 }

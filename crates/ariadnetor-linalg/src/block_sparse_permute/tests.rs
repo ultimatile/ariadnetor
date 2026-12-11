@@ -1,9 +1,12 @@
 use ariadnetor_core::backend::{ComputeBackend, MemoryOrder};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::test_fixtures::{legs, square_legs};
-use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction, U1Sector, Z2Sector};
+use ariadnetor_tensor::{
+    BlockCoord, BlockSparseTensorData, Direction, U1Sector, Z2Sector, flat_index,
+};
 
 use super::permute_block_sparse_dense;
+use crate::test_util::assert_block_sparse_close;
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -11,25 +14,6 @@ fn backend() -> NativeBackend {
 
 fn order() -> MemoryOrder {
     backend().preferred_order()
-}
-
-/// Flat offset of a multi-index within a block laid out in the given order.
-fn flat(coords: &[usize], shape: &[usize], order: MemoryOrder) -> usize {
-    let rank = shape.len();
-    let mut strides = vec![1usize; rank];
-    match order {
-        MemoryOrder::RowMajor => {
-            for i in (0..rank.saturating_sub(1)).rev() {
-                strides[i] = strides[i + 1] * shape[i + 1];
-            }
-        }
-        MemoryOrder::ColumnMajor => {
-            for i in 1..rank {
-                strides[i] = strides[i - 1] * shape[i - 1];
-            }
-        }
-    }
-    coords.iter().zip(&strides).map(|(&c, &s)| c * s).sum()
 }
 
 // ---------------------------------------------------------------------------
@@ -127,18 +111,7 @@ fn cyclic_permutation_rank3() {
     let p3 = permute_block_sparse_dense(&backend(), &p2, &[1, 2, 0]).unwrap();
 
     // Three cyclic permutations should return to original
-    assert_eq!(p3.shape(), bs.shape());
-    for meta in bs.block_metas() {
-        let orig = bs.block_data(&meta.coord).unwrap();
-        let roundtrip = p3.block_data(&meta.coord).unwrap();
-        for (i, (&a, &b)) in orig.iter().zip(roundtrip.iter()).enumerate() {
-            assert!(
-                (a - b).abs() < 1e-14,
-                "block {:?}[{i}]: {a} vs {b}",
-                meta.coord
-            );
-        }
-    }
+    assert_block_sparse_close(&bs, &p3, 1e-14);
 }
 
 // ---------------------------------------------------------------------------
@@ -176,8 +149,8 @@ fn cyclic_permutation_rank3_ground_truth() {
     for i in 0..src_shape[0] {
         for j in 0..src_shape[1] {
             for k in 0..src_shape[2] {
-                let s = src[flat(&[i, j, k], &src_shape, ord)];
-                let dd = dst[flat(&[j, k, i], &dst_shape, ord)];
+                let s = src[flat_index(&[i, j, k], &src_shape, ord)];
+                let dd = dst[flat_index(&[j, k, i], &dst_shape, ord)];
                 assert_eq!(s, dd, "src[{i},{j},{k}] should map to dst[{j},{k},{i}]");
             }
         }

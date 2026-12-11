@@ -2,7 +2,6 @@ use ariadnetor_core::Complex;
 use ariadnetor_core::Scalar;
 use ariadnetor_core::backend::{ComputeBackend, MemoryOrder};
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::flat_index;
 use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
 use ariadnetor_tensor::{
     BlockCoord, BlockSparseTensor, BlockSparseTensorData, Direction, Sector, U1Sector,
@@ -15,7 +14,9 @@ use crate::block_sparse_decomp::fused_sector::{
 };
 use crate::block_sparse_decomp::to_vec_in_order;
 use crate::solve::{inverse_dense, solve_dense};
-use crate::test_util::{assert_close, fill_block};
+use crate::test_util::{
+    assert_block_sparse_close, assert_close, assert_identity, assert_invalid_argument, fill_block,
+};
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -23,36 +24,6 @@ fn backend() -> NativeBackend {
 
 fn order() -> MemoryOrder {
     backend().preferred_order()
-}
-
-type SolveOut<T, S> = Result<BlockSparseTensorData<T, S>, crate::error::LinalgError>;
-
-/// Assert a result is `Err(LinalgError::InvalidArgument)` carrying a message
-/// substring, failing on a wrong-variant or wrong-path error.
-fn expect_invalid_argument<T: Scalar, S: Sector>(result: SolveOut<T, S>, substr: &str) {
-    match result {
-        Err(crate::error::LinalgError::InvalidArgument(msg)) => assert!(
-            msg.contains(substr),
-            "expected InvalidArgument containing {substr:?}, got: {msg}"
-        ),
-        Err(other) => panic!("expected InvalidArgument, got {other:?}"),
-        Ok(_) => panic!("expected an error, got Ok"),
-    }
-}
-
-/// Compare two block-sparse tensors' joined data block by block.
-fn assert_data_close<T: Scalar<Real = f64>>(
-    a: &BlockSparseTensorData<T, impl Sector>,
-    b: &BlockSparseTensorData<T, impl Sector>,
-    tol: f64,
-) {
-    assert_eq!(a.shape(), b.shape(), "shape mismatch");
-    assert_eq!(a.num_blocks(), b.num_blocks(), "block count mismatch");
-    for meta in a.block_metas() {
-        let xa = a.block_data(&meta.coord).unwrap();
-        let xb = b.block_data(&meta.coord).unwrap();
-        assert_close(xa, xb, tol);
-    }
 }
 
 /// Differential per-sector oracle for `solve`: for each fused sector, the
@@ -326,7 +297,7 @@ fn solve_reconstructs_b_via_contraction() {
     let x = a.solve(&b, 1).unwrap();
     // Contract A's column leg (axis 1) with X's row leg (axis 0): a_{ab} x_{bc} -> ax_{ac}.
     let ax = a.contract(&x, "ab,bc->ac").unwrap();
-    assert_data_close(ax.data(), b.data(), 1e-9);
+    assert_block_sparse_close(ax.data(), b.data(), 1e-9);
 }
 
 /// `A` contracted with its inverse yields the identity on each sector block.
@@ -340,13 +311,7 @@ fn inverse_contracts_to_identity() {
     for group in &compute_fused_sector_groups(prod.data(), 1) {
         let n = group.n;
         let block = assemble_sector_matrix(prod.data(), group, order);
-        for i in 0..n {
-            for j in 0..n {
-                let want = if i == j { 1.0 } else { 0.0 };
-                let got = block[flat_index(&[i, j], &[n, n], order)];
-                assert!((got - want).abs() < 1e-9, "I[{i},{j}] = {got}");
-            }
-        }
+        assert_identity(&format!("sector {:?}", group.sector()), &block, n, 1e-9);
     }
 }
 
@@ -355,8 +320,8 @@ fn inverse_contracts_to_identity() {
 #[test]
 fn solve_nrow_out_of_range_rejected() {
     let (a, b) = (mirrored_rank2_f64(), rhs_rank2_f64());
-    expect_invalid_argument(solve_block_sparse_dense(&backend(), &a, &b, 0), "nrow");
-    expect_invalid_argument(solve_block_sparse_dense(&backend(), &a, &b, 2), "nrow");
+    assert_invalid_argument(solve_block_sparse_dense(&backend(), &a, &b, 0), "nrow");
+    assert_invalid_argument(solve_block_sparse_dense(&backend(), &a, &b, 2), "nrow");
 }
 
 /// A vector RHS — a `B` with no column legs — is unsupported: a block-sparse RHS
@@ -370,7 +335,7 @@ fn solve_vector_rhs_rejected() {
         U1Sector(0),
         order(),
     );
-    expect_invalid_argument(solve_block_sparse_dense(&backend(), &a, &b, 1), "nrow");
+    assert_invalid_argument(solve_block_sparse_dense(&backend(), &a, &b, 1), "nrow");
 }
 
 #[test]
@@ -381,7 +346,7 @@ fn solve_nonidentity_a_flux_rejected() {
         order(),
     );
     let b = rhs_rank2_f64();
-    expect_invalid_argument(solve_block_sparse_dense(&backend(), &a, &b, 1), "flux");
+    assert_invalid_argument(solve_block_sparse_dense(&backend(), &a, &b, 1), "flux");
 }
 
 #[test]
@@ -397,7 +362,7 @@ fn solve_non_mirrored_a_rejected() {
         order(),
     );
     let b = rhs_rank2_f64();
-    expect_invalid_argument(solve_block_sparse_dense(&backend(), &a, &b, 1), "mirrored");
+    assert_invalid_argument(solve_block_sparse_dense(&backend(), &a, &b, 1), "mirrored");
 }
 
 #[test]
@@ -412,14 +377,14 @@ fn solve_b_row_legs_mismatch_rejected() {
         U1Sector(0),
         order(),
     );
-    expect_invalid_argument(solve_block_sparse_dense(&backend(), &a, &b, 1), "row legs");
+    assert_invalid_argument(solve_block_sparse_dense(&backend(), &a, &b, 1), "row legs");
 }
 
 #[test]
 fn inverse_nrow_out_of_range_rejected() {
     let a = mirrored_rank2_f64();
-    expect_invalid_argument(inverse_block_sparse_dense(&backend(), &a, 0), "nrow");
-    expect_invalid_argument(inverse_block_sparse_dense(&backend(), &a, 2), "nrow");
+    assert_invalid_argument(inverse_block_sparse_dense(&backend(), &a, 0), "nrow");
+    assert_invalid_argument(inverse_block_sparse_dense(&backend(), &a, 2), "nrow");
 }
 
 #[test]
@@ -429,7 +394,7 @@ fn inverse_nonidentity_flux_rejected() {
         U1Sector(1),
         order(),
     );
-    expect_invalid_argument(inverse_block_sparse_dense(&backend(), &a, 1), "flux");
+    assert_invalid_argument(inverse_block_sparse_dense(&backend(), &a, 1), "flux");
 }
 
 #[test]
@@ -442,5 +407,5 @@ fn inverse_non_mirrored_rejected() {
         U1Sector(0),
         order(),
     );
-    expect_invalid_argument(inverse_block_sparse_dense(&backend(), &a, 1), "mirrored");
+    assert_invalid_argument(inverse_block_sparse_dense(&backend(), &a, 1), "mirrored");
 }

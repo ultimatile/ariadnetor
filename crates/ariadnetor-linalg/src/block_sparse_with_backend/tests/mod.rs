@@ -21,8 +21,14 @@ use ariadnetor_tensor::{
     BlockCoord, BlockSparseTensor, BlockSparseTensorData, Direction, U1Sector,
 };
 
-use crate::test_util::{RecordingBackend, assert_invalid_argument, chi_only};
+use crate::test_util::{
+    RecordingBackend, assert_block_scalars_close, assert_block_sparse_close, assert_close,
+    assert_invalid_argument, chi_only,
+};
 use crate::*;
+
+/// Absolute tolerance of the closeness checks in this module.
+const TOL: f64 = 1e-10;
 
 /// Number of kernel descriptors a recording backend has seen across the
 /// op families block-sparse paths dispatch into. Zero means the backend drove
@@ -55,34 +61,20 @@ fn rank2() -> BlockSparseTensor<f64, U1Sector> {
     BlockSparseTensor::from_data(rank2_data(RecordingBackend::new().preferred_order()))
 }
 
-/// Compare two block-sparse tensors' joined data block by block.
-fn bsp_eq(a: &BlockSparseTensor<f64, U1Sector>, b: &BlockSparseTensor<f64, U1Sector>) {
-    let (da, db) = (a.data(), b.data());
-    assert_eq!(da.shape(), db.shape(), "shape mismatch");
-    assert_eq!(da.num_blocks(), db.num_blocks(), "block count mismatch");
-    for meta in da.block_metas() {
-        let xa = da.block_data(&meta.coord).unwrap();
-        let xb = db.block_data(&meta.coord).unwrap();
-        assert_eq!(xa.len(), xb.len());
-        for (x, y) in xa.iter().zip(xb) {
-            assert!((x - y).abs() < 1e-10, "value mismatch: {x} vs {y}");
-        }
-    }
-}
-
 #[test]
 fn svd_routes_to_passed_backend() {
     let rec = RecordingBackend::new();
     let host = NativeBackend::new();
     let t = rank2();
-    let (u, _s, vt) = svd(&rec, &t, 1).unwrap();
+    let (u, s, vt) = svd(&rec, &t, 1).unwrap();
     assert!(
         total_recorded(&rec) > 0,
         "passed backend must run the kernel"
     );
-    let (hu, _hs, hvt) = svd(&host, &t, 1).unwrap();
-    bsp_eq(&u, &hu);
-    bsp_eq(&vt, &hvt);
+    let (hu, hs, hvt) = svd(&host, &t, 1).unwrap();
+    assert_block_sparse_close(u.data(), hu.data(), TOL);
+    assert_block_scalars_close(&s, &hs, TOL);
+    assert_block_sparse_close(vt.data(), hvt.data(), TOL);
 }
 
 #[test]
@@ -94,11 +86,13 @@ fn trunc_svd_routes_to_passed_backend() {
         chi_max: None,
         target_trunc_err: None,
     };
-    let (u, _s, vt, _err) = trunc_svd(&rec, &t, 1, &params).unwrap();
+    let (u, s, vt, err) = trunc_svd(&rec, &t, 1, &params).unwrap();
     assert!(total_recorded(&rec) > 0);
-    let (hu, _hs, hvt, _herr) = trunc_svd(&host, &t, 1, &params).unwrap();
-    bsp_eq(&u, &hu);
-    bsp_eq(&vt, &hvt);
+    let (hu, hs, hvt, herr) = trunc_svd(&host, &t, 1, &params).unwrap();
+    assert_block_sparse_close(u.data(), hu.data(), TOL);
+    assert_block_scalars_close(&s, &hs, TOL);
+    assert_block_sparse_close(vt.data(), hvt.data(), TOL);
+    assert_close(&[err], &[herr], TOL);
 }
 
 #[test]
@@ -109,8 +103,8 @@ fn qr_routes_to_passed_backend() {
     let (q, r) = qr(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let (hq, hr) = qr(&host, &t, 1).unwrap();
-    bsp_eq(&q, &hq);
-    bsp_eq(&r, &hr);
+    assert_block_sparse_close(q.data(), hq.data(), TOL);
+    assert_block_sparse_close(r.data(), hr.data(), TOL);
 }
 
 #[test]
@@ -121,8 +115,8 @@ fn lq_routes_to_passed_backend() {
     let (l, q) = lq(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let (hl, hq) = lq(&host, &t, 1).unwrap();
-    bsp_eq(&l, &hl);
-    bsp_eq(&q, &hq);
+    assert_block_sparse_close(l.data(), hl.data(), TOL);
+    assert_block_sparse_close(q.data(), hq.data(), TOL);
 }
 
 /// Rank-2 symmetric (Hermitian) U1 tensor, identity flux, in the recording
@@ -143,17 +137,6 @@ fn hermitian_rank2() -> BlockSparseTensor<f64, U1Sector> {
     BlockSparseTensor::from_data(bs)
 }
 
-fn eigenvalues_eq(a: &BlockScalars<f64, U1Sector>, b: &BlockScalars<f64, U1Sector>) {
-    assert_eq!(a.values.len(), b.values.len(), "sector count mismatch");
-    for ((sa, va), (sb, vb)) in a.values.iter().zip(&b.values) {
-        assert_eq!(sa, sb, "sector mismatch");
-        assert_eq!(va.len(), vb.len(), "eigenvalue count mismatch");
-        for (x, y) in va.iter().zip(vb) {
-            assert!((x - y).abs() < 1e-10, "eigenvalue mismatch: {x} vs {y}");
-        }
-    }
-}
-
 #[test]
 fn eigh_routes_to_passed_backend() {
     let rec = RecordingBackend::new();
@@ -168,8 +151,8 @@ fn eigh_routes_to_passed_backend() {
     // The auto path pins per-sector Sequential.
     assert!(policies.iter().all(|p| matches!(p, ExecPolicy::Sequential)));
     let (hw, hv) = eigh_block_sparse_with_backend(&host, &t, 1).unwrap();
-    eigenvalues_eq(&w, &hw);
-    bsp_eq(&v, &hv);
+    assert_block_scalars_close(&w, &hw, TOL);
+    assert_block_sparse_close(v.data(), hv.data(), TOL);
 }
 
 #[test]
@@ -178,7 +161,7 @@ fn eigvalsh_matches_eigh() {
     let t = hermitian_rank2();
     let (w, _v) = eigh_block_sparse_with_backend(&host, &t, 1).unwrap();
     let w_only = eigvalsh_block_sparse_with_backend(&host, &t, 1).unwrap();
-    eigenvalues_eq(&w, &w_only);
+    assert_block_scalars_close(&w, &w_only, TOL);
 }
 
 #[test]
@@ -187,40 +170,8 @@ fn eigh_host_method_matches_with_backend() {
     let t = hermitian_rank2();
     let (w_backend, v_backend) = eigh_block_sparse_with_backend(&host, &t, 1).unwrap();
     let (w_method, v_method) = t.eigh(1).unwrap();
-    eigenvalues_eq(&w_method, &w_backend);
-    bsp_eq(&v_method, &v_backend);
-}
-
-fn eig_eigenvalues_eq(
-    a: &BlockScalars<Complex<f64>, U1Sector>,
-    b: &BlockScalars<Complex<f64>, U1Sector>,
-) {
-    assert_eq!(a.values.len(), b.values.len(), "sector count mismatch");
-    for ((sa, va), (sb, vb)) in a.values.iter().zip(&b.values) {
-        assert_eq!(sa, sb, "sector mismatch");
-        assert_eq!(va.len(), vb.len(), "eigenvalue count mismatch");
-        for (x, y) in va.iter().zip(vb) {
-            assert!((x - y).norm() < 1e-10, "eigenvalue mismatch: {x} vs {y}");
-        }
-    }
-}
-
-/// Block-by-block equality for complex eigenvector tensors.
-fn bsp_eq_complex(
-    a: &BlockSparseTensor<Complex<f64>, U1Sector>,
-    b: &BlockSparseTensor<Complex<f64>, U1Sector>,
-) {
-    let (da, db) = (a.data(), b.data());
-    assert_eq!(da.shape(), db.shape(), "shape mismatch");
-    assert_eq!(da.num_blocks(), db.num_blocks(), "block count mismatch");
-    for meta in da.block_metas() {
-        let xa = da.block_data(&meta.coord).unwrap();
-        let xb = db.block_data(&meta.coord).unwrap();
-        assert_eq!(xa.len(), xb.len());
-        for (x, y) in xa.iter().zip(xb) {
-            assert!((x - y).norm() < 1e-10, "value mismatch: {x} vs {y}");
-        }
-    }
+    assert_block_scalars_close(&w_method, &w_backend, TOL);
+    assert_block_sparse_close(v_method.data(), v_backend.data(), TOL);
 }
 
 #[test]
@@ -238,8 +189,8 @@ fn eig_routes_to_passed_backend() {
     // The auto path pins per-sector Sequential.
     assert!(policies.iter().all(|p| matches!(p, ExecPolicy::Sequential)));
     let (hw, hv) = eig_block_sparse_with_backend(&host, &t, 1).unwrap();
-    eig_eigenvalues_eq(&w, &hw);
-    bsp_eq_complex(&v, &hv);
+    assert_block_scalars_close(&w, &hw, TOL);
+    assert_block_sparse_close(v.data(), hv.data(), TOL);
 }
 
 #[test]
@@ -248,7 +199,7 @@ fn eigvals_matches_eig() {
     let t = rank2();
     let (w, _v) = eig_block_sparse_with_backend(&host, &t, 1).unwrap();
     let w_only = eigvals_block_sparse_with_backend(&host, &t, 1).unwrap();
-    eig_eigenvalues_eq(&w, &w_only);
+    assert_block_scalars_close(&w, &w_only, TOL);
 }
 
 #[test]
@@ -257,8 +208,8 @@ fn eig_host_method_matches_with_backend() {
     let t = rank2();
     let (w_backend, v_backend) = eig_block_sparse_with_backend(&host, &t, 1).unwrap();
     let (w_method, v_method) = t.eig(1).unwrap();
-    eig_eigenvalues_eq(&w_method, &w_backend);
-    bsp_eq_complex(&v_method, &v_backend);
+    assert_block_scalars_close(&w_method, &w_backend, TOL);
+    assert_block_sparse_close(v_method.data(), v_backend.data(), TOL);
 }
 
 /// Complex anti-Hermitian rank-2 tensor in the recording backend's order: each
@@ -294,7 +245,7 @@ fn expm_routes_to_passed_backend() {
         "passed backend must run the expm kernel"
     );
     let hr = expm_block_sparse_with_backend(&host, &t, 1).unwrap();
-    bsp_eq(&r, &hr);
+    assert_block_sparse_close(r.data(), hr.data(), TOL);
 }
 
 #[test]
@@ -303,7 +254,7 @@ fn expm_host_method_matches_with_backend() {
     let t = rank2();
     let backend = expm_block_sparse_with_backend(&host, &t, 1).unwrap();
     let method = t.expm(1).unwrap();
-    bsp_eq(&method, &backend);
+    assert_block_sparse_close(method.data(), backend.data(), TOL);
 }
 
 #[test]
@@ -312,7 +263,7 @@ fn expm_hermitian_host_method_matches_with_backend() {
     let t = hermitian_rank2();
     let backend = expm_hermitian_block_sparse_with_backend(&host, &t, 1).unwrap();
     let method = t.expm_hermitian(1).unwrap();
-    bsp_eq(&method, &backend);
+    assert_block_sparse_close(method.data(), backend.data(), TOL);
 }
 
 #[test]
@@ -321,7 +272,7 @@ fn expm_antihermitian_host_method_matches_with_backend() {
     let t = rank2_c();
     let backend = expm_antihermitian_block_sparse_with_backend(&host, &t, 1).unwrap();
     let method = t.expm_antihermitian(1).unwrap();
-    bsp_eq_complex(&method, &backend);
+    assert_block_sparse_close(method.data(), backend.data(), TOL);
 }
 
 #[test]
@@ -335,7 +286,7 @@ fn expm_hermitian_routes_to_passed_backend() {
         "passed backend must run the expm_hermitian kernel"
     );
     let hr = expm_hermitian_block_sparse_with_backend(&host, &t, 1).unwrap();
-    bsp_eq(&r, &hr);
+    assert_block_sparse_close(r.data(), hr.data(), TOL);
 }
 
 #[test]
@@ -349,7 +300,7 @@ fn expm_antihermitian_routes_to_passed_backend() {
         "passed backend must run the expm_antihermitian kernel"
     );
     let hr = expm_antihermitian_block_sparse_with_backend(&host, &t, 1).unwrap();
-    bsp_eq_complex(&r, &hr);
+    assert_block_sparse_close(r.data(), hr.data(), TOL);
 }
 
 #[test]
@@ -405,7 +356,7 @@ fn contract_routes_to_passed_backend() {
     let out = tensordot(&rec, &t1, &t2, &[1], &[0]).unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = tensordot(&host, &t1, &t2, &[1], &[0]).unwrap();
-    bsp_eq(&out, &hout);
+    assert_block_sparse_close(out.data(), hout.data(), TOL);
 }
 
 #[test]
@@ -443,7 +394,7 @@ fn contract_free_output_reorder_matches_tensordot_then_permute() {
 
     let natural = tensordot(&host, &t1, &t2, &[1], &[0]).unwrap();
     let permuted = permute_block_sparse_with_backend(&host, &natural, &[1, 0]).unwrap();
-    bsp_eq(&reordered, &permuted);
+    assert_block_sparse_close(reordered.data(), permuted.data(), TOL);
 
     // Guard against a silent no-op: the reordered result must differ from the
     // natural one (the diagonal blocks are transposed, not identical).
@@ -470,10 +421,8 @@ fn permute_matches_host() {
     let host = NativeBackend::new();
     let t = rank2();
     let out = permute_block_sparse_with_backend(&rec, &t, &[1, 0]).unwrap();
-    bsp_eq(
-        &out,
-        &permute_block_sparse_with_backend(&host, &t, &[1, 0]).unwrap(),
-    );
+    let host_out = permute_block_sparse_with_backend(&host, &t, &[1, 0]).unwrap();
+    assert_block_sparse_close(out.data(), host_out.data(), TOL);
 }
 
 #[test]
@@ -482,10 +431,8 @@ fn fuse_matches_host() {
     let host = NativeBackend::new();
     let t = rank2();
     let out = fuse_legs_block_sparse_with_backend(&rec, &t, 0, 2, Direction::Out).unwrap();
-    bsp_eq(
-        &out,
-        &fuse_legs_block_sparse_with_backend(&host, &t, 0, 2, Direction::Out).unwrap(),
-    );
+    let host_out = fuse_legs_block_sparse_with_backend(&host, &t, 0, 2, Direction::Out).unwrap();
+    assert_block_sparse_close(out.data(), host_out.data(), TOL);
 }
 
 #[test]
@@ -497,7 +444,8 @@ fn diagonal_scale_matches_host() {
     // on axis 0 from an SVD of `t`.
     let (_u, sv, vt) = svd(&host, &t, 1).unwrap();
     let out = diagonal_scale(&rec, &vt, &sv, 0).unwrap();
-    bsp_eq(&out, &diagonal_scale(&host, &vt, &sv, 0).unwrap());
+    let host_out = diagonal_scale(&host, &vt, &sv, 0).unwrap();
+    assert_block_sparse_close(out.data(), host_out.data(), TOL);
 }
 
 // ---------------------------------------------------------------------------

@@ -16,7 +16,10 @@ use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::DenseTensor;
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 
-use crate::test_util::{PolicyQuery, RecordingBackend, assert_close, chi_only, ramp};
+use crate::test_util::{
+    PolicyQuery, RecordingBackend, assert_close, assert_eigenpairs, assert_eigvals_close, chi_only,
+    mat22, mat22_spectrum, ramp,
+};
 use crate::*;
 
 /// Absolute tolerance of the closeness checks in this module.
@@ -49,25 +52,6 @@ fn mat23() -> DenseTensor<f64> {
     tensor(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], vec![2, 3])
 }
 
-fn mat22() -> DenseTensor<f64> {
-    tensor(vec![4.0, 1.0, 2.0, 3.0], vec![2, 2])
-}
-
-/// Compare two complex eigenvalue multisets order-insensitively: the backend
-/// contract promises no eigenvalue ordering, so sort both by `(re, im)` before
-/// the element-wise tolerance check.
-fn eigvals_eq(a: &[ariadnetor_core::Complex<f64>], b: &[ariadnetor_core::Complex<f64>]) {
-    assert_eq!(a.len(), b.len(), "length mismatch");
-    let key = |z: &ariadnetor_core::Complex<f64>| (z.re, z.im);
-    let mut a: Vec<_> = a.to_vec();
-    let mut b: Vec<_> = b.to_vec();
-    a.sort_by(|x, y| key(x).partial_cmp(&key(y)).unwrap());
-    b.sort_by(|x, y| key(x).partial_cmp(&key(y)).unwrap());
-    for (x, y) in a.iter().zip(&b) {
-        assert!((x - y).norm() < TOL, "value mismatch: {x} vs {y}");
-    }
-}
-
 #[test]
 fn svd_routes_to_passed_backend() {
     let rec = RecordingBackend::new();
@@ -96,7 +80,7 @@ fn trunc_svd_routes_to_passed_backend() {
     assert_close(u.data().data(), hu.data().data(), TOL);
     assert_close(s.data().data(), hs.data().data(), TOL);
     assert_close(vt.data().data(), hvt.data().data(), TOL);
-    assert!((err - herr).abs() < TOL);
+    assert_close(&[err], &[herr], TOL);
 }
 
 #[test]
@@ -177,10 +161,18 @@ fn eig_routes_to_passed_backend() {
     let rec = RecordingBackend::new();
     let host = NativeBackend::new();
     let t = mat22();
-    let (w, _v) = eig_with_backend(&rec, &t, 1).unwrap();
+    let (w, v) = eig_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
-    let (hw, _hv) = eig_with_backend(&host, &t, 1).unwrap();
-    eigvals_eq(w.data().data(), hw.data().data());
+    let (hw, hv) = eig_with_backend(&host, &t, 1).unwrap();
+    assert_eigvals_close(w.data().data(), hw.data().data(), TOL);
+    assert_eigvals_close(w.data().data(), &mat22_spectrum(), TOL);
+    // Eigenvectors verified by residual, which needs no ordering. The
+    // residual reads entries through the declared layout, so the layout
+    // itself is pinned to the Host's order separately.
+    assert_eq!(v.order(), host.preferred_order(), "eigenvector layout");
+    assert_eq!(hv.order(), host.preferred_order(), "eigenvector layout");
+    assert_eigenpairs(&t, &w, &v, TOL);
+    assert_eigenpairs(&t, &hw, &hv, TOL);
 }
 
 #[test]
@@ -191,7 +183,8 @@ fn eigvals_routes_to_passed_backend() {
     let w = eigvals_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let hw = eigvals_with_backend(&host, &t, 1).unwrap();
-    eigvals_eq(w.data().data(), hw.data().data());
+    assert_eigvals_close(w.data().data(), hw.data().data(), TOL);
+    assert_eigvals_close(w.data().data(), &mat22_spectrum(), TOL);
 }
 
 #[test]
@@ -316,9 +309,7 @@ fn expm_antihermitian_routes_to_passed_backend() {
     let out = expm_antihermitian_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = expm_antihermitian_with_backend(&host, &t, 1).unwrap();
-    for (x, y) in out.data().data().iter().zip(hout.data().data()) {
-        assert!((x - y).norm() < TOL, "value mismatch: {x} vs {y}");
-    }
+    assert_close(out.data().data(), hout.data().data(), TOL);
 }
 
 #[test]

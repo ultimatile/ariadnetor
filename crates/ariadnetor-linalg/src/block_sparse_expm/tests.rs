@@ -17,7 +17,7 @@ use crate::block_sparse_decomp::fused_sector::{
 };
 use crate::block_sparse_decomp::to_vec_in_order;
 use crate::expm::{expm_antihermitian_dense, expm_dense, expm_hermitian_dense};
-use crate::test_util::{assert_close, fill_block};
+use crate::test_util::{assert_close, assert_close_in, assert_invalid_argument, fill_block};
 
 fn c(re: f64, im: f64) -> Complex<f64> {
     Complex::new(re, im)
@@ -29,26 +29,6 @@ fn backend() -> NativeBackend {
 
 fn order() -> MemoryOrder {
     backend().preferred_order()
-}
-
-type ExpmOut<T, S> = Result<BlockSparseTensorData<T, S>, crate::error::LinalgError>;
-
-/// Assert a result is `Err(LinalgError::InvalidArgument)`, optionally carrying a
-/// message substring. Matching the variant explicitly fails on a wrong-variant
-/// or wrong-path error rather than passing on a coincidental message match.
-fn expect_invalid_argument<T: Scalar, S: Sector>(result: ExpmOut<T, S>, substr: Option<&str>) {
-    match result {
-        Err(crate::error::LinalgError::InvalidArgument(msg)) => {
-            if let Some(s) = substr {
-                assert!(
-                    msg.contains(s),
-                    "expected InvalidArgument containing {s:?}, got: {msg}"
-                );
-            }
-        }
-        Err(other) => panic!("expected InvalidArgument, got {other:?}"),
-        Ok(_) => panic!("expected an error, got Ok"),
-    }
 }
 
 /// Differential per-sector oracle: for each fused sector, the assembled block of
@@ -95,17 +75,21 @@ fn assert_adjoint_structure<T, S>(
 {
     for group in &compute_fused_sector_groups(tensor, nrow) {
         let n = group.n;
+        let what = format!("sector {:?}", group.sector());
+        assert_eq!(
+            group.m, n,
+            "{what}: an adjoint structure needs a square block"
+        );
         let a = assemble_sector_matrix(tensor, group, order);
+        let mut target = a.clone();
         for i in 0..n {
             for j in 0..n {
-                let aij = a[flat_index(&[i, j], &[n, n], order)];
                 let aji = a[flat_index(&[j, i], &[n, n], order)];
-                let target = T::from_real_imag(sign * aji.re(), -sign * aji.im());
-                let d =
-                    ((aij.re() - target.re()).powi(2) + (aij.im() - target.im()).powi(2)).sqrt();
-                assert!(d < 1e-12, "adjoint structure violated at ({i},{j})");
+                target[flat_index(&[i, j], &[n, n], order)] =
+                    T::from_real_imag(sign * aji.re(), -sign * aji.im());
             }
         }
+        assert_close_in(&what, &a, &target, 1e-12);
     }
 }
 
@@ -308,7 +292,7 @@ fn nonidentity_flux_rejected() {
         U1Sector(1),
         order(),
     );
-    expect_invalid_argument(expm_block_sparse_dense(&backend(), &bs, 1), Some("flux"));
+    assert_invalid_argument(expm_block_sparse_dense(&backend(), &bs, 1), "flux");
 }
 
 #[test]
@@ -321,7 +305,7 @@ fn missing_partner_sector_rejected() {
         U1Sector(0),
         order(),
     );
-    expect_invalid_argument(expm_block_sparse_dense(&backend(), &bs, 1), Some("square"));
+    assert_invalid_argument(expm_block_sparse_dense(&backend(), &bs, 1), "square");
 }
 
 #[test]
@@ -331,14 +315,14 @@ fn dimension_mismatch_rejected() {
         U1Sector(0),
         order(),
     );
-    expect_invalid_argument(expm_block_sparse_dense(&backend(), &bs, 1), Some("square"));
+    assert_invalid_argument(expm_block_sparse_dense(&backend(), &bs, 1), "square");
 }
 
 #[test]
 fn nrow_out_of_range_rejected() {
     let a = general_rank2_f64();
-    expect_invalid_argument(expm_block_sparse_dense(&backend(), &a, 0), Some("nrow"));
-    expect_invalid_argument(expm_block_sparse_dense(&backend(), &a, 2), Some("nrow"));
+    assert_invalid_argument(expm_block_sparse_dense(&backend(), &a, 0), "nrow");
+    assert_invalid_argument(expm_block_sparse_dense(&backend(), &a, 2), "nrow");
 }
 
 /// `bs` with its `1 x 1` sector 1 set to `v`.
@@ -357,15 +341,15 @@ fn with_sector_1(
 #[test]
 fn tiny_sector_is_judged_against_its_own_norm() {
     let herm = with_sector_1(hermitian_rank2_c64(), c(1e-17, 1e-17));
-    expect_invalid_argument(
+    assert_invalid_argument(
         expm_hermitian_block_sparse_dense(&backend(), &herm, 1),
-        Some("requires a Hermitian matrix"),
+        "requires a Hermitian matrix",
     );
 
     let anti = with_sector_1(antihermitian_rank2_c64(), c(1e-17, 1e-17));
-    expect_invalid_argument(
+    assert_invalid_argument(
         expm_antihermitian_block_sparse_dense(&backend(), &anti, 1),
-        Some("requires an anti-Hermitian matrix"),
+        "requires an anti-Hermitian matrix",
     );
 }
 
@@ -422,13 +406,13 @@ fn multi_tuple_sector_with_nonsquare_subblocks() {
     assert_adjoint_structure(&anti, 2, order(), -1.0);
     assert!(expm_antihermitian_block_sparse_dense(&backend(), &anti, 2).is_ok());
 
-    expect_invalid_argument(
+    assert_invalid_argument(
         expm_hermitian_block_sparse_dense(&backend(), &rank4_nonsquare_subblocks(one, 0.5), 2),
-        Some("requires a Hermitian matrix"),
+        "requires a Hermitian matrix",
     );
-    expect_invalid_argument(
+    assert_invalid_argument(
         expm_antihermitian_block_sparse_dense(&backend(), &rank4_nonsquare_subblocks(i, 0.5), 2),
-        Some("requires an anti-Hermitian matrix"),
+        "requires an anti-Hermitian matrix",
     );
 }
 
@@ -438,15 +422,15 @@ fn non_finite_sector_norm_rejected() {
     const NOT_FINITE: &str = "requires an operand with a finite Frobenius norm";
 
     let nan = with_sector_1(hermitian_rank2_c64(), c(f64::NAN, 0.0));
-    expect_invalid_argument(
+    assert_invalid_argument(
         expm_hermitian_block_sparse_dense(&backend(), &nan, 1),
-        Some(NOT_FINITE),
+        NOT_FINITE,
     );
 
     let anti = with_sector_1(antihermitian_rank2_c64(), c(0.0, f64::NAN));
-    expect_invalid_argument(
+    assert_invalid_argument(
         expm_antihermitian_block_sparse_dense(&backend(), &anti, 1),
-        Some(NOT_FINITE),
+        NOT_FINITE,
     );
 }
 
@@ -455,16 +439,16 @@ fn non_finite_sector_norm_rejected() {
 #[test]
 fn non_hermitian_later_sector_rejected() {
     let herm = with_sector_1(hermitian_rank2_c64(), c(4.0, 0.5));
-    expect_invalid_argument(
+    assert_invalid_argument(
         expm_hermitian_block_sparse_dense(&backend(), &herm, 1),
-        Some("requires a Hermitian matrix"),
+        "requires a Hermitian matrix",
     );
     assert!(expm_block_sparse_dense(&backend(), &herm, 1).is_ok());
 
     let anti = with_sector_1(antihermitian_rank2_c64(), c(0.5, 3.0));
-    expect_invalid_argument(
+    assert_invalid_argument(
         expm_antihermitian_block_sparse_dense(&backend(), &anti, 1),
-        Some("requires an anti-Hermitian matrix"),
+        "requires an anti-Hermitian matrix",
     );
     assert!(expm_block_sparse_dense(&backend(), &anti, 1).is_ok());
 }
@@ -474,9 +458,9 @@ fn non_hermitian_later_sector_rejected() {
 #[test]
 fn non_hermitian_multi_tuple_sector_rejected() {
     let a = general_rank4_f64();
-    expect_invalid_argument(
+    assert_invalid_argument(
         expm_hermitian_block_sparse_dense(&backend(), &a, 2),
-        Some("requires a Hermitian matrix"),
+        "requires a Hermitian matrix",
     );
     assert!(expm_block_sparse_dense(&backend(), &a, 2).is_ok());
 }
@@ -484,9 +468,9 @@ fn non_hermitian_multi_tuple_sector_rejected() {
 #[test]
 fn antihermitian_real_type_rejected() {
     let a = hermitian_rank2_f64();
-    expect_invalid_argument(
+    assert_invalid_argument(
         expm_antihermitian_block_sparse_dense(&backend(), &a, 1),
-        Some("complex"),
+        "complex",
     );
 }
 
@@ -499,8 +483,8 @@ fn antihermitian_real_type_rejected_when_empty() {
         U1Sector(0),
         order(),
     );
-    expect_invalid_argument(
+    assert_invalid_argument(
         expm_antihermitian_block_sparse_dense(&backend(), &bs, 1),
-        Some("complex"),
+        "complex",
     );
 }

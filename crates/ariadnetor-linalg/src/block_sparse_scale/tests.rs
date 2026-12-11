@@ -10,7 +10,7 @@ use crate::block_sparse_contract::contract_block_sparse_with_policy_dense;
 use crate::block_sparse_decomp::{
     BlockScalars, svd_block_sparse_with_policy_dense, trunc_svd_block_sparse_with_policy_dense,
 };
-use crate::test_util::chi_only;
+use crate::test_util::{assert_block_sparse_close, assert_close, chi_only};
 
 use super::diagonal_scale_block_sparse_dense;
 
@@ -50,31 +50,6 @@ fn contract_uv(
     .unwrap()
 }
 
-/// Assert two BlockSparse tensors are approximately equal.
-fn assert_bs_approx(
-    a: &BlockSparseTensorData<f64, U1Sector>,
-    b: &BlockSparseTensorData<f64, U1Sector>,
-    tol: f64,
-) {
-    assert_eq!(a.shape(), b.shape());
-    assert_eq!(a.num_blocks(), b.num_blocks());
-    for meta in a.block_metas() {
-        let da = a.block_data(&meta.coord).unwrap();
-        let db = b
-            .block_data(&meta.coord)
-            .unwrap_or_else(|| panic!("block {:?} missing in second tensor", meta.coord));
-        assert_eq!(da.len(), db.len());
-        for (i, (&x, &y)) in da.iter().zip(db.iter()).enumerate() {
-            assert!(
-                (x - y).abs() < tol,
-                "block {:?}[{i}]: {x} vs {y} (diff={})",
-                meta.coord,
-                (x - y).abs()
-            );
-        }
-    }
-}
-
 // =========================================================================
 // diagonal_scale_block_sparse
 // =========================================================================
@@ -97,7 +72,7 @@ fn scale_vt_axis0() {
 
     let svt = diagonal_scale_block_sparse_dense(&backend(), &vt, &sv, 0).unwrap();
     let recon = contract_uv(&u, &svt);
-    assert_bs_approx(&recon, &bs, 1e-10);
+    assert_block_sparse_close(&recon, &bs, 1e-10);
 }
 
 #[test]
@@ -118,7 +93,7 @@ fn scale_u_axis_last() {
 
     let us = diagonal_scale_block_sparse_dense(&backend(), &u, &sv, u.rank() - 1).unwrap();
     let recon = contract_uv(&us, &vt);
-    assert_bs_approx(&recon, &bs, 1e-10);
+    assert_block_sparse_close(&recon, &bs, 1e-10);
 }
 
 #[test]
@@ -142,7 +117,7 @@ fn scale_sqrt_via_map() {
         diagonal_scale_block_sparse_dense(&backend(), &u, &sqrt_sv, u.rank() - 1).unwrap();
     let vt_scaled = diagonal_scale_block_sparse_dense(&backend(), &vt, &sqrt_sv, 0).unwrap();
     let recon = contract_uv(&u_scaled, &vt_scaled);
-    assert_bs_approx(&recon, &bs, 1e-10);
+    assert_block_sparse_close(&recon, &bs, 1e-10);
 }
 
 #[test]
@@ -154,18 +129,7 @@ fn scale_identity_weights() {
 
     let ones = sv.map(|_| 1.0_f64);
     let vt_scaled = diagonal_scale_block_sparse_dense(&backend(), &vt, &ones, 0).unwrap();
-
-    for meta in vt.block_metas() {
-        let orig = vt.block_data(&meta.coord).unwrap();
-        let scaled = vt_scaled.block_data(&meta.coord).unwrap();
-        for (i, (&a, &b)) in orig.iter().zip(scaled.iter()).enumerate() {
-            assert!(
-                (a - b).abs() < 1e-14,
-                "block {:?}[{i}]: {a} vs {b}",
-                meta.coord
-            );
-        }
-    }
+    assert_block_sparse_close(&vt, &vt_scaled, 1e-14);
 }
 
 #[test]
@@ -249,15 +213,10 @@ fn scale_rank3_middle_axis_element_values() {
     // Element at flat index `idx` has axis-1 coordinate = (idx / 2) % 3.
     // Weight applied = weights[(idx / 2) % 3].
     let w = [2.0, 3.0, 5.0];
-    for (idx, &val) in out.iter().enumerate() {
-        let i_axis = (idx / 2) % 3;
-        let expected = ((idx + 1) as f64) * w[i_axis];
-        assert!(
-            (val - expected).abs() < 1e-12,
-            "idx={idx}: got {val}, expected {expected} (i_axis={i_axis}, w={})",
-            w[i_axis]
-        );
-    }
+    let expected: Vec<f64> = (0..24)
+        .map(|idx| ((idx + 1) as f64) * w[(idx / 2) % 3])
+        .collect();
+    assert_close(out, &expected, 1e-12);
 }
 
 // =========================================================================
@@ -323,19 +282,9 @@ fn rowmajor_branch_distinguishes_inner_stride_at_non_trailing_axis() {
     let scaled = diagonal_scale_block_sparse_dense(&backend, &tensor, &weights, 1).unwrap();
     let data = scaled.block_data(&coord).unwrap();
 
-    // RowMajor: flat[i, j, k] = i * 12 + j * 4 + k. Expected scaled value is
-    // weights[0].1[j] (the axis-1 entry).
-    for i in 0..2 {
-        for (j, &expected) in weights.values[0].1.iter().enumerate() {
-            for k in 0..4 {
-                let flat = i * 12 + j * 4 + k;
-                assert!(
-                    (data[flat] - expected).abs() < 1e-12,
-                    "rowmajor scale mismatch at (i={i}, j={j}, k={k}): \
-                     got {actual}, expected {expected}",
-                    actual = data[flat]
-                );
-            }
-        }
-    }
+    // RowMajor: flat[i, j, k] = i * 12 + j * 4 + k, so j = (flat / 4) % 3.
+    // Expected scaled value is weights[0].1[j] (the axis-1 entry).
+    let w = &weights.values[0].1;
+    let expected: Vec<f64> = (0..24).map(|flat| w[(flat / 4) % 3]).collect();
+    assert_close(data, &expected, 1e-12);
 }

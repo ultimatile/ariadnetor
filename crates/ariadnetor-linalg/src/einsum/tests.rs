@@ -4,7 +4,7 @@
 
 use super::einsum_dense;
 use crate::reorder_route::reorder_via_backend;
-use crate::test_util::RowMajorBackend;
+use crate::test_util::{RowMajorBackend, assert_close};
 use ariadnetor_core::backend::MemoryOrder;
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::DenseTensorData;
@@ -36,10 +36,5 @@ fn batched_contract_agrees_across_backend_orders() {
     let b = reorder_via_backend(&cm, &out_rm, MemoryOrder::RowMajor).unwrap();
     assert_eq!(a.shape(), &[2, 2, 4]);
     assert_eq!(a.shape(), b.shape());
-    for (x, y) in a.data().iter().zip(b.data().iter()) {
-        assert!(
-            (x - y).abs() < 1e-10,
-            "backend order disagreement: {x} vs {y}"
-        );
-    }
+    assert_close(a.data(), b.data(), 1e-10);
 }

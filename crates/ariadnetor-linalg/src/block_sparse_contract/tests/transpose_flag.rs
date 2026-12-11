@@ -108,12 +108,7 @@ fn lhs_non_prefix_axes_pin_physical_transpose_path() {
     }
     let expected_in_order = to_order(&expected, &[2, 2]);
     let actual = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    for (n, (&a, &e)) in actual.iter().zip(expected_in_order.iter()).enumerate() {
-        assert!(
-            (a - e).abs() < 1e-10,
-            "lhs_non_prefix mismatch at idx {n}: actual={a}, expected={e}"
-        );
-    }
+    assert_close(actual, &expected_in_order, 1e-10);
 }
 
 #[test]
@@ -158,12 +153,7 @@ fn lhs_prefix_axes_pin_trans_flag_path() {
     }
     let expected_in_order = to_order(&expected, &[2, 2]);
     let actual = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    for (n, (&a, &e)) in actual.iter().zip(expected_in_order.iter()).enumerate() {
-        assert!(
-            (a - e).abs() < 1e-10,
-            "lhs_prefix mismatch at idx {n}: actual={a}, expected={e}"
-        );
-    }
+    assert_close(actual, &expected_in_order, 1e-10);
 }
 
 #[test]
@@ -211,12 +201,7 @@ fn rhs_non_prefix_axes_pin_physical_transpose_path() {
     }
     let expected_in_order = to_order(&expected, &[2, 2]);
     let actual = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    for (n, (&a, &e)) in actual.iter().zip(expected_in_order.iter()).enumerate() {
-        assert!(
-            (a - e).abs() < 1e-10,
-            "rhs_non_prefix mismatch at idx {n}: actual={a}, expected={e}"
-        );
-    }
+    assert_close(actual, &expected_in_order, 1e-10);
 }
 
 #[test]
@@ -261,10 +246,5 @@ fn rhs_suffix_axes_pin_trans_flag_path() {
     }
     let expected_in_order = to_order(&expected, &[2, 2]);
     let actual = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    for (n, (&a, &e)) in actual.iter().zip(expected_in_order.iter()).enumerate() {
-        assert!(
-            (a - e).abs() < 1e-10,
-            "rhs_suffix mismatch at idx {n}: actual={a}, expected={e}"
-        );
-    }
+    assert_close(actual, &expected_in_order, 1e-10);
 }

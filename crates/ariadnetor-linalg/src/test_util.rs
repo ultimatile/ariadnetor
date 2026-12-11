@@ -2,9 +2,12 @@
 //! `NativeBackend`: `RecordingBackend` records the descriptor `ExecPolicy`
 //! values and the svd / qr / lq / eigh / eig / solve `par_for_*` queries,
 //! and `RowMajorBackend` forces the row-major branch. The module also
-//! holds an error-message assertion, a test-tensor builder, a
-//! truncated-SVD parameter builder, scalar and matrix comparison
-//! helpers, and a block-sparse block filler.
+//! holds an error-message assertion, test-tensor builders (a ramp, and a
+//! 2 x 2 matrix with its known spectrum), a truncated-SVD parameter
+//! builder, scalar and matrix comparison helpers, comparisons of
+//! block-sparse tensors, per-sector scalars and unordered eigenvalue
+//! lists, orthonormality and eigenpair residual checks, and a
+//! block-sparse block filler.
 //!
 //! The recording backend verifies policy forwarding: BSp default wrappers
 //! hardcode `Sequential` and BSp `_with_policy` wrappers forward the caller's
@@ -12,12 +15,12 @@
 
 use std::sync::Mutex;
 
-use ariadnetor_core::Scalar;
 use ariadnetor_core::backend::{
     BackendError, ComputeBackend, DeviceType, EigDescriptor, EighDescriptor, ExecPolicy,
     GemmDescriptor, LqDescriptor, MemoryOrder, QrDescriptor, SolveDescriptor, SvdDescriptor,
     TransposeDescriptor, TridiagEighDescriptor,
 };
+use ariadnetor_core::{Complex, Scalar};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::{
     BlockCoord, BlockSparseStorage, BlockSparseTensorData, DenseStorage, DenseTensor, Host, OpsFor,
@@ -25,6 +28,7 @@ use ariadnetor_tensor::{
 };
 use num_traits::{Float, NumCast, One, Zero};
 
+use crate::block_sparse_decomp::BlockScalars;
 use crate::error::LinalgError;
 use crate::{TruncSvdParams, tensordot};
 
@@ -59,10 +63,20 @@ pub(crate) fn tol<T: Scalar>() -> T::Real {
 /// Assert that `a` and `b` have the same length and that each pair of
 /// entries lies less than `atol` apart in absolute value.
 pub(crate) fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], atol: f64) {
-    assert_eq!(
-        a.len(),
-        b.len(),
-        "length mismatch: {} vs {}",
+    assert_close_labeled(None, a, b, atol);
+}
+
+/// [`assert_close`] whose failure message starts with `what`, naming the
+/// compared pair (a block, a sector, a case).
+pub(crate) fn assert_close_in<T: Scalar<Real = f64>>(what: &str, a: &[T], b: &[T], atol: f64) {
+    assert_close_labeled(Some(what), a, b, atol);
+}
+
+fn assert_close_labeled<T: Scalar<Real = f64>>(what: Option<&str>, a: &[T], b: &[T], atol: f64) {
+    let at = what.map_or_else(String::new, |what| format!("{what}: "));
+    assert!(
+        a.len() == b.len(),
+        "{at}length mismatch: {} vs {}",
         a.len(),
         b.len()
     );
@@ -70,12 +84,221 @@ pub(crate) fn assert_close<T: Scalar<Real = f64>>(a: &[T], b: &[T], atol: f64) {
         let d = ((x.re() - y.re()).powi(2) + (x.im() - y.im()).powi(2)).sqrt();
         assert!(
             d < atol,
-            "index {i}: ({},{}) vs ({},{}) d={d}",
+            "{at}index {i}: ({},{}) vs ({},{}) d={d}",
             x.re(),
             x.im(),
             y.re(),
             y.im()
         );
+    }
+}
+
+/// Assert that `a` and `b` have the same shape, memory order, flux and legs
+/// (each leg's direction, and its sectors with their extents). Tensors
+/// equal on all of these store the same blocks, each of the same shape.
+pub(crate) fn assert_same_block_layout<T: Scalar, S: Sector>(
+    a: &BlockSparseTensorData<T, S>,
+    b: &BlockSparseTensorData<T, S>,
+) {
+    assert_eq!(a.shape(), b.shape(), "tensor shape mismatch");
+    assert_eq!(a.order(), b.order(), "memory order mismatch");
+    assert_eq!(a.flux(), b.flux(), "flux mismatch");
+    for (k, (la, lb)) in a.indices().iter().zip(b.indices()).enumerate() {
+        assert_eq!(la.direction(), lb.direction(), "leg {k} direction mismatch");
+        assert_eq!(la.blocks(), lb.blocks(), "leg {k} sector mismatch");
+    }
+}
+
+/// Assert that `a` and `b` pass [`assert_same_block_layout`] and that each
+/// pair of blocks passes [`assert_close`] with `atol`, a failure naming
+/// the block's coordinate.
+pub(crate) fn assert_block_sparse_close<T: Scalar<Real = f64>, S: Sector>(
+    a: &BlockSparseTensorData<T, S>,
+    b: &BlockSparseTensorData<T, S>,
+    atol: f64,
+) {
+    assert_same_block_layout(a, b);
+    for meta in a.block_metas() {
+        let xa = a
+            .block_data(&meta.coord)
+            .expect("a tensor stores its own blocks");
+        let xb = b
+            .block_data(&meta.coord)
+            .expect("equal legs and flux store the same blocks");
+        assert_close_in(&format!("block {:?}", meta.coord.0), xa, xb, atol);
+    }
+}
+
+/// Assert that `a` and `b` list the same sectors in the same order and
+/// that each sector's values pass [`assert_close`] with `atol`, a failure
+/// naming the sector.
+pub(crate) fn assert_block_scalars_close<T: Scalar<Real = f64>, S: Sector>(
+    a: &BlockScalars<T, S>,
+    b: &BlockScalars<T, S>,
+    atol: f64,
+) {
+    assert_eq!(a.values.len(), b.values.len(), "sector count mismatch");
+    for ((sa, va), (sb, vb)) in a.values.iter().zip(&b.values) {
+        assert_eq!(sa, sb, "sector mismatch");
+        assert_close_in(&format!("sector {sa:?}"), va, vb, atol);
+    }
+}
+
+/// Assert that `a` and `b` hold the same eigenvalues in any order: some
+/// one-to-one pairing of `a` with `b` puts every pair less than `atol`
+/// apart. The pairing is searched by augmenting paths, so clustered or
+/// repeated eigenvalues pair correctly whatever order either list holds
+/// them in.
+pub(crate) fn assert_eigvals_close(a: &[Complex<f64>], b: &[Complex<f64>], atol: f64) {
+    assert!(
+        a.len() == b.len(),
+        "length mismatch: {} vs {}",
+        a.len(),
+        b.len()
+    );
+    // A NaN distance compares false, so a NaN eigenvalue pairs with nothing.
+    let near = |i: usize, j: usize| (a[i] - b[j]).norm() < atol;
+    let mut partner_of_b: Vec<Option<usize>> = vec![None; b.len()];
+    for (i, x) in a.iter().enumerate() {
+        let mut visited = vec![false; b.len()];
+        assert!(
+            pair_by_augmenting_path(i, &near, &mut visited, &mut partner_of_b),
+            "eigenvalue {i} ({x}) of the first list has no partner within {atol} \
+             in {b:?} under any pairing of the eigenvalues before it",
+        );
+    }
+}
+
+/// Pair `i` of the first list with a free entry of the second, or free one
+/// by re-pairing its partner along an augmenting path; `false` when no path
+/// exists, which leaves no complete pairing.
+fn pair_by_augmenting_path(
+    i: usize,
+    near: &impl Fn(usize, usize) -> bool,
+    visited: &mut [bool],
+    partner_of_b: &mut [Option<usize>],
+) -> bool {
+    for j in 0..partner_of_b.len() {
+        if visited[j] || !near(i, j) {
+            continue;
+        }
+        visited[j] = true;
+        let freed = match partner_of_b[j] {
+            None => true,
+            Some(k) => pair_by_augmenting_path(k, near, visited, partner_of_b),
+        };
+        if freed {
+            partner_of_b[j] = Some(i);
+            return true;
+        }
+    }
+    false
+}
+
+/// Assert that `m`, the flat buffer of an `n × n` matrix in either memory
+/// order, passes [`assert_close_in`] with `what` and `atol` against the
+/// identity.
+pub(crate) fn assert_identity<T: Scalar<Real = f64>>(what: &str, m: &[T], n: usize, atol: f64) {
+    // Built here rather than by `eye_in_order`, which the inverse kernels
+    // use themselves, so the expected identity stays independent of them.
+    // Diagonal entry `(i, i)` sits at flat index `i (n + 1)` in either order.
+    let eye: Vec<T> = (0..n * n)
+        .map(|f| {
+            if f % (n + 1) == 0 {
+                T::one()
+            } else {
+                T::zero()
+            }
+        })
+        .collect();
+    assert_close_in(what, m, &eye, atol);
+}
+
+/// Assert that the columns of the `m × n` matrix `q`, a flat buffer in
+/// `order`, are orthonormal: `Qᴴ Q` passes [`assert_identity`] with `what`
+/// and `atol`. A matrix without columns would pass vacuously, so `n` must
+/// be positive.
+pub(crate) fn assert_columns_orthonormal<T: Scalar<Real = f64>>(
+    what: &str,
+    q: &[T],
+    (m, n): (usize, usize),
+    order: MemoryOrder,
+    atol: f64,
+) {
+    assert!(
+        q.len() == m * n,
+        "{what}: {} entries do not form a {m} x {n} matrix",
+        q.len()
+    );
+    assert!(n > 0, "{what}: a {m} x 0 matrix has no columns to check");
+    let at = |i: usize, j: usize| q[flat_index(&[i, j], &[m, n], order)];
+    let mut gram = vec![T::zero(); n * n];
+    for k in 0..n {
+        for l in 0..n {
+            gram[flat_index(&[k, l], &[n, n], order)] =
+                (0..m).fold(T::zero(), |acc, i| acc + at(i, k).conj() * at(i, l));
+        }
+    }
+    assert_identity(what, &gram, n, atol);
+}
+
+/// Assert that the rows of the `m × n` matrix `q`, a flat buffer in
+/// `order`, are orthonormal: `Q Qᴴ` is the identity within `atol`.
+///
+/// The buffer read in the other memory order is `Qᵀ`, whose columns are
+/// orthonormal exactly when the rows of `Q` are, since `(Qᵀ)ᴴ Qᵀ` is the
+/// conjugate of `Q Qᴴ`.
+pub(crate) fn assert_rows_orthonormal<T: Scalar<Real = f64>>(
+    what: &str,
+    q: &[T],
+    (m, n): (usize, usize),
+    order: MemoryOrder,
+    atol: f64,
+) {
+    assert!(
+        q.len() == m * n,
+        "{what}: {} entries do not form a {m} x {n} matrix",
+        q.len()
+    );
+    assert!(m > 0, "{what}: a 0 x {n} matrix has no rows to check");
+    let transposed = match order {
+        MemoryOrder::RowMajor => MemoryOrder::ColumnMajor,
+        MemoryOrder::ColumnMajor => MemoryOrder::RowMajor,
+    };
+    assert_columns_orthonormal(what, q, (n, m), transposed, atol);
+}
+
+/// Assert that each column `v[:, j]` is a nonzero eigenvector of the square
+/// matrix `a` for the eigenvalue `w[j]`: the entries of `A v_j` and
+/// `w_j v_j` pass [`assert_close`] with `atol`. A zero column would pass
+/// that residual check vacuously, so each column's norm must exceed `1e-6`,
+/// a fixed cutoff that suits columns of order-one norm such as normalized
+/// eigenvectors.
+///
+/// `atol` bounds the residual absolutely, while the rounding error the
+/// residual can carry scales with the norms of `a` and `v_j`, so a
+/// tolerance set for norms of order one can fail correct eigenpairs of a
+/// matrix scaled up by orders of magnitude.
+pub(crate) fn assert_eigenpairs(
+    a: &DenseTensor<f64>,
+    w: &DenseTensor<Complex<f64>>,
+    v: &DenseTensor<Complex<f64>>,
+    atol: f64,
+) {
+    assert_eq!(a.shape().len(), 2, "a is not a matrix");
+    let n = a.shape()[0];
+    assert_eq!(a.shape(), [n, n], "a is not square");
+    assert_eq!(v.shape(), [n, n], "v does not match a's shape");
+    assert_eq!(w.shape(), [n], "w does not hold one eigenvalue per column");
+    for j in 0..n {
+        let col: Vec<Complex<f64>> = (0..n).map(|i| v.get([i, j])).collect();
+        let norm = col.iter().map(|z| z.norm_sqr()).sum::<f64>().sqrt();
+        assert!(norm > 1e-6, "eigenvector {j} is zero, norm {norm}");
+        let av: Vec<Complex<f64>> = (0..n)
+            .map(|i| (0..n).map(|k| col[k] * a.get([i, k])).sum())
+            .collect();
+        let wv: Vec<Complex<f64>> = col.iter().map(|&x| w.get([j]) * x).collect();
+        assert_close_in(&format!("eigenpair {j}"), &av, &wv, atol);
     }
 }
 
@@ -159,6 +382,22 @@ pub(crate) fn assert_orthonormal<T: Scalar>(q: &DenseTensor<T>, msg: &str) {
             );
         }
     }
+}
+
+/// The non-symmetric matrix `[[4, 2], [1, 3]]` on the shared Host, whose
+/// eigenvalues [`mat22_spectrum`] lists.
+pub(crate) fn mat22() -> DenseTensor<f64> {
+    let mut m = DenseTensor::<f64>::zeros(vec![2, 2]);
+    for (i, j, x) in [(0, 0, 4.0), (0, 1, 2.0), (1, 0, 1.0), (1, 1, 3.0)] {
+        m.set([i, j], x);
+    }
+    m
+}
+
+/// The eigenvalues of [`mat22`]: 2, with eigenvector `(1, -1)`, and 5, with
+/// eigenvector `(2, 1)`.
+pub(crate) fn mat22_spectrum() -> [Complex<f64>; 2] {
+    [2.0, 5.0].map(|x| Complex::new(x, 0.0))
 }
 
 /// Dense tensor of the given shape with distinct, non-degenerate entries
@@ -453,11 +692,19 @@ impl<T: Scalar> OpsFor<DenseStorage<T>> for RecordingBackend {}
 impl<T: Scalar> OpsFor<BlockSparseStorage<T>> for RecordingBackend {}
 
 mod tests {
+    use ariadnetor_core::Complex;
     use ariadnetor_core::backend::MemoryOrder;
-    use ariadnetor_tensor::test_fixtures::{legs, out_in_legs};
-    use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction, U1Sector};
+    use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
+    use ariadnetor_tensor::{
+        BlockCoord, BlockSparseTensorData, ComputeBackendTensorExt, DenseTensor, Direction, Host,
+        U1Sector,
+    };
 
-    use super::fill_block;
+    use super::{
+        BlockScalars, assert_block_scalars_close, assert_block_sparse_close,
+        assert_columns_orthonormal, assert_eigenpairs, assert_eigvals_close, assert_identity,
+        assert_rows_orthonormal, fill_block, mat22, mat22_spectrum,
+    };
 
     /// Tensor of one charge-0 sector per leg, `extents[i]` wide on leg `i`;
     /// the first `n_out` legs point out and the rest in, so the single
@@ -552,5 +799,465 @@ mod tests {
     fn fill_block_rejects_a_long_logical_buffer() {
         let mut bs = one_block(&[2, 3], 1, MemoryOrder::ColumnMajor);
         fill_block(&mut bs, &[0, 0], &[0.0; 7], 2, 3);
+    }
+
+    /// One leg's sector list: charges 0 and 1, each of width 1.
+    fn two_unit_sectors() -> Vec<(U1Sector, usize)> {
+        vec![(U1Sector(0), 1), (U1Sector(1), 1)]
+    }
+
+    /// `square_legs([(0,2),(1,3)])` at flux 0 in `order`, entries `1, 2, …`
+    /// block by block.
+    fn ramp_square(order: MemoryOrder) -> BlockSparseTensorData<f64, U1Sector> {
+        let mut bs = BlockSparseTensorData::zeros(
+            square_legs(vec![(U1Sector(0), 2), (U1Sector(1), 3)]),
+            U1Sector(0),
+            order,
+        );
+        let coords: Vec<BlockCoord> = bs.block_metas().iter().map(|m| m.coord.clone()).collect();
+        let mut next = 0.0;
+        for coord in &coords {
+            for v in bs.block_data_mut(coord).unwrap() {
+                next += 1.0;
+                *v = next;
+            }
+        }
+        bs
+    }
+
+    #[test]
+    fn block_sparse_close_accepts_a_difference_below_atol() {
+        for order in [MemoryOrder::RowMajor, MemoryOrder::ColumnMajor] {
+            let a = ramp_square(order);
+            let mut b = a.clone();
+            b.block_data_mut(&BlockCoord(vec![0, 0])).unwrap()[0] += 1e-12;
+            assert_block_sparse_close(&a, &b, 1e-10);
+        }
+    }
+
+    #[test]
+    fn block_sparse_close_accepts_complex_entries() {
+        let mut a = BlockSparseTensorData::<Complex<f64>, U1Sector>::zeros(
+            square_legs(two_unit_sectors()),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        a.block_data_mut(&BlockCoord(vec![1, 1])).unwrap()[0] = Complex::new(1.0, -2.0);
+        assert_block_sparse_close(&a, &a.clone(), 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "tensor shape mismatch")]
+    fn block_sparse_close_rejects_a_shape_mismatch() {
+        let a = one_block(&[2, 3], 1, MemoryOrder::ColumnMajor);
+        let b = one_block(&[3, 2], 1, MemoryOrder::ColumnMajor);
+        assert_block_sparse_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "memory order mismatch")]
+    fn block_sparse_close_rejects_an_order_mismatch() {
+        let a = one_block(&[2, 3], 1, MemoryOrder::ColumnMajor);
+        let b = one_block(&[2, 3], 1, MemoryOrder::RowMajor);
+        assert_block_sparse_close(&a, &b, 1e-10);
+    }
+
+    /// The same Out/In legs at flux 0 and at flux 1.
+    #[test]
+    #[should_panic(expected = "flux mismatch")]
+    fn block_sparse_close_rejects_a_flux_mismatch() {
+        let legs = square_legs(two_unit_sectors());
+        let a = BlockSparseTensorData::<f64, U1Sector>::zeros(
+            legs.clone(),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        let b = BlockSparseTensorData::<f64, U1Sector>::zeros(
+            legs,
+            U1Sector(1),
+            MemoryOrder::ColumnMajor,
+        );
+        assert_block_sparse_close(&a, &b, 1e-10);
+    }
+
+    /// Out/In and In/Out legs over charges `{0, 1}` both store `(0,0)` and
+    /// `(1,1)` at flux 0, as `1 x 1` blocks: only the directions differ.
+    #[test]
+    #[should_panic(expected = "leg 0 direction mismatch")]
+    fn block_sparse_close_rejects_flipped_directions() {
+        let a = BlockSparseTensorData::<f64, U1Sector>::zeros(
+            square_legs(two_unit_sectors()),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        let b = BlockSparseTensorData::<f64, U1Sector>::zeros(
+            legs([
+                (two_unit_sectors(), Direction::In),
+                (two_unit_sectors(), Direction::Out),
+            ]),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        assert_block_sparse_close(&a, &b, 1e-10);
+    }
+
+    /// Swapping the sector widths of both legs keeps shape `[5, 5]`, the
+    /// coordinates `(0,0), (1,1)` and six entries per block, but turns each
+    /// `2 x 3` block into `3 x 2` and back.
+    #[test]
+    #[should_panic(expected = "leg 0 sector mismatch")]
+    fn block_sparse_close_rejects_swapped_sector_widths() {
+        let (narrow, wide) = (
+            vec![(U1Sector(0), 2), (U1Sector(1), 3)],
+            vec![(U1Sector(0), 3), (U1Sector(1), 2)],
+        );
+        let a = BlockSparseTensorData::<f64, U1Sector>::zeros(
+            out_in_legs(narrow.clone(), wide.clone()),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        let b = BlockSparseTensorData::<f64, U1Sector>::zeros(
+            out_in_legs(wide, narrow),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        assert_block_sparse_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "block [1, 1]: index 4:")]
+    fn block_sparse_close_rejects_a_differing_entry() {
+        let a = ramp_square(MemoryOrder::ColumnMajor);
+        let mut b = a.clone();
+        b.block_data_mut(&BlockCoord(vec![1, 1])).unwrap()[4] += 1.0;
+        assert_block_sparse_close(&a, &b, 1e-10);
+    }
+
+    fn scalars(values: Vec<(i32, Vec<f64>)>) -> BlockScalars<f64, U1Sector> {
+        BlockScalars {
+            values: values.into_iter().map(|(q, v)| (U1Sector(q), v)).collect(),
+        }
+    }
+
+    #[test]
+    fn block_scalars_close_accepts_a_difference_below_atol() {
+        let a = scalars(vec![(0, vec![1.0, 2.0]), (1, vec![3.0])]);
+        let b = scalars(vec![(0, vec![1.0, 2.0 + 1e-12]), (1, vec![3.0])]);
+        assert_block_scalars_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "sector count mismatch")]
+    fn block_scalars_close_rejects_a_sector_count_mismatch() {
+        let a = scalars(vec![(0, vec![1.0]), (1, vec![3.0])]);
+        let b = scalars(vec![(0, vec![1.0])]);
+        assert_block_scalars_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "sector mismatch")]
+    fn block_scalars_close_rejects_a_sector_mismatch() {
+        let a = scalars(vec![(0, vec![1.0])]);
+        let b = scalars(vec![(1, vec![1.0])]);
+        assert_block_scalars_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "length mismatch")]
+    fn block_scalars_close_rejects_a_value_count_mismatch() {
+        let a = scalars(vec![(0, vec![1.0, 2.0])]);
+        let b = scalars(vec![(0, vec![1.0])]);
+        assert_block_scalars_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "sector U1Sector(1): index 1:")]
+    fn block_scalars_close_rejects_a_differing_value() {
+        let a = scalars(vec![(0, vec![1.0, 2.0]), (1, vec![3.0, 4.0])]);
+        let b = scalars(vec![(0, vec![1.0, 2.0]), (1, vec![3.0, 4.5])]);
+        assert_block_scalars_close(&a, &b, 1e-10);
+    }
+
+    /// A pair `1 ± i` whose real parts differ by rounding noise sorts by
+    /// that noise, so sorting both lists by real part would pair `1 - i`
+    /// with `1 + i`; a pairing by distance does not.
+    #[test]
+    fn eigvals_close_pairs_a_noisy_conjugate_pair() {
+        let noisy = 1.0 + f64::EPSILON;
+        let a = [Complex::new(noisy, 1.0), Complex::new(1.0, -1.0)];
+        let b = [Complex::new(1.0, 1.0), Complex::new(noisy, -1.0)];
+        assert_eigvals_close(&a, &b, 1e-10);
+    }
+
+    /// Within `atol = 1e-10`, `0` lies near both `±0.5e-10`, and `0.9e-10`
+    /// near `0.5e-10` alone. Pairing `0` with `0.5e-10`, a nearest entry,
+    /// would leave `0.9e-10` with `-0.5e-10`; pairing `0` with `-0.5e-10`
+    /// and `0.9e-10` with `0.5e-10` keeps both pairs within `atol`.
+    #[test]
+    fn eigvals_close_pairs_a_cluster() {
+        let r = |re: f64| Complex::new(re, 0.0);
+        let a = [r(0.0), r(0.9e-10)];
+        let b = [r(0.5e-10), r(-0.5e-10)];
+        assert_eigvals_close(&a, &b, 1e-10);
+    }
+
+    #[test]
+    fn eigvals_close_ignores_order() {
+        let a = [
+            Complex::new(2.0, 0.0),
+            Complex::new(1.0, 1.0),
+            Complex::new(1.0, -1.0),
+        ];
+        let b = [a[2], a[0], a[1]];
+        assert_eigvals_close(&a, &b, 1e-10);
+    }
+
+    /// The matching eigenvectors as the columns of a row-major `2 x 2`.
+    const TRUE_V: [f64; 4] = [1.0, 2.0, -1.0, 1.0];
+
+    /// [`mat22`] with eigenvalues `w` and eigenvector columns `v_rowmajor`.
+    fn eigen_fixture(
+        w: [Complex<f64>; 2],
+        v_rowmajor: [f64; 4],
+    ) -> (
+        DenseTensor<f64>,
+        DenseTensor<Complex<f64>>,
+        DenseTensor<Complex<f64>>,
+    ) {
+        let host = Host::shared();
+        let a = mat22();
+        let w = host.dense(w.to_vec(), vec![2]);
+        let mut v = host.dense(vec![Complex::new(0.0, 0.0); 4], vec![2, 2]);
+        for (k, &x) in v_rowmajor.iter().enumerate() {
+            v.set([k / 2, k % 2], Complex::new(x, 0.0));
+        }
+        (a, w, v)
+    }
+
+    #[test]
+    fn eigenpairs_accepts_true_eigenpairs() {
+        let (a, w, v) = eigen_fixture(mat22_spectrum(), TRUE_V);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "eigenvector 0 is zero")]
+    fn eigenpairs_rejects_a_zero_column() {
+        let (a, w, v) = eigen_fixture(mat22_spectrum(), [0.0, 2.0, 0.0, 1.0]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    /// The rotation `[[0, -1], [1, 0]]` has eigenvalue `i` with eigenvector
+    /// `(1, -i)` and eigenvalue `-i` with eigenvector `(1, i)`, so the
+    /// residual check runs on nonzero imaginary parts.
+    fn rotation_fixture(
+        w: [Complex<f64>; 2],
+    ) -> (
+        DenseTensor<f64>,
+        DenseTensor<Complex<f64>>,
+        DenseTensor<Complex<f64>>,
+    ) {
+        let i = Complex::new(0.0, 1.0);
+        let mut a = DenseTensor::<f64>::zeros(vec![2, 2]);
+        a.set([0, 1], -1.0);
+        a.set([1, 0], 1.0);
+        let mut v = DenseTensor::<Complex<f64>>::zeros(vec![2, 2]);
+        for (r, c, x) in [
+            (0, 0, 1.0.into()),
+            (1, 0, -i),
+            (0, 1, 1.0.into()),
+            (1, 1, i),
+        ] {
+            v.set([r, c], x);
+        }
+        (a, Host::shared().dense(w.to_vec(), vec![2]), v)
+    }
+
+    #[test]
+    fn eigenpairs_accepts_complex_eigenpairs() {
+        let i = Complex::new(0.0, 1.0);
+        let (a, w, v) = rotation_fixture([i, -i]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    /// Conjugating the eigenvalues leaves `A v_0 = (i, 1)` against
+    /// `-i (1, -i) = (-i, -1)`, off at index 0. With
+    /// `eigenpairs_accepts_complex_eigenpairs`, which fails if the imaginary
+    /// part of `w` is dropped, this pins the residual to the full eigenvalue.
+    #[test]
+    #[should_panic(expected = "eigenpair 0: index 0:")]
+    fn eigenpairs_rejects_conjugated_complex_eigenvalues() {
+        let i = Complex::new(0.0, 1.0);
+        let (a, w, v) = rotation_fixture([-i, i]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "eigenpair 0: index 0:")]
+    fn eigenpairs_rejects_a_wrong_eigenvalue() {
+        let (a, w, v) = eigen_fixture([3.0, 5.0].map(|x| Complex::new(x, 0.0)), TRUE_V);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "a is not a matrix")]
+    fn eigenpairs_rejects_a_vector() {
+        let (_, w, v) = eigen_fixture(mat22_spectrum(), TRUE_V);
+        let a = Host::shared().dense(vec![1.0, 2.0], vec![2]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "a is not square")]
+    fn eigenpairs_rejects_a_non_square_matrix() {
+        let (_, w, v) = eigen_fixture(mat22_spectrum(), TRUE_V);
+        let a = Host::shared().dense(vec![0.0; 6], vec![2, 3]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "v does not match a's shape")]
+    fn eigenpairs_rejects_a_mismatched_v() {
+        let (a, w, _) = eigen_fixture(mat22_spectrum(), TRUE_V);
+        let v = Host::shared().dense(vec![Complex::new(1.0, 0.0); 3], vec![3, 1]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "w does not hold one eigenvalue per column")]
+    fn eigenpairs_rejects_a_short_w() {
+        let (a, _, v) = eigen_fixture(mat22_spectrum(), TRUE_V);
+        let w = Host::shared().dense(vec![Complex::new(2.0, 0.0)], vec![1]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "eigenvalue 0 (NaN+0i) of the first list has no partner")]
+    fn eigvals_close_rejects_a_nan() {
+        let a = [Complex::new(f64::NAN, 0.0), Complex::new(1.0, 0.0)];
+        assert_eigvals_close(&a, &a, 1e-10);
+    }
+
+    #[test]
+    fn identity_accepts_a_near_identity() {
+        assert_identity("case", &[1.0, 1e-12, 0.0, 1.0], 2, 1e-10);
+        let c = |re: f64| Complex::new(re, 0.0);
+        assert_identity("case", &[c(1.0), c(0.0), c(1e-12), c(1.0)], 2, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "case: length mismatch: 3 vs 4")]
+    fn identity_rejects_a_wrong_size() {
+        assert_identity("case", &[1.0, 0.0, 1.0], 2, 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "case: index 2:")]
+    fn identity_rejects_an_off_diagonal_entry() {
+        assert_identity("case", &[1.0, 0.0, 0.5, 1.0], 2, 1e-10);
+    }
+
+    /// Both eigenvalues of `a` lie within `atol` of `b[0]` alone, so only a
+    /// many-to-one pairing would cover them.
+    #[test]
+    #[should_panic(expected = "eigenvalue 1 (1+0i) of the first list has no partner")]
+    fn eigvals_close_rejects_a_repeated_eigenvalue_against_distinct_ones() {
+        let r = |re: f64| Complex::new(re, 0.0);
+        assert_eigvals_close(&[r(1.0), r(1.0)], &[r(1.0), r(2.0)], 1e-10);
+    }
+
+    /// `[1, 0, 0, 0, 1, 0]` is, column-major, the `3 x 2` matrix with
+    /// columns `e1` and `e2`, and, row-major, the `2 x 3` matrix with rows
+    /// `e1` and `e2`. `[1, 0, 0, 1, 0, 0]` is the same pair of matrices in
+    /// the other order.
+    #[test]
+    fn orthonormal_accepts_unit_vectors_in_both_orders() {
+        let first = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let second = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        for (q, cols_order, rows_order) in [
+            (first, MemoryOrder::ColumnMajor, MemoryOrder::RowMajor),
+            (second, MemoryOrder::RowMajor, MemoryOrder::ColumnMajor),
+        ] {
+            assert_columns_orthonormal("case", &q, (3, 2), cols_order, 1e-12);
+            assert_rows_orthonormal("case", &q, (2, 3), rows_order, 1e-12);
+        }
+    }
+
+    /// Column-major `[1, 1, 0, 1, 0, 0]` is the `2 x 3` matrix with rows
+    /// `e1` and `e1 + e2`, whose Gram matrix `[[1, 1], [1, 2]]` is off the
+    /// identity first at index 1.
+    #[test]
+    #[should_panic(expected = "case: index 1:")]
+    fn rows_orthonormal_rejects_non_orthogonal_column_major_rows() {
+        let q = [1.0, 1.0, 0.0, 1.0, 0.0, 0.0];
+        assert_rows_orthonormal("case", &q, (2, 3), MemoryOrder::ColumnMajor, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "case: a 0 x 3 matrix has no rows to check")]
+    fn rows_orthonormal_rejects_a_matrix_without_rows() {
+        assert_rows_orthonormal::<f64>("case", &[], (0, 3), MemoryOrder::RowMajor, 1e-12);
+    }
+
+    /// `(1, i) / √2` has unit norm only under the conjugate inner product:
+    /// without conjugation its square would sum to `(1 + i²) / 2 = 0`.
+    #[test]
+    fn orthonormal_conjugates_complex_columns() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let q = [Complex::new(s, 0.0), Complex::new(0.0, s)];
+        assert_columns_orthonormal("case", &q, (2, 1), MemoryOrder::ColumnMajor, 1e-12);
+    }
+
+    /// Columns `e1` and `e1 + e2` have Gram matrix `[[1, 1], [1, 2]]`, off
+    /// the identity first at column-major index 1.
+    #[test]
+    #[should_panic(expected = "case: index 1:")]
+    fn orthonormal_rejects_non_orthogonal_columns() {
+        let q = [1.0, 0.0, 0.0, 1.0, 1.0, 0.0];
+        assert_columns_orthonormal("case", &q, (3, 2), MemoryOrder::ColumnMajor, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "case: 5 entries do not form a 3 x 2 matrix")]
+    fn orthonormal_rejects_a_wrong_size() {
+        let q = [1.0, 0.0, 0.0, 0.0, 1.0];
+        assert_columns_orthonormal("case", &q, (3, 2), MemoryOrder::ColumnMajor, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "case: a 3 x 0 matrix has no columns to check")]
+    fn orthonormal_rejects_a_matrix_without_columns() {
+        assert_columns_orthonormal::<f64>("case", &[], (3, 0), MemoryOrder::ColumnMajor, 1e-12);
+    }
+
+    /// Row-major `[1, 0, 0, 1, 1, 0]` has rows `e1` and `e1 + e2`, whose
+    /// Gram matrix `[[1, 1], [1, 2]]` is off the identity first at index 1.
+    #[test]
+    #[should_panic(expected = "case: index 1:")]
+    fn rows_orthonormal_rejects_non_orthogonal_rows() {
+        let q = [1.0, 0.0, 0.0, 1.0, 1.0, 0.0];
+        assert_rows_orthonormal("case", &q, (2, 3), MemoryOrder::RowMajor, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "case: 5 entries do not form a 2 x 3 matrix")]
+    fn rows_orthonormal_rejects_a_wrong_size() {
+        let q = [1.0, 0.0, 0.0, 0.0, 1.0];
+        assert_rows_orthonormal("case", &q, (2, 3), MemoryOrder::RowMajor, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "length mismatch")]
+    fn eigvals_close_rejects_a_count_mismatch() {
+        let a = [Complex::new(1.0, 0.0), Complex::new(2.0, 0.0)];
+        assert_eigvals_close(&a, &a[..1], 1e-10);
+    }
+
+    #[test]
+    #[should_panic(expected = "eigenvalue 1 (2+0i) of the first list has no partner")]
+    fn eigvals_close_rejects_a_differing_value() {
+        let a = [Complex::new(1.0, 0.0), Complex::new(2.0, 0.0)];
+        let b = [Complex::new(2.5, 0.0), Complex::new(1.0, 0.0)];
+        assert_eigvals_close(&a, &b, 1e-10);
     }
 }
