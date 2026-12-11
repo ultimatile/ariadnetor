@@ -195,6 +195,9 @@ fn eigenvectors_orthonormal_complex() {
     for g in &v_groups {
         let mat = assemble_sector_matrix(&v, g, order());
         let what = format!("sector {:?}", g.sector);
+        // A full eigenbasis is square; a dropped eigenvector would leave
+        // fewer, still orthonormal, columns.
+        assert_eq!(g.m, g.n, "{what}: eigenvector block is not square");
         assert_columns_orthonormal(&what, &mat, (g.m, g.n), order(), 1e-10);
     }
 }

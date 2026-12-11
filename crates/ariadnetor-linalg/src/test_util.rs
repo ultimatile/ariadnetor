@@ -94,8 +94,8 @@ fn assert_close_labeled<T: Scalar<Real = f64>>(what: Option<&str>, a: &[T], b: &
 }
 
 /// Assert that `a` and `b` have the same shape, memory order, flux and legs
-/// (each leg's sectors, their extents and its direction). Tensors equal on
-/// all of these store the same blocks, each of the same shape.
+/// (each leg's direction, and its sectors with their extents). Tensors
+/// equal on all of these store the same blocks, each of the same shape.
 pub(crate) fn assert_same_block_layout<T: Scalar, S: Sector>(
     a: &BlockSparseTensorData<T, S>,
     b: &BlockSparseTensorData<T, S>,
@@ -103,12 +103,10 @@ pub(crate) fn assert_same_block_layout<T: Scalar, S: Sector>(
     assert_eq!(a.shape(), b.shape(), "tensor shape mismatch");
     assert_eq!(a.order(), b.order(), "memory order mismatch");
     assert_eq!(a.flux(), b.flux(), "flux mismatch");
-    // `QNIndex` has no `PartialEq`, so the legs compare through `Debug`.
-    assert_eq!(
-        format!("{:?}", a.indices()),
-        format!("{:?}", b.indices()),
-        "leg mismatch"
-    );
+    for (k, (la, lb)) in a.indices().iter().zip(b.indices()).enumerate() {
+        assert_eq!(la.direction(), lb.direction(), "leg {k} direction mismatch");
+        assert_eq!(la.blocks(), lb.blocks(), "leg {k} sector mismatch");
+    }
 }
 
 /// Assert that `a` and `b` pass [`assert_same_block_layout`] and that each
@@ -871,7 +869,7 @@ mod tests {
     /// Out/In and In/Out legs over charges `{0, 1}` both store `(0,0)` and
     /// `(1,1)` at flux 0, as `1 x 1` blocks: only the directions differ.
     #[test]
-    #[should_panic(expected = "leg mismatch")]
+    #[should_panic(expected = "leg 0 direction mismatch")]
     fn block_sparse_close_rejects_flipped_directions() {
         let a = BlockSparseTensorData::<f64, U1Sector>::zeros(
             square_legs(two_unit_sectors()),
@@ -893,7 +891,7 @@ mod tests {
     /// coordinates `(0,0), (1,1)` and six entries per block, but turns each
     /// `2 x 3` block into `3 x 2` and back.
     #[test]
-    #[should_panic(expected = "leg mismatch")]
+    #[should_panic(expected = "leg 0 sector mismatch")]
     fn block_sparse_close_rejects_swapped_sector_widths() {
         let (narrow, wide) = (
             vec![(U1Sector(0), 2), (U1Sector(1), 3)],

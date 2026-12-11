@@ -7,7 +7,7 @@ use ariadnetor_tensor::{
 };
 
 use crate::block_sparse_decomp::to_vec_in_order;
-use crate::test_util::assert_close;
+use crate::test_util::{assert_close, assert_close_in};
 use ariadnetor_tensor::{U1Sector, Z2Sector};
 
 mod predicates;
@@ -712,8 +712,8 @@ fn contract_permuted_axes_rank2() {
     // Standard in RM: [7, 10, 15, 22]. Permuted (transpose) in RM: [7, 15, 10, 22].
     let s00_rm = to_order(&[7.0, 10.0, 15.0, 22.0], &[2, 2]);
     let p00_rm = to_order(&[7.0, 15.0, 10.0, 22.0], &[2, 2]);
-    assert_close(s00, &s00_rm, 1e-10);
-    assert_close(p00, &p00_rm, 1e-10);
+    assert_close_in("standard", s00, &s00_rm, 1e-10);
+    assert_close_in("permuted", p00, &p00_rm, 1e-10);
 
     // Block (1,1): scalar 5*5=25 for both
     let s11 = standard.block_data(&BlockCoord(vec![1, 1])).unwrap();
