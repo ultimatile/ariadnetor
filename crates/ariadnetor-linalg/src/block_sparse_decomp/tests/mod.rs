@@ -7,7 +7,9 @@ use ariadnetor_tensor::{U1Sector, Z2Sector};
 
 use super::*;
 use crate::decomposition::TruncErrTarget;
-use crate::test_util::{assert_close, assert_identity, chi_only};
+use crate::test_util::{
+    assert_close, assert_columns_orthonormal, assert_rows_orthonormal, chi_only,
+};
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -365,18 +367,8 @@ fn assert_orthonormal_columns<S: Sector>(q: &BlockSparseTensorData<f64, S>, orde
     let q_groups = compute_fused_sector_groups(q, 1);
     for g in &q_groups {
         let q_mat = assemble_sector_matrix(q, g, order);
-        let (m, k) = (g.m, g.n);
-        // Q^T * Q should be identity (k × k)
-        let mut qtq = vec![0.0; k * k];
-        for i in 0..k {
-            for j in 0..k {
-                for p in 0..m {
-                    qtq[i * k + j] += q_mat[flat_index(&[p, i], &[m, k], order)]
-                        * q_mat[flat_index(&[p, j], &[m, k], order)];
-                }
-            }
-        }
-        assert_identity(&format!("sector {:?}", g.sector), &qtq, k, 1e-10);
+        let what = format!("sector {:?}", g.sector);
+        assert_columns_orthonormal(&what, &q_mat, (g.m, g.n), order, 1e-10);
     }
 }
 
@@ -386,18 +378,8 @@ fn assert_orthonormal_rows<S: Sector>(q: &BlockSparseTensorData<f64, S>, order: 
     let q_groups = compute_fused_sector_groups(q, 1);
     for g in &q_groups {
         let q_mat = assemble_sector_matrix(q, g, order);
-        let (k, n) = (g.m, g.n);
-        // Q * Q^T should be identity (k × k)
-        let mut qqt = vec![0.0; k * k];
-        for i in 0..k {
-            for j in 0..k {
-                for p in 0..n {
-                    qqt[i * k + j] += q_mat[flat_index(&[i, p], &[k, n], order)]
-                        * q_mat[flat_index(&[j, p], &[k, n], order)];
-                }
-            }
-        }
-        assert_identity(&format!("sector {:?}", g.sector), &qqt, k, 1e-10);
+        let what = format!("sector {:?}", g.sector);
+        assert_rows_orthonormal(&what, &q_mat, (g.m, g.n), order, 1e-10);
     }
 }
 

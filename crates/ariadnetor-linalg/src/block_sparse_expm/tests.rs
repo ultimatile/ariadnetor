@@ -17,7 +17,7 @@ use crate::block_sparse_decomp::fused_sector::{
 };
 use crate::block_sparse_decomp::to_vec_in_order;
 use crate::expm::{expm_antihermitian_dense, expm_dense, expm_hermitian_dense};
-use crate::test_util::{assert_close, assert_invalid_argument, fill_block};
+use crate::test_util::{assert_close, assert_close_in, assert_invalid_argument, fill_block};
 
 fn c(re: f64, im: f64) -> Complex<f64> {
     Complex::new(re, im)
@@ -84,7 +84,7 @@ fn assert_adjoint_structure<T, S>(
                     T::from_real_imag(sign * aji.re(), -sign * aji.im());
             }
         }
-        assert_close(&a, &target, 1e-12);
+        assert_close_in(&format!("sector {:?}", group.sector()), &a, &target, 1e-12);
     }
 }
 

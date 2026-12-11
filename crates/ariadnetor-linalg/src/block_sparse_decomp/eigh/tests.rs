@@ -10,7 +10,9 @@ use super::eigh_block_sparse_with_policy_dense;
 use crate::block_sparse_decomp::fused_sector::{
     assemble_sector_matrix, compute_fused_sector_groups,
 };
-use crate::test_util::{assert_close, assert_identity, assert_invalid_argument, fill_block};
+use crate::test_util::{
+    assert_close, assert_columns_orthonormal, assert_invalid_argument, fill_block,
+};
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -192,19 +194,8 @@ fn eigenvectors_orthonormal_complex() {
     let v_groups = compute_fused_sector_groups(&v, 1);
     for g in &v_groups {
         let mat = assemble_sector_matrix(&v, g, order());
-        let n = g.n;
-        // (V† V)[k,l] = Σ_i conj(V[i,k]) V[i,l] ≈ δ_kl.
-        let mut gram = vec![Complex::new(0.0, 0.0); n * n];
-        for k in 0..n {
-            for l in 0..n {
-                gram[flat_index(&[k, l], &[n, n], order())] =
-                    (0..n).fold(Complex::new(0.0, 0.0), |acc, i| {
-                        acc + mat[flat_index(&[i, k], &[n, n], order())].conj()
-                            * mat[flat_index(&[i, l], &[n, n], order())]
-                    });
-            }
-        }
-        assert_identity(&format!("sector {:?}", g.sector), &gram, n, 1e-10);
+        let what = format!("sector {:?}", g.sector);
+        assert_columns_orthonormal(&what, &mat, (g.m, g.n), order(), 1e-10);
     }
 }
 

@@ -18,7 +18,7 @@ use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 
 use crate::test_util::{
     PolicyQuery, RecordingBackend, assert_close, assert_eigenpairs, assert_eigvals_close, chi_only,
-    ramp,
+    mat22, mat22_spectrum, ramp,
 };
 use crate::*;
 
@@ -50,16 +50,6 @@ fn sym2() -> DenseTensor<f64> {
 
 fn mat23() -> DenseTensor<f64> {
     tensor(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], vec![2, 3])
-}
-
-/// `[[4, 2], [1, 3]]` (the data is column-major), with eigenvalues 2 and 5.
-fn mat22() -> DenseTensor<f64> {
-    tensor(vec![4.0, 1.0, 2.0, 3.0], vec![2, 2])
-}
-
-/// The eigenvalues of [`mat22`].
-fn mat22_spectrum() -> [ariadnetor_core::Complex<f64>; 2] {
-    [2.0, 5.0].map(|x| ariadnetor_core::Complex::new(x, 0.0))
 }
 
 #[test]

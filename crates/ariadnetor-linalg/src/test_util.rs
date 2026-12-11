@@ -2,10 +2,11 @@
 //! `NativeBackend`: `RecordingBackend` records the descriptor `ExecPolicy`
 //! values and the svd / qr / lq / eigh / eig / solve `par_for_*` queries,
 //! and `RowMajorBackend` forces the row-major branch. The module also
-//! holds an error-message assertion, a test-tensor builder, a
-//! truncated-SVD parameter builder, scalar and matrix comparison
-//! helpers, comparisons of block-sparse tensors, per-sector scalars and
-//! unordered eigenvalue lists, an eigenpair residual check, and a
+//! holds an error-message assertion, test-tensor builders (a ramp, and a
+//! 2 x 2 matrix with its known spectrum), a truncated-SVD parameter
+//! builder, scalar and matrix comparison helpers, comparisons of
+//! block-sparse tensors, per-sector scalars and unordered eigenvalue
+//! lists, orthonormality and eigenpair residual checks, and a
 //! block-sparse block filler.
 //!
 //! The recording backend verifies policy forwarding: BSp default wrappers
@@ -204,10 +205,63 @@ pub(crate) fn assert_identity<T: Scalar<Real = f64>>(what: &str, m: &[T], n: usi
     assert_close_in(what, m, eye.data(), atol);
 }
 
+/// Assert that the columns of the `m × n` matrix `q`, a flat buffer in
+/// `order`, are orthonormal: `Qᴴ Q` passes [`assert_identity`] with `what`
+/// and `atol`.
+pub(crate) fn assert_columns_orthonormal<T: Scalar<Real = f64>>(
+    what: &str,
+    q: &[T],
+    (m, n): (usize, usize),
+    order: MemoryOrder,
+    atol: f64,
+) {
+    assert!(
+        q.len() == m * n,
+        "{what}: {} entries do not form a {m} x {n} matrix",
+        q.len()
+    );
+    let at = |i: usize, j: usize| q[flat_index(&[i, j], &[m, n], order)];
+    let mut gram = vec![T::zero(); n * n];
+    for k in 0..n {
+        for l in 0..n {
+            gram[flat_index(&[k, l], &[n, n], order)] =
+                (0..m).fold(T::zero(), |acc, i| acc + at(i, k).conj() * at(i, l));
+        }
+    }
+    assert_identity(what, &gram, n, atol);
+}
+
+/// Assert that the rows of the `m × n` matrix `q`, a flat buffer in
+/// `order`, are orthonormal: `Q Qᴴ` is the identity within `atol`.
+///
+/// The buffer read in the other memory order is `Qᵀ`, whose columns are
+/// orthonormal exactly when the rows of `Q` are, since `(Qᵀ)ᴴ Qᵀ` is the
+/// conjugate of `Q Qᴴ`.
+pub(crate) fn assert_rows_orthonormal<T: Scalar<Real = f64>>(
+    what: &str,
+    q: &[T],
+    (m, n): (usize, usize),
+    order: MemoryOrder,
+    atol: f64,
+) {
+    assert!(
+        q.len() == m * n,
+        "{what}: {} entries do not form a {m} x {n} matrix",
+        q.len()
+    );
+    let transposed = match order {
+        MemoryOrder::RowMajor => MemoryOrder::ColumnMajor,
+        MemoryOrder::ColumnMajor => MemoryOrder::RowMajor,
+    };
+    assert_columns_orthonormal(what, q, (n, m), transposed, atol);
+}
+
 /// Assert that each column `v[:, j]` is a nonzero eigenvector of the square
 /// matrix `a` for the eigenvalue `w[j]`: the entries of `A v_j` and
 /// `w_j v_j` pass [`assert_close`] with `atol`. A zero column would pass
-/// that residual check vacuously, so each column's norm must exceed `1e-6`.
+/// that residual check vacuously, so each column's norm must exceed `1e-6`,
+/// a fixed cutoff that suits columns of order-one norm such as normalized
+/// eigenvectors.
 ///
 /// `atol` bounds the residual absolutely, while its rounding error grows
 /// with the norms of `a` and `v_j`, so `atol` must grow with them: a
@@ -316,6 +370,22 @@ pub(crate) fn assert_orthonormal<T: Scalar>(q: &DenseTensor<T>, msg: &str) {
             );
         }
     }
+}
+
+/// The non-symmetric matrix `[[4, 2], [1, 3]]` on the shared Host, whose
+/// eigenvalues [`mat22_spectrum`] lists.
+pub(crate) fn mat22() -> DenseTensor<f64> {
+    let mut m = DenseTensor::<f64>::zeros(vec![2, 2]);
+    for (i, j, x) in [(0, 0, 4.0), (0, 1, 2.0), (1, 0, 1.0), (1, 1, 3.0)] {
+        m.set([i, j], x);
+    }
+    m
+}
+
+/// The eigenvalues of [`mat22`]: 2, with eigenvector `(1, -1)`, and 5, with
+/// eigenvector `(2, 1)`.
+pub(crate) fn mat22_spectrum() -> [Complex<f64>; 2] {
+    [2.0, 5.0].map(|x| Complex::new(x, 0.0))
 }
 
 /// Dense tensor of the given shape with distinct, non-degenerate entries
@@ -619,8 +689,9 @@ mod tests {
     };
 
     use super::{
-        BlockScalars, assert_block_scalars_close, assert_block_sparse_close, assert_eigenpairs,
-        assert_eigvals_close, assert_identity, fill_block,
+        BlockScalars, assert_block_scalars_close, assert_block_sparse_close,
+        assert_columns_orthonormal, assert_eigenpairs, assert_eigvals_close, assert_identity,
+        assert_rows_orthonormal, fill_block, mat22, mat22_spectrum,
     };
 
     /// Tensor of one charge-0 sector per leg, `extents[i]` wide on leg `i`;
@@ -929,15 +1000,12 @@ mod tests {
         assert_eigvals_close(&a, &b, 1e-10);
     }
 
-    /// The eigenvalues of [`eigen_fixture`]'s `A`.
-    const TRUE_W: [f64; 2] = [2.0, 5.0];
     /// The matching eigenvectors as the columns of a row-major `2 x 2`.
     const TRUE_V: [f64; 4] = [1.0, 2.0, -1.0, 1.0];
 
-    /// `A = [[4, 2], [1, 3]]` has eigenvalue 2 with eigenvector `(1, -1)`
-    /// and eigenvalue 5 with eigenvector `(2, 1)`.
+    /// [`mat22`] with eigenvalues `w` and eigenvector columns `v_rowmajor`.
     fn eigen_fixture(
-        w: [f64; 2],
+        w: [Complex<f64>; 2],
         v_rowmajor: [f64; 4],
     ) -> (
         DenseTensor<f64>,
@@ -945,8 +1013,8 @@ mod tests {
         DenseTensor<Complex<f64>>,
     ) {
         let host = Host::shared();
-        let a = host.dense(vec![4.0, 1.0, 2.0, 3.0], vec![2, 2]);
-        let w = host.dense(w.map(|x| Complex::new(x, 0.0)).to_vec(), vec![2]);
+        let a = mat22();
+        let w = host.dense(w.to_vec(), vec![2]);
         let mut v = host.dense(vec![Complex::new(0.0, 0.0); 4], vec![2, 2]);
         for (k, &x) in v_rowmajor.iter().enumerate() {
             v.set([k / 2, k % 2], Complex::new(x, 0.0));
@@ -956,28 +1024,71 @@ mod tests {
 
     #[test]
     fn eigenpairs_accepts_true_eigenpairs() {
-        let (a, w, v) = eigen_fixture(TRUE_W, TRUE_V);
+        let (a, w, v) = eigen_fixture(mat22_spectrum(), TRUE_V);
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }
 
     #[test]
     #[should_panic(expected = "eigenvector 0 is zero")]
     fn eigenpairs_rejects_a_zero_column() {
-        let (a, w, v) = eigen_fixture(TRUE_W, [0.0, 2.0, 0.0, 1.0]);
+        let (a, w, v) = eigen_fixture(mat22_spectrum(), [0.0, 2.0, 0.0, 1.0]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    /// The rotation `[[0, -1], [1, 0]]` has eigenvalue `i` with eigenvector
+    /// `(1, -i)` and eigenvalue `-i` with eigenvector `(1, i)`, so the
+    /// residual check runs on nonzero imaginary parts.
+    fn rotation_fixture(
+        w: [Complex<f64>; 2],
+    ) -> (
+        DenseTensor<f64>,
+        DenseTensor<Complex<f64>>,
+        DenseTensor<Complex<f64>>,
+    ) {
+        let i = Complex::new(0.0, 1.0);
+        let mut a = DenseTensor::<f64>::zeros(vec![2, 2]);
+        a.set([0, 1], -1.0);
+        a.set([1, 0], 1.0);
+        let mut v = DenseTensor::<Complex<f64>>::zeros(vec![2, 2]);
+        for (r, c, x) in [
+            (0, 0, 1.0.into()),
+            (1, 0, -i),
+            (0, 1, 1.0.into()),
+            (1, 1, i),
+        ] {
+            v.set([r, c], x);
+        }
+        (a, Host::shared().dense(w.to_vec(), vec![2]), v)
+    }
+
+    #[test]
+    fn eigenpairs_accepts_complex_eigenpairs() {
+        let i = Complex::new(0.0, 1.0);
+        let (a, w, v) = rotation_fixture([i, -i]);
+        assert_eigenpairs(&a, &w, &v, 1e-12);
+    }
+
+    /// Conjugating the eigenvalues keeps every real part and flips only the
+    /// imaginary ones, so the residual must read them to fail.
+    #[test]
+    #[should_panic(expected = "eigenpair 0: index 0:")]
+    fn eigenpairs_rejects_conjugated_complex_eigenvalues() {
+        let i = Complex::new(0.0, 1.0);
+        let (a, w, v) = rotation_fixture([-i, i]);
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }
 
     #[test]
     #[should_panic(expected = "eigenpair 0: index 0:")]
     fn eigenpairs_rejects_a_wrong_eigenvalue() {
-        let (a, w, v) = eigen_fixture([3.0, 5.0], TRUE_V);
+        let (a, w, v) = eigen_fixture([3.0, 5.0].map(|x| Complex::new(x, 0.0)), TRUE_V);
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }
 
     #[test]
     #[should_panic(expected = "a is not a matrix")]
     fn eigenpairs_rejects_a_vector() {
-        let (_, w, v) = eigen_fixture(TRUE_W, TRUE_V);
+        let (_, w, v) = eigen_fixture(mat22_spectrum(), TRUE_V);
         let a = Host::shared().dense(vec![1.0, 2.0], vec![2]);
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }
@@ -985,7 +1096,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "a is not square")]
     fn eigenpairs_rejects_a_non_square_matrix() {
-        let (_, w, v) = eigen_fixture(TRUE_W, TRUE_V);
+        let (_, w, v) = eigen_fixture(mat22_spectrum(), TRUE_V);
         let a = Host::shared().dense(vec![0.0; 6], vec![2, 3]);
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }
@@ -993,7 +1104,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "v does not match a's shape")]
     fn eigenpairs_rejects_a_mismatched_v() {
-        let (a, w, _) = eigen_fixture(TRUE_W, TRUE_V);
+        let (a, w, _) = eigen_fixture(mat22_spectrum(), TRUE_V);
         let v = Host::shared().dense(vec![Complex::new(1.0, 0.0); 3], vec![3, 1]);
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }
@@ -1001,7 +1112,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "w does not hold one eigenvalue per column")]
     fn eigenpairs_rejects_a_short_w() {
-        let (a, _, v) = eigen_fixture(TRUE_W, TRUE_V);
+        let (a, _, v) = eigen_fixture(mat22_spectrum(), TRUE_V);
         let w = Host::shared().dense(vec![Complex::new(2.0, 0.0)], vec![1]);
         assert_eigenpairs(&a, &w, &v, 1e-12);
     }
@@ -1030,6 +1141,50 @@ mod tests {
     #[should_panic(expected = "case: index 2:")]
     fn identity_rejects_an_off_diagonal_entry() {
         assert_identity("case", &[1.0, 0.0, 0.5, 1.0], 2, 1e-10);
+    }
+
+    /// Both eigenvalues of `a` lie within `atol` of `b[0]` alone, so only a
+    /// many-to-one pairing would cover them.
+    #[test]
+    #[should_panic(expected = "eigenvalue 1 (1+0i) of the first list has no partner")]
+    fn eigvals_close_rejects_a_repeated_eigenvalue_against_distinct_ones() {
+        let r = |re: f64| Complex::new(re, 0.0);
+        assert_eigvals_close(&[r(1.0), r(1.0)], &[r(1.0), r(2.0)], 1e-10);
+    }
+
+    /// Column-major `[1, 0, 0, 0, 1, 0]` is the `3 x 2` matrix with columns
+    /// `e1` and `e2`; read row-major it is the `2 x 3` matrix with rows `e1`
+    /// and `e2`.
+    #[test]
+    fn orthonormal_accepts_unit_vectors_in_either_layout() {
+        let q = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        assert_columns_orthonormal("case", &q, (3, 2), MemoryOrder::ColumnMajor, 1e-12);
+        assert_rows_orthonormal("case", &q, (2, 3), MemoryOrder::RowMajor, 1e-12);
+    }
+
+    /// `(1, i) / √2` has unit norm only under the conjugate inner product:
+    /// without conjugation its square would sum to `(1 + i²) / 2 = 0`.
+    #[test]
+    fn orthonormal_conjugates_complex_columns() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let q = [Complex::new(s, 0.0), Complex::new(0.0, s)];
+        assert_columns_orthonormal("case", &q, (2, 1), MemoryOrder::ColumnMajor, 1e-12);
+    }
+
+    /// Columns `e1` and `e1 + e2` have Gram matrix `[[1, 1], [1, 2]]`, off
+    /// the identity first at column-major index 1.
+    #[test]
+    #[should_panic(expected = "case: index 1:")]
+    fn orthonormal_rejects_non_orthogonal_columns() {
+        let q = [1.0, 0.0, 0.0, 1.0, 1.0, 0.0];
+        assert_columns_orthonormal("case", &q, (3, 2), MemoryOrder::ColumnMajor, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "case: 5 entries do not form a 3 x 2 matrix")]
+    fn orthonormal_rejects_a_wrong_size() {
+        let q = [1.0, 0.0, 0.0, 0.0, 1.0];
+        assert_columns_orthonormal("case", &q, (3, 2), MemoryOrder::ColumnMajor, 1e-12);
     }
 
     #[test]
