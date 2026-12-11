@@ -52,8 +52,14 @@ fn mat23() -> DenseTensor<f64> {
     tensor(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], vec![2, 3])
 }
 
+/// `[[4, 2], [1, 3]]` (the data is column-major), with eigenvalues 2 and 5.
 fn mat22() -> DenseTensor<f64> {
     tensor(vec![4.0, 1.0, 2.0, 3.0], vec![2, 2])
+}
+
+/// The eigenvalues of [`mat22`].
+fn mat22_spectrum() -> [ariadnetor_core::Complex<f64>; 2] {
+    [2.0, 5.0].map(|x| ariadnetor_core::Complex::new(x, 0.0))
 }
 
 #[test]
@@ -169,6 +175,7 @@ fn eig_routes_to_passed_backend() {
     assert!(total_recorded(&rec) > 0);
     let (hw, hv) = eig_with_backend(&host, &t, 1).unwrap();
     assert_eigvals_close(w.data().data(), hw.data().data(), TOL);
+    assert_eigvals_close(w.data().data(), &mat22_spectrum(), TOL);
     // Eigenvectors verified by residual, which needs no ordering.
     assert_eigenpairs(&t, &w, &v, TOL);
     assert_eigenpairs(&t, &hw, &hv, TOL);
@@ -183,6 +190,7 @@ fn eigvals_routes_to_passed_backend() {
     assert!(total_recorded(&rec) > 0);
     let hw = eigvals_with_backend(&host, &t, 1).unwrap();
     assert_eigvals_close(w.data().data(), hw.data().data(), TOL);
+    assert_eigvals_close(w.data().data(), &mat22_spectrum(), TOL);
 }
 
 #[test]

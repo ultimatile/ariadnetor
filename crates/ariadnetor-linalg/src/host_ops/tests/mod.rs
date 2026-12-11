@@ -42,8 +42,14 @@ fn mat23() -> DenseTensor<f64> {
     tensor(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], vec![2, 3])
 }
 
+/// `[[4, 2], [1, 3]]` (the data is column-major), with eigenvalues 2 and 5.
 fn mat22() -> DenseTensor<f64> {
     tensor(vec![4.0, 1.0, 2.0, 3.0], vec![2, 2])
+}
+
+/// The eigenvalues of [`mat22`].
+fn mat22_spectrum() -> [Complex<f64>; 2] {
+    [2.0, 5.0].map(|x| Complex::new(x, 0.0))
 }
 
 #[test]
@@ -117,6 +123,7 @@ fn eig_matches_twin() {
     // Order-insensitive eigenvalue comparison against the explicit path.
     let (rw, rv) = eig_with_backend(&host, &t, 1).unwrap();
     assert_eigvals_close(w.data().data(), rw.data().data(), TOL);
+    assert_eigvals_close(w.data().data(), &mat22_spectrum(), TOL);
     // Eigenvectors verified by residual, which needs no ordering.
     assert_eigenpairs(&t, &w, &v, TOL);
     assert_eigenpairs(&t, &rw, &rv, TOL);
@@ -129,6 +136,7 @@ fn eigvals_matches_twin() {
     let w = t.eigvals(1).unwrap();
     let rw = eigvals_with_backend(&host, &t, 1).unwrap();
     assert_eigvals_close(w.data().data(), rw.data().data(), TOL);
+    assert_eigvals_close(w.data().data(), &mat22_spectrum(), TOL);
 }
 
 #[test]
