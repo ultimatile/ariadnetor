@@ -708,8 +708,8 @@ fn contract_permuted_axes_rank2() {
     // Block (1,1): scalar 5*5=25 for both
     let s11 = standard.block_data(&BlockCoord(vec![1, 1])).unwrap();
     let p11 = permuted.block_data(&BlockCoord(vec![1, 1])).unwrap();
-    assert!((s11[0] - 25.0).abs() < 1e-10);
-    assert!((p11[0] - 25.0).abs() < 1e-10);
+    assert_close_in("standard block [1, 1]", s11, &[25.0], 1e-10);
+    assert_close_in("permuted block [1, 1]", p11, &[25.0], 1e-10);
 }
 
 mod policy_forwarding;
