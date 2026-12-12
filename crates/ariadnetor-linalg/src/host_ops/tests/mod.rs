@@ -21,27 +21,14 @@ use ariadnetor_tensor::{
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 
 use crate::test_util::{
-    assert_block_scalars_close, assert_block_sparse_close, assert_close, assert_eigenpairs,
-    assert_eigvals_close, assert_invalid_argument, assert_same_block_layout, chi_only, mat22,
-    mat22_spectrum,
+    assert_block_scalars_close, assert_block_sparse_close, assert_block_sparse_eq, assert_close,
+    assert_dense_close, assert_dense_eq, assert_eigenpairs, assert_eigvals_close,
+    assert_invalid_argument, chi_only, host_dense, mat22, mat22_spectrum, mat23, sym2,
 };
 use crate::*;
 
 /// Absolute tolerance of the closeness checks in this module.
 const TOL: f64 = 1e-10;
-
-fn tensor(data: Vec<f64>, shape: Vec<usize>) -> DenseTensor<f64> {
-    Host::shared().dense(data, shape)
-}
-
-fn sym2() -> DenseTensor<f64> {
-    // Symmetric, so eigh / expm_hermitian have a real spectrum.
-    tensor(vec![2.0, 1.0, 1.0, 2.0], vec![2, 2])
-}
-
-fn mat23() -> DenseTensor<f64> {
-    tensor(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], vec![2, 3])
-}
 
 #[test]
 fn svd_matches_twin() {
@@ -49,9 +36,9 @@ fn svd_matches_twin() {
     let t = mat23();
     let (u, s, vt) = t.svd(1).unwrap();
     let (ru, rs, rvt) = svd(&host, &t, 1).unwrap();
-    assert_close(u.data().data(), ru.data().data(), TOL);
-    assert_close(s.data().data(), rs.data().data(), TOL);
-    assert_close(vt.data().data(), rvt.data().data(), TOL);
+    assert_dense_close(&u, &ru, TOL);
+    assert_dense_close(&s, &rs, TOL);
+    assert_dense_close(&vt, &rvt, TOL);
 }
 
 #[test]
@@ -61,9 +48,9 @@ fn trunc_svd_matches_twin() {
     let params = chi_only(1);
     let (u, s, vt, err) = t.trunc_svd(1, &params).unwrap();
     let (ru, rs, rvt, rerr) = trunc_svd(&host, &t, 1, &params).unwrap();
-    assert_close(u.data().data(), ru.data().data(), TOL);
-    assert_close(s.data().data(), rs.data().data(), TOL);
-    assert_close(vt.data().data(), rvt.data().data(), TOL);
+    assert_dense_close(&u, &ru, TOL);
+    assert_dense_close(&s, &rs, TOL);
+    assert_dense_close(&vt, &rvt, TOL);
     assert_close(&[err], &[rerr], TOL);
 }
 
@@ -73,8 +60,8 @@ fn qr_matches_twin() {
     let t = mat23();
     let (q, r) = t.qr(1).unwrap();
     let (rq, rr) = qr(&host, &t, 1).unwrap();
-    assert_close(q.data().data(), rq.data().data(), TOL);
-    assert_close(r.data().data(), rr.data().data(), TOL);
+    assert_dense_close(&q, &rq, TOL);
+    assert_dense_close(&r, &rr, TOL);
 }
 
 #[test]
@@ -83,8 +70,8 @@ fn lq_matches_twin() {
     let t = mat23();
     let (l, q) = t.lq(1).unwrap();
     let (rl, rq) = lq(&host, &t, 1).unwrap();
-    assert_close(l.data().data(), rl.data().data(), TOL);
-    assert_close(q.data().data(), rq.data().data(), TOL);
+    assert_dense_close(&l, &rl, TOL);
+    assert_dense_close(&q, &rq, TOL);
 }
 
 #[test]
@@ -93,8 +80,8 @@ fn eigh_matches_twin() {
     let t = sym2();
     let (w, v) = t.eigh(1).unwrap();
     let (rw, rv) = eigh_with_backend(&host, &t, 1).unwrap();
-    assert_close(w.data().data(), rw.data().data(), TOL);
-    assert_close(v.data().data(), rv.data().data(), TOL);
+    assert_dense_close(&w, &rw, TOL);
+    assert_dense_close(&v, &rv, TOL);
 }
 
 #[test]
@@ -103,7 +90,7 @@ fn eigvalsh_matches_twin() {
     let t = sym2();
     let w = t.eigvalsh(1).unwrap();
     let rw = eigvalsh_with_backend(&host, &t, 1).unwrap();
-    assert_close(w.data().data(), rw.data().data(), TOL);
+    assert_dense_close(&w, &rw, TOL);
 }
 
 #[test]
@@ -141,7 +128,7 @@ fn contract_matches_twin() {
     let rhs = mat22();
     let out = lhs.contract(&rhs, "ab,bc->ac").unwrap();
     let r = contract(&host, &lhs, &rhs, "ab,bc->ac").unwrap();
-    assert_close(out.data().data(), r.data().data(), TOL);
+    assert_dense_close(&out, &r, TOL);
 }
 
 #[test]
@@ -150,7 +137,7 @@ fn permute_matches_twin() {
     let t = mat23();
     let out = t.permute(&[1, 0]).unwrap();
     let r = permute_with_backend(&host, &t, &[1, 0]).unwrap();
-    assert_eq!(out.data().data(), r.data().data());
+    assert_dense_eq(&out, &r);
 }
 
 #[test]
@@ -159,16 +146,16 @@ fn trace_matches_twin() {
     let t = mat22();
     let out = t.trace(&[(0, 1)]).unwrap();
     let r = trace_with_backend(&host, &t, &[(0, 1)]).unwrap();
-    assert_eq!(out.data().data(), r.data().data());
+    assert_dense_eq(&out, &r);
 }
 
 #[test]
 fn diag_matches_twin() {
     let host = NativeBackend::new();
-    let t = tensor(vec![1.0, 2.0, 3.0], vec![3]);
+    let t = host_dense(vec![1.0, 2.0, 3.0], vec![3]);
     let out = t.diag().unwrap();
     let r = diag_with_backend(&host, &t).unwrap();
-    assert_eq!(out.data().data(), r.data().data());
+    assert_dense_eq(&out, &r);
 }
 
 #[test]
@@ -178,7 +165,7 @@ fn diagonal_scale_matches_twin() {
     let weights = [10.0, 20.0];
     let out = t.diagonal_scale(&weights, 0).unwrap();
     let r = diagonal_scale(&host, &t, &weights, 0).unwrap();
-    assert_eq!(out.data().data(), r.data().data());
+    assert_dense_eq(&out, &r);
 }
 
 #[test]
@@ -188,7 +175,7 @@ fn solve_matches_twin() {
     let rhs = mat22();
     let out = a.solve(&rhs, 1).unwrap();
     let r = solve_with_backend(&host, &a, &rhs, 1).unwrap();
-    assert_close(out.data().data(), r.data().data(), TOL);
+    assert_dense_close(&out, &r, TOL);
 }
 
 #[test]
@@ -197,7 +184,7 @@ fn inverse_matches_twin() {
     let t = mat22();
     let out = t.inverse(1).unwrap();
     let r = inverse_with_backend(&host, &t, 1).unwrap();
-    assert_close(out.data().data(), r.data().data(), TOL);
+    assert_dense_close(&out, &r, TOL);
 }
 
 #[test]
@@ -208,7 +195,7 @@ fn expm_matches_twin() {
     let t = mat22();
     let out = t.expm(1).unwrap();
     let r = expm_with_backend(&host, &t, 1).unwrap();
-    assert_close(out.data().data(), r.data().data(), TOL);
+    assert_dense_close(&out, &r, TOL);
 }
 
 #[test]
@@ -217,7 +204,7 @@ fn expm_hermitian_matches_twin() {
     let t = sym2();
     let out = t.expm_hermitian(1).unwrap();
     let r = expm_hermitian_with_backend(&host, &t, 1).unwrap();
-    assert_close(out.data().data(), r.data().data(), TOL);
+    assert_dense_close(&out, &r, TOL);
 }
 
 #[test]
@@ -256,7 +243,7 @@ fn expm_antihermitian_matches_twin() {
         Host::shared().dense(vec![z(0.0), z(1.0), z(-1.0), z(0.0)], vec![2, 2]);
     let out = t.expm_antihermitian(1).unwrap();
     let r = expm_antihermitian_with_backend(&host, &t, 1).unwrap();
-    assert_close(out.data().data(), r.data().data(), TOL);
+    assert_dense_close(&out, &r, TOL);
 }
 
 // --- Block-sparse surface ---------------------------------------------------
@@ -280,18 +267,6 @@ fn rank2_data(order: MemoryOrder) -> BlockSparseTensorData<f64, U1Sector> {
 /// Rank-2 tensor laid out in the shared Host's preferred order.
 fn rank2() -> BlockSparseTensor<f64, U1Sector> {
     BlockSparseTensor::from_data(rank2_data(NativeBackend::new().preferred_order()))
-}
-
-/// Compare two block-sparse tensors' layout and data block by block,
-/// exactly.
-fn bsp_eq(a: &BlockSparseTensor<f64, U1Sector>, b: &BlockSparseTensor<f64, U1Sector>) {
-    let (da, db) = (a.data(), b.data());
-    assert_same_block_layout(da, db);
-    for meta in da.block_metas() {
-        let xa = da.block_data(&meta.coord).unwrap();
-        let xb = db.block_data(&meta.coord).unwrap();
-        assert_eq!(xa, xb, "block {:?} mismatch", meta.coord);
-    }
 }
 
 #[test]
@@ -359,10 +334,8 @@ fn bsp_permute_matches_twin() {
     let host = NativeBackend::new();
     let t = rank2();
     let out = t.permute(&[1, 0]).unwrap();
-    bsp_eq(
-        &out,
-        &permute_block_sparse_with_backend(&host, &t, &[1, 0]).unwrap(),
-    );
+    let r = permute_block_sparse_with_backend(&host, &t, &[1, 0]).unwrap();
+    assert_block_sparse_eq(out.data(), r.data());
 }
 
 #[test]
@@ -370,10 +343,8 @@ fn bsp_fuse_legs_matches_twin() {
     let host = NativeBackend::new();
     let t = rank2();
     let out = t.fuse_legs(0, 2, Direction::Out).unwrap();
-    bsp_eq(
-        &out,
-        &fuse_legs_block_sparse_with_backend(&host, &t, 0, 2, Direction::Out).unwrap(),
-    );
+    let r = fuse_legs_block_sparse_with_backend(&host, &t, 0, 2, Direction::Out).unwrap();
+    assert_block_sparse_eq(out.data(), r.data());
 }
 
 #[test]
@@ -384,7 +355,8 @@ fn bsp_diagonal_scale_matches_twin() {
     // on axis 0 from an SVD of `t`.
     let (_u, sv, vt) = t.svd(1).unwrap();
     let out = vt.diagonal_scale(&sv, 0).unwrap();
-    bsp_eq(&out, &diagonal_scale(&host, &vt, &sv, 0).unwrap());
+    let r = diagonal_scale(&host, &vt, &sv, 0).unwrap();
+    assert_block_sparse_eq(out.data(), r.data());
 }
 
 #[test]

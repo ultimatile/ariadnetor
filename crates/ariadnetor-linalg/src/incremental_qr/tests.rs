@@ -129,7 +129,7 @@ fn assert_spans<T: Scalar>(q: &DenseTensor<T>, y: &DenseTensor<T>, msg: &str) {
 /// Multi-append equivalence against one full QR of the stacked blocks:
 /// orthonormal Q spanning the stack, matching `|diag R|`, and inverse row
 /// norms matching a direct inversion of the full triangular factor.
-fn check_append_equals_full_qr<T: Scalar>() {
+fn check_append_equals_full_qr<T: Scalar<Real = f64>>() {
     let backend = Host::shared();
     let backend = backend.as_ref();
     let blocks = [
@@ -171,7 +171,7 @@ fn check_append_equals_full_qr<T: Scalar>() {
         let mut want = T::Real::zero();
         for j in 0..9 {
             let x = g_full.get([i, j]).abs();
-            want = want + x * x;
+            want += x * x;
         }
         let want = want.sqrt();
         assert!(

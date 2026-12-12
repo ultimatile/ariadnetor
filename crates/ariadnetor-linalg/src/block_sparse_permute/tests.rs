@@ -6,7 +6,7 @@ use ariadnetor_tensor::{
 };
 
 use super::permute_block_sparse_dense;
-use crate::test_util::assert_block_sparse_close;
+use crate::test_util::{assert_block_sparse_close, assert_block_sparse_eq};
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -53,12 +53,7 @@ fn sample_u1_rank3() -> BlockSparseTensorData<f64, U1Sector> {
 fn identity_permutation_is_clone() {
     let bs = sample_u1_rank3();
     let result = permute_block_sparse_dense(&backend(), &bs, &[0, 1, 2]).unwrap();
-    assert_eq!(result.shape(), bs.shape());
-    for meta in bs.block_metas() {
-        let orig = bs.block_data(&meta.coord).unwrap();
-        let perm = result.block_data(&meta.coord).unwrap();
-        assert_eq!(orig, perm);
-    }
+    assert_block_sparse_eq(&result, &bs);
 }
 
 // ---------------------------------------------------------------------------
@@ -91,11 +86,7 @@ fn transpose_rank2() {
     // Verify via double transpose (roundtrip), since the exact layout
     // depends on the backend's preferred memory order.
     let double = permute_block_sparse_dense(&backend(), &result, &[1, 0]).unwrap();
-    for meta in bs.block_metas() {
-        let orig = bs.block_data(&meta.coord).unwrap();
-        let roundtrip = double.block_data(&meta.coord).unwrap();
-        assert_eq!(orig, roundtrip, "double transpose should be identity");
-    }
+    assert_block_sparse_eq(&double, &bs);
 }
 
 // ---------------------------------------------------------------------------
@@ -222,10 +213,5 @@ fn permute_z2_rank2() {
 
     let transposed = permute_block_sparse_dense(&backend(), &bs, &[1, 0]).unwrap();
     let double = permute_block_sparse_dense(&backend(), &transposed, &[1, 0]).unwrap();
-
-    for meta in bs.block_metas() {
-        let orig = bs.block_data(&meta.coord).unwrap();
-        let roundtrip = double.block_data(&meta.coord).unwrap();
-        assert_eq!(orig, roundtrip);
-    }
+    assert_block_sparse_eq(&double, &bs);
 }

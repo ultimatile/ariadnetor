@@ -11,6 +11,7 @@ use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
 use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction, U1Sector};
 
 use super::trace_block_sparse_dense;
+use crate::test_util::assert_block_sparse_eq;
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -123,13 +124,7 @@ fn partial_trace_rank4_folds_sectors_into_one_block() {
 fn empty_pairs_is_clone() {
     let bs = sample_rank2();
     let result = trace_block_sparse_dense(&backend(), &bs, &[]).unwrap();
-    assert_eq!(result.shape(), bs.shape());
-    for meta in bs.block_metas() {
-        assert_eq!(
-            result.block_data(&meta.coord).unwrap(),
-            bs.block_data(&meta.coord).unwrap()
-        );
-    }
+    assert_block_sparse_eq(&result, &bs);
 }
 
 // ---------------------------------------------------------------------------

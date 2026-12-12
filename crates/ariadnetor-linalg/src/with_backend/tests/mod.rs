@@ -17,8 +17,8 @@ use ariadnetor_tensor::DenseTensor;
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 
 use crate::test_util::{
-    PolicyQuery, RecordingBackend, assert_close, assert_eigenpairs, assert_eigvals_close, chi_only,
-    mat22, mat22_spectrum, ramp,
+    PolicyQuery, RecordingBackend, assert_close, assert_dense_close, assert_eigenpairs,
+    assert_eigvals_close, chi_only, host_dense, mat22, mat22_spectrum, mat23, ramp, sym2,
 };
 use crate::*;
 
@@ -39,19 +39,6 @@ fn total_recorded(b: &RecordingBackend) -> usize {
         + b.transpose_policies.lock().unwrap().len()
 }
 
-fn tensor(data: Vec<f64>, shape: Vec<usize>) -> DenseTensor<f64> {
-    Host::shared().dense(data, shape)
-}
-
-fn sym2() -> DenseTensor<f64> {
-    // Symmetric, so eigh / expm_hermitian have a real spectrum.
-    tensor(vec![2.0, 1.0, 1.0, 2.0], vec![2, 2])
-}
-
-fn mat23() -> DenseTensor<f64> {
-    tensor(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0], vec![2, 3])
-}
-
 #[test]
 fn svd_routes_to_passed_backend() {
     let rec = RecordingBackend::new();
@@ -63,9 +50,9 @@ fn svd_routes_to_passed_backend() {
         "passed backend must run the kernel"
     );
     let (hu, hs, hvt) = svd(&host, &t, 1).unwrap();
-    assert_close(u.data().data(), hu.data().data(), TOL);
-    assert_close(s.data().data(), hs.data().data(), TOL);
-    assert_close(vt.data().data(), hvt.data().data(), TOL);
+    assert_dense_close(&u, &hu, TOL);
+    assert_dense_close(&s, &hs, TOL);
+    assert_dense_close(&vt, &hvt, TOL);
 }
 
 #[test]
@@ -77,9 +64,9 @@ fn trunc_svd_routes_to_passed_backend() {
     let (u, s, vt, err) = trunc_svd(&rec, &t, 1, &params).unwrap();
     assert!(total_recorded(&rec) > 0);
     let (hu, hs, hvt, herr) = trunc_svd(&host, &t, 1, &params).unwrap();
-    assert_close(u.data().data(), hu.data().data(), TOL);
-    assert_close(s.data().data(), hs.data().data(), TOL);
-    assert_close(vt.data().data(), hvt.data().data(), TOL);
+    assert_dense_close(&u, &hu, TOL);
+    assert_dense_close(&s, &hs, TOL);
+    assert_dense_close(&vt, &hvt, TOL);
     assert_close(&[err], &[herr], TOL);
 }
 
@@ -91,8 +78,8 @@ fn qr_routes_to_passed_backend() {
     let (q, r) = qr(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let (hq, hr) = qr(&host, &t, 1).unwrap();
-    assert_close(q.data().data(), hq.data().data(), TOL);
-    assert_close(r.data().data(), hr.data().data(), TOL);
+    assert_dense_close(&q, &hq, TOL);
+    assert_dense_close(&r, &hr, TOL);
 }
 
 #[test]
@@ -103,8 +90,8 @@ fn lq_routes_to_passed_backend() {
     let (l, q) = lq(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let (hl, hq) = lq(&host, &t, 1).unwrap();
-    assert_close(l.data().data(), hl.data().data(), TOL);
-    assert_close(q.data().data(), hq.data().data(), TOL);
+    assert_dense_close(&l, &hl, TOL);
+    assert_dense_close(&q, &hq, TOL);
 }
 
 #[test]
@@ -115,8 +102,8 @@ fn eigh_routes_to_passed_backend() {
     let (w, v) = eigh_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let (hw, hv) = eigh_with_backend(&host, &t, 1).unwrap();
-    assert_close(w.data().data(), hw.data().data(), TOL);
-    assert_close(v.data().data(), hv.data().data(), TOL);
+    assert_dense_close(&w, &hw, TOL);
+    assert_dense_close(&v, &hv, TOL);
 }
 
 #[test]
@@ -128,8 +115,8 @@ fn tridiag_eigh_routes_to_passed_backend() {
     let (w, v) = tridiag_eigh_with_backend(&rec, &d, &e).unwrap();
     assert_eq!(rec.tridiag_eigh_policies.lock().unwrap().len(), 1);
     let (hw, hv) = tridiag_eigh_with_backend(&host, &d, &e).unwrap();
-    assert_close(w.data().data(), hw.data().data(), TOL);
-    assert_close(v.data().data(), hv.data().data(), TOL);
+    assert_dense_close(&w, &hw, TOL);
+    assert_dense_close(&v, &hv, TOL);
 }
 
 #[test]
@@ -149,11 +136,8 @@ fn eigvalsh_routes_to_passed_backend() {
     let t = sym2();
     let w = eigvalsh_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
-    assert_close(
-        w.data().data(),
-        eigvalsh_with_backend(&host, &t, 1).unwrap().data().data(),
-        TOL,
-    );
+    let hw = eigvalsh_with_backend(&host, &t, 1).unwrap();
+    assert_dense_close(&w, &hw, TOL);
 }
 
 #[test]
@@ -196,7 +180,7 @@ fn contract_routes_to_passed_backend() {
     let out = contract(&rec, &lhs, &rhs, "ab,bc->ac").unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = contract(&host, &lhs, &rhs, "ab,bc->ac").unwrap();
-    assert_close(out.data().data(), hout.data().data(), TOL);
+    assert_dense_close(&out, &hout, TOL);
 }
 
 #[test]
@@ -208,7 +192,7 @@ fn einsum_routes_to_passed_backend() {
     let out = einsum_with_backend(&rec, &[&lhs, &rhs], "ab,bc->ac").unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = einsum_with_backend(&host, &[&lhs, &rhs], "ab,bc->ac").unwrap();
-    assert_close(out.data().data(), hout.data().data(), TOL);
+    assert_dense_close(&out, &hout, TOL);
 }
 
 #[test]
@@ -219,7 +203,7 @@ fn permute_routes_to_passed_backend() {
     let out = permute_with_backend(&rec, &t, &[1, 0]).unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = permute_with_backend(&host, &t, &[1, 0]).unwrap();
-    assert_close(out.data().data(), hout.data().data(), TOL);
+    assert_dense_close(&out, &hout, TOL);
 }
 
 /// An invalid `perm` must surface as `LinalgError::InvalidArgument` rather than
@@ -271,7 +255,7 @@ fn solve_routes_to_passed_backend() {
     let out = solve_with_backend(&rec, &a, &b, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = solve_with_backend(&host, &a, &b, 1).unwrap();
-    assert_close(out.data().data(), hout.data().data(), TOL);
+    assert_dense_close(&out, &hout, TOL);
 }
 
 #[test]
@@ -282,7 +266,7 @@ fn inverse_routes_to_passed_backend() {
     let out = inverse_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = inverse_with_backend(&host, &t, 1).unwrap();
-    assert_close(out.data().data(), hout.data().data(), TOL);
+    assert_dense_close(&out, &hout, TOL);
 }
 
 #[test]
@@ -293,7 +277,7 @@ fn expm_hermitian_routes_to_passed_backend() {
     let out = expm_hermitian_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = expm_hermitian_with_backend(&host, &t, 1).unwrap();
-    assert_close(out.data().data(), hout.data().data(), TOL);
+    assert_dense_close(&out, &hout, TOL);
 }
 
 #[test]
@@ -309,7 +293,7 @@ fn expm_antihermitian_routes_to_passed_backend() {
     let out = expm_antihermitian_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = expm_antihermitian_with_backend(&host, &t, 1).unwrap();
-    assert_close(out.data().data(), hout.data().data(), TOL);
+    assert_dense_close(&out, &hout, TOL);
 }
 
 #[test]
@@ -320,7 +304,7 @@ fn expm_routes_to_passed_backend() {
     let out = expm_with_backend(&rec, &t, 1).unwrap();
     assert!(total_recorded(&rec) > 0);
     let hout = expm_with_backend(&host, &t, 1).unwrap();
-    assert_close(out.data().data(), hout.data().data(), TOL);
+    assert_dense_close(&out, &hout, TOL);
 }
 
 // --- Allocation-only ops: the backend drives no observable kernel, so only
@@ -333,17 +317,17 @@ fn trace_matches_host() {
     let t = mat22();
     let out = trace_with_backend(&rec, &t, &[(0, 1)]).unwrap();
     let hout = trace_with_backend(&host, &t, &[(0, 1)]).unwrap();
-    assert_close(out.data().data(), hout.data().data(), TOL);
+    assert_dense_close(&out, &hout, TOL);
 }
 
 #[test]
 fn diag_matches_host() {
     let rec = RecordingBackend::new();
     let host = NativeBackend::new();
-    let t = tensor(vec![1.0, 2.0, 3.0], vec![3]);
+    let t = host_dense(vec![1.0, 2.0, 3.0], vec![3]);
     let out = diag_with_backend(&rec, &t).unwrap();
     let hout = diag_with_backend(&host, &t).unwrap();
-    assert_close(out.data().data(), hout.data().data(), TOL);
+    assert_dense_close(&out, &hout, TOL);
 }
 
 #[test]
@@ -354,7 +338,7 @@ fn diagonal_scale_matches_host() {
     let weights = [10.0, 20.0];
     let out = diagonal_scale(&rec, &t, &weights, 0).unwrap();
     let hout = diagonal_scale(&host, &t, &weights, 0).unwrap();
-    assert_close(out.data().data(), hout.data().data(), TOL);
+    assert_dense_close(&out, &hout, TOL);
 }
 
 /// Dense counterpart of the block-sparse `expert::*` policy-forwarding tests:
@@ -389,7 +373,7 @@ fn sym4_rank3() -> DenseTensor<f64> {
             }
         })
         .collect();
-    tensor(data, vec![2, 2, 4])
+    host_dense(data, vec![2, 2, 4])
 }
 
 #[test]
