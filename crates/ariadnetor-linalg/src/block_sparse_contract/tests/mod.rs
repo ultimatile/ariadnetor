@@ -179,10 +179,7 @@ fn rank2_single_block_matmul() {
     let d = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
     // [[1,2],[3,4]] × [[5,6],[7,8]] = [[19,22],[43,50]]
     let expected = to_order(&[19.0, 22.0, 43.0, 50.0], &[2, 2]);
-    assert!((d[0] - expected[0]).abs() < 1e-10);
-    assert!((d[1] - expected[1]).abs() < 1e-10);
-    assert!((d[2] - expected[2]).abs() < 1e-10);
-    assert!((d[3] - expected[3]).abs() < 1e-10);
+    assert_close_in("block [0, 0]", d, &expected, 1e-10);
 }
 
 #[test]
@@ -217,13 +214,10 @@ fn rank2_multi_block_matmul() {
     // Block (0,0): [[1,2],[3,4]]×[[6,7],[8,9]] = [[22,25],[50,57]]
     let e00 = to_order(&[22.0, 25.0, 50.0, 57.0], &[2, 2]);
     let d00 = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    assert!((d00[0] - e00[0]).abs() < 1e-10);
-    assert!((d00[1] - e00[1]).abs() < 1e-10);
-    assert!((d00[2] - e00[2]).abs() < 1e-10);
-    assert!((d00[3] - e00[3]).abs() < 1e-10);
+    assert_close_in("block [0, 0]", d00, &e00, 1e-10);
     // Block (1,1): [5]×[10] = [50]
     let d11 = out.block_data(&BlockCoord(vec![1, 1])).unwrap();
-    assert!((d11[0] - 50.0).abs() < 1e-10);
+    assert_close_in("block [1, 1]", d11, &[50.0], 1e-10);
 }
 
 #[test]
@@ -398,10 +392,7 @@ fn accumulation_multiple_pairs_to_same_block() {
     // C = [[1],[2]]×[[3,4]] + [[5],[6]]×[[7,8]]
     //   = [[3,4],[6,8]] + [[35,40],[42,48]] = [[38,44],[48,56]]
     let expected = to_order(&[38.0, 44.0, 48.0, 56.0], &[2, 2]);
-    assert!((d[0] - expected[0]).abs() < 1e-10);
-    assert!((d[1] - expected[1]).abs() < 1e-10);
-    assert!((d[2] - expected[2]).abs() < 1e-10);
-    assert!((d[3] - expected[3]).abs() < 1e-10);
+    assert_close_in("block [0, 0]", d, &expected, 1e-10);
 }
 
 // ---------------------------------------------------------------------------
@@ -584,8 +575,7 @@ fn contraction_rank2_with_rank1() {
     assert_eq!(out.rank(), 1);
     let d = out.block_data(&BlockCoord(vec![0])).unwrap();
     // [[1,2,3],[4,5,6]] × [1,0,1] = [1+0+3, 4+0+6] = [4, 10]
-    assert!((d[0] - 4.0).abs() < 1e-10);
-    assert!((d[1] - 10.0).abs() < 1e-10);
+    assert_close_in("block [0]", d, &[4.0, 10.0], 1e-10);
 }
 
 #[test]
@@ -665,7 +655,7 @@ fn z2_rank2_matmul() {
     assert_close(d00, &e00, 1e-10);
     // (1,1): [5]×[3] = [15]
     let d11 = out.block_data(&BlockCoord(vec![1, 1])).unwrap();
-    assert!((d11[0] - 15.0).abs() < 1e-10);
+    assert_close_in("block [1, 1]", d11, &[15.0], 1e-10);
 }
 
 // ---------------------------------------------------------------------------

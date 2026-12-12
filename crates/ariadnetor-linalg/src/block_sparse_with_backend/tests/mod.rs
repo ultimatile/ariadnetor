@@ -22,8 +22,9 @@ use ariadnetor_tensor::{
 };
 
 use crate::test_util::{
-    RecordingBackend, assert_block_scalars_close, assert_block_sparse_close, assert_close,
-    assert_invalid_argument, chi_only,
+    RecordingBackend, assert_block_eigvals_close, assert_block_scalars_close,
+    assert_block_sparse_close, assert_block_sparse_eigenpairs, assert_close,
+    assert_invalid_argument, assert_same_block_layout, chi_only,
 };
 use crate::*;
 
@@ -189,8 +190,13 @@ fn eig_routes_to_passed_backend() {
     // The auto path pins per-sector Sequential.
     assert!(policies.iter().all(|p| matches!(p, ExecPolicy::Sequential)));
     let (hw, hv) = eig_block_sparse_with_backend(&host, &t, 1).unwrap();
-    assert_block_scalars_close(&w, &hw, TOL);
-    assert_block_sparse_close(v.data(), hv.data(), TOL);
+    // eig promises no eigenvalue order within a sector, so the eigenvalues
+    // are compared order-free and each side's eigenvectors are checked by
+    // residual against the input rather than against each other.
+    assert_block_eigvals_close(&w, &hw, TOL);
+    assert_same_block_layout(v.data(), hv.data());
+    assert_block_sparse_eigenpairs(t.data(), &w, v.data(), TOL);
+    assert_block_sparse_eigenpairs(t.data(), &hw, hv.data(), TOL);
 }
 
 #[test]
@@ -199,7 +205,7 @@ fn eigvals_matches_eig() {
     let t = rank2();
     let (w, _v) = eig_block_sparse_with_backend(&host, &t, 1).unwrap();
     let w_only = eigvals_block_sparse_with_backend(&host, &t, 1).unwrap();
-    assert_block_scalars_close(&w, &w_only, TOL);
+    assert_block_eigvals_close(&w, &w_only, TOL);
 }
 
 #[test]
@@ -208,8 +214,10 @@ fn eig_host_method_matches_with_backend() {
     let t = rank2();
     let (w_backend, v_backend) = eig_block_sparse_with_backend(&host, &t, 1).unwrap();
     let (w_method, v_method) = t.eig(1).unwrap();
-    assert_block_scalars_close(&w_method, &w_backend, TOL);
-    assert_block_sparse_close(v_method.data(), v_backend.data(), TOL);
+    assert_block_eigvals_close(&w_method, &w_backend, TOL);
+    assert_same_block_layout(v_method.data(), v_backend.data());
+    assert_block_sparse_eigenpairs(t.data(), &w_method, v_method.data(), TOL);
+    assert_block_sparse_eigenpairs(t.data(), &w_backend, v_backend.data(), TOL);
 }
 
 /// Complex anti-Hermitian rank-2 tensor in the recording backend's order: each

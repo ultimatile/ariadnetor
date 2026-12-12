@@ -10,7 +10,9 @@ use crate::block_sparse_contract::contract_block_sparse_with_policy_dense;
 use crate::block_sparse_decomp::{
     BlockScalars, svd_block_sparse_with_policy_dense, trunc_svd_block_sparse_with_policy_dense,
 };
-use crate::test_util::{assert_block_sparse_close, assert_close, chi_only};
+use crate::test_util::{
+    assert_block_scalars_close, assert_block_sparse_close, assert_close, chi_only,
+};
 
 use super::diagonal_scale_block_sparse_dense;
 
@@ -232,14 +234,13 @@ fn bsv_map_basic() {
         ],
     };
     let sqrt_bsv = bsv.map(|v| v.sqrt());
-    assert_eq!(sqrt_bsv.values.len(), 2);
-    assert_eq!(sqrt_bsv.values[0].0, U1Sector(0));
-    assert!((sqrt_bsv.values[0].1[0] - 2.0).abs() < 1e-14);
-    assert!((sqrt_bsv.values[0].1[1] - 1.0).abs() < 1e-14);
-    assert_eq!(sqrt_bsv.values[1].0, U1Sector(1));
-    assert!((sqrt_bsv.values[1].1[0] - 3.0).abs() < 1e-14);
-    assert!((sqrt_bsv.values[1].1[1] - 4.0).abs() < 1e-14);
-    assert!((sqrt_bsv.values[1].1[2] - 5.0).abs() < 1e-14);
+    let expected = BlockScalars {
+        values: vec![
+            (U1Sector(0), vec![2.0, 1.0]),
+            (U1Sector(1), vec![3.0, 4.0, 5.0]),
+        ],
+    };
+    assert_block_scalars_close(&sqrt_bsv, &expected, 1e-14);
 }
 
 #[test]

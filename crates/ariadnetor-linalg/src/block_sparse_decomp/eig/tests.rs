@@ -2,17 +2,15 @@ use ariadnetor_core::Complex;
 use ariadnetor_core::Scalar;
 use ariadnetor_core::backend::{ComputeBackend, ExecPolicy, MemoryOrder};
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::flat_index;
 use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
 use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction, Sector, U1Sector};
-use num_traits::Zero;
 
 use super::eig_block_sparse_with_policy_dense;
 use crate::block_sparse_decomp::BlockScalars;
 use crate::block_sparse_decomp::fused_sector::{
     assemble_sector_matrix, compute_fused_sector_groups,
 };
-use crate::test_util::{assert_close, assert_invalid_argument, fill_block};
+use crate::test_util::{assert_eigenpairs_in, assert_invalid_argument, fill_block};
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -36,11 +34,11 @@ fn run<T: Scalar, S: Sector>(
     eig_block_sparse_with_policy_dense(&backend(), tensor, nrow, ExecPolicy::Sequential)
 }
 
-/// Per-sector eigenpair check: `A_q V_q ≈ V_q diag(w_q)`, i.e. each column is a
-/// right eigenvector. This holds for the raw eigenpairs regardless of
-/// diagonalizability (no `V⁻¹`), so it covers defective and repeated-spectrum
-/// blocks too. The original block (type `T`) is widened to `T::Complex` to
-/// multiply against the complex eigenvectors.
+/// Per-sector eigenpair check: each column of `V_q` is a nonzero right
+/// eigenvector, `A_q V_q ≈ V_q diag(w_q)`, by [`assert_eigenpairs_in`], a
+/// failure naming the sector. This holds for the raw eigenpairs regardless
+/// of diagonalizability (no `V⁻¹`), so it covers defective and
+/// repeated-spectrum blocks too.
 fn verify_reconstruction<T, S: Sector>(
     tensor: &BlockSparseTensorData<T, S>,
     w: &BlockScalars<T::Complex, S>,
@@ -67,21 +65,15 @@ fn verify_reconstruction<T, S: Sector>(
             .unwrap();
         let v_g = v_groups.iter().find(|g| g.sector == group.sector).unwrap();
         let v_mat = assemble_sector_matrix(v, v_g, order);
-        let n = group.n;
-        let mut lhs = vec![T::Complex::zero(); n * n];
-        let mut rhs = vec![T::Complex::zero(); n * n];
-        for i in 0..n {
-            for k in 0..n {
-                lhs[flat_index(&[i, k], &[n, n], order)] =
-                    (0..n).fold(T::Complex::zero(), |acc, j| {
-                        acc + original[flat_index(&[i, j], &[n, n], order)].into_complex()
-                            * v_mat[flat_index(&[j, k], &[n, n], order)]
-                    });
-                rhs[flat_index(&[i, k], &[n, n], order)] =
-                    v_mat[flat_index(&[i, k], &[n, n], order)] * w_q[k];
-            }
-        }
-        assert_close(&lhs, &rhs, 1e-10);
+        assert_eigenpairs_in(
+            &format!("sector {:?}", group.sector),
+            &original,
+            w_q,
+            &v_mat,
+            group.n,
+            order,
+            1e-10,
+        );
     }
 }
 
