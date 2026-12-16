@@ -7,31 +7,11 @@ use num_traits::{Float, One, ToPrimitive, Zero};
 use rand::SeedableRng;
 use rand::rngs::{StdRng, SysRng};
 
-use super::lanczos_kernels::{
-    inner, random_unit_vector, solve_tridiagonal_smallest, sub_complex_axpy, sub_real_axpy,
-    sub_two_real_axpy,
+use super::LinearOp;
+use super::kernels::{
+    apply_checked, inner, random_unit_vector, solve_tridiagonal_smallest, sub_complex_axpy,
+    sub_real_axpy, sub_two_real_axpy,
 };
-
-/// A Hermitian linear operator on a flat vector of length `dim`.
-///
-/// The Lanczos solver only ever needs to apply the operator to a
-/// vector — it never inspects matrix elements directly. Closures of
-/// type `Fn(&DenseTensor<T>) -> DenseTensor<T>` automatically
-/// implement this trait via the blanket impl.
-pub trait LinearOp<T: Scalar> {
-    /// Apply the operator to `v`, returning `H · v`.
-    fn apply(&self, v: &DenseTensor<T>) -> DenseTensor<T>;
-}
-
-impl<T, F> LinearOp<T> for F
-where
-    T: Scalar,
-    F: Fn(&DenseTensor<T>) -> DenseTensor<T>,
-{
-    fn apply(&self, v: &DenseTensor<T>) -> DenseTensor<T> {
-        self(v)
-    }
-}
 
 /// Parameters controlling the Lanczos iteration.
 #[derive(Debug, Clone)]
@@ -211,21 +191,9 @@ where
     for j in 0..max_iter {
         iters = j + 1;
         let v_j = basis[j].clone();
-        let w_raw = op.apply(&v_j);
-        assert_eq!(
-            w_raw.shape(),
-            &[dim],
-            "LinearOp::apply must return a rank-1 tensor of shape [dim]",
-        );
-        // Operators are not required to declare an output `order()`
-        // matching the Lanczos basis. Normalize against `v_j.order()`
-        // so the recurrence and the eventual `linear_combine(&basis_refs, ...)`
-        // see a uniform-order vector set; for 1D data this is metadata-only.
-        let mut w = if w_raw.order() == v_j.order() {
-            w_raw
-        } else {
-            w_raw.reordered(v_j.order())
-        };
+        // In `v_j`'s order, so the recurrence and the eventual
+        // `linear_combine(&basis_refs, ...)` see a uniform-order vector set.
+        let mut w = apply_checked(op, &v_j);
 
         // alpha_j = Re<v_j, H v_j>; the imaginary part is zero up to
         // numerical noise for a Hermitian operator.
@@ -317,20 +285,7 @@ where
     psi.normalize();
 
     // True residual: ||H psi - lambda psi||.
-    let h_psi_raw = op.apply(&psi);
-    assert_eq!(
-        h_psi_raw.shape(),
-        &[dim],
-        "LinearOp::apply must return a rank-1 tensor of shape [dim]",
-    );
-    // Same rationale as the recurrence loop above: align `op.apply`'s
-    // declared order with `psi.order()` so `linear_combine` does not
-    // reject mixed-order inputs.
-    let h_psi = if h_psi_raw.order() == psi.order() {
-        h_psi_raw
-    } else {
-        h_psi_raw.reordered(psi.order())
-    };
+    let h_psi = apply_checked(op, &psi);
     let lambda_t = T::from_real_imag(converged_lambda, T::Real::zero());
     let neg_lambda = lambda_t.scale_real(-T::Real::one());
     let residual_vec =

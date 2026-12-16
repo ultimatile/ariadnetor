@@ -1,4 +1,5 @@
 //! Tensor-network algorithms: DMRG with the Krylov solvers it relies on,
+//! the conjugate-gradient solver dynamical DMRG's correction vector needs,
 //! and TEBD time evolution.
 //!
 //! Builds on [`ariadnetor_tensor`] for tensor operations and [`ariadnetor_mps`] for

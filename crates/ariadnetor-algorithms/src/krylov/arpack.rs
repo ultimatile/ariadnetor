@@ -18,7 +18,7 @@ use ariadnetor_tensor::{ComputeBackendTensorExt, DenseTensor, Host, linear_combi
 use num_complex::{Complex32, Complex64};
 use num_traits::{NumCast, One, Zero};
 
-use super::lanczos::LinearOp;
+use super::LinearOp;
 
 mod sealed {
     pub trait Sealed {}

@@ -2,16 +2,16 @@
 //! crate's tests, examples, and benchmarks: a minimal spin-1/2 Heisenberg
 //! MPO builder, random Dense MPS generators, random Hermitian matrices and
 //! bond terms, a bond term embedded into the full space and the dense
-//! Hamiltonian of a list of bond terms, the smallest eigenvalue of a dense
-//! Hermitian matrix, and truncation parameters that keep every singular
-//! value.
+//! Hamiltonian of a list of bond terms, the dense matrix-vector product, the
+//! smallest eigenvalue of a dense Hermitian matrix, and truncation parameters
+//! that keep every singular value.
 //!
 //! Heisenberg rather than TFI is the test Hamiltonian because it is U(1)
 //! symmetric, which keeps the Dense results comparable with the
 //! BlockSparse / U(1) tests that use it too.
 
 use ariadnetor_core::Scalar;
-use ariadnetor_linalg::eigh_with_backend;
+use ariadnetor_linalg::{contract, eigh_with_backend};
 use ariadnetor_mps::{Mpo, Mps, TruncSvdParams};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::{
@@ -228,6 +228,11 @@ pub fn random_hermitian_complex_f64(n: usize, seed: u64) -> DenseTensor<Complex<
         }
     }
     Host::shared().dense(data, vec![n, n])
+}
+
+/// Matrix-vector product `a v` of a dense matrix `a` and vector `v`.
+pub fn matvec<T: Scalar>(a: &DenseTensor<T>, v: &DenseTensor<T>) -> DenseTensor<T> {
+    contract(&NativeBackend::new(), a, v, "ij,j->i").expect("matvec")
 }
 
 /// Smallest eigenvalue of the Hermitian matrix `h`, by dense `eigh`.
