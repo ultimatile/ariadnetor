@@ -12,8 +12,8 @@
 
 use ariadnetor_algorithms::tebd::{TebdParams, TebdStepRecord, TimeStep, tebd};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
-    NO_TRUNC, bond_term_hamiltonian, embed_bond_term, random_bond_terms_c64, random_mps_c64,
-    random_mps_unknown_f64, smallest_eigenvalue,
+    NO_TRUNC, bond_term_hamiltonian, embed_bond_term, matvec, random_bond_terms_c64,
+    random_mps_c64, random_mps_unknown_f64, smallest_eigenvalue,
 };
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::{contract, expm_antihermitian_with_backend, expm_with_backend, tensordot};
@@ -84,10 +84,6 @@ fn state_vector<T: Scalar>(psi: &DenseMps<T>) -> DenseTensor<T> {
 
 fn matmul<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> DenseTensor<T> {
     contract(&NativeBackend::new(), a, b, "ij,jk->ik").expect("matmul")
-}
-
-fn matvec<T: Scalar>(a: &DenseTensor<T>, v: &DenseTensor<T>) -> DenseTensor<T> {
-    contract(&NativeBackend::new(), a, v, "ij,j->i").expect("matvec")
 }
 
 /// `exp(-w A)` for `w` the half step: `i dt / 2` in real time, `tau / 2` in

@@ -7,40 +7,11 @@
 use approx::assert_abs_diff_eq;
 use ariadnetor_algorithms::krylov::{LanczosError, LanczosParams, lanczos_smallest};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
-    random_hermitian_complex_f64, random_hermitian_f64, smallest_eigenvalue,
+    diag_matrix, matvec, random_hermitian_complex_f64, random_hermitian_f64, smallest_eigenvalue,
 };
-use ariadnetor_core::{MemoryOrder, Scalar};
-use ariadnetor_linalg::DenseHostOps;
+use ariadnetor_algorithms::test_fixtures::other_order;
 use ariadnetor_tensor::{ComputeBackendTensorExt, DenseTensor, Host};
 use num_complex::Complex;
-
-// ---------------------------------------------------------------------------
-// Test helpers
-// ---------------------------------------------------------------------------
-
-/// Hermitian matrix-vector product `H v`. The matrix is stored in
-/// column-major order (matching `NativeBackend::preferred_order()`):
-/// element `(i, j)` lives at flat index `i + n * j`.
-fn matvec_cm<T: Scalar>(h: &DenseTensor<T>, n: usize, v: &DenseTensor<T>) -> DenseTensor<T> {
-    let h_data = h.data_slice();
-    let v_data = v.data_slice();
-    let mut out = vec![T::zero(); n];
-    for j in 0..n {
-        let vj = v_data[j];
-        for (i, out_i) in out.iter_mut().enumerate().take(n) {
-            *out_i = *out_i + h_data[i + n * j] * vj;
-        }
-    }
-    Host::shared().dense(out, vec![n])
-}
-
-/// Square matrix with `diag` on the diagonal.
-fn diag_matrix(diag: &[f64]) -> DenseTensor<f64> {
-    Host::shared()
-        .dense(diag.to_vec(), vec![diag.len()])
-        .diag()
-        .expect("a rank-1 tensor has a diagonal matrix")
-}
 
 // ---------------------------------------------------------------------------
 // Real symmetric tests
@@ -59,7 +30,7 @@ fn lanczos_isolated_eigenvalue_exits_before_iteration_cap() {
     let h = diag_matrix(&diag);
 
     let result = lanczos_smallest::<f64, _>(
-        &|v: &DenseTensor<f64>| matvec_cm(&h, n, v),
+        &|v: &DenseTensor<f64>| matvec(&h, v),
         n,
         &LanczosParams {
             max_iter: n,
@@ -86,11 +57,7 @@ fn lanczos_accepts_operator_returning_other_memory_order() {
     let n = 5;
     let h = diag_matrix(&[-3.0, -1.0, 0.0, 2.0, 5.0]);
     let op = |v: &DenseTensor<f64>| -> DenseTensor<f64> {
-        let other = match v.order() {
-            MemoryOrder::RowMajor => MemoryOrder::ColumnMajor,
-            MemoryOrder::ColumnMajor => MemoryOrder::RowMajor,
-        };
-        let out = matvec_cm(&h, n, v).reordered(other);
+        let out = matvec(&h, v).reordered(other_order(v.order()));
         assert_ne!(out.order(), v.order());
         out
     };
@@ -118,7 +85,7 @@ fn lanczos_diagonal_returns_min_eigenvalue() {
     let h = diag_matrix(&diag);
 
     let result = lanczos_smallest::<f64, _>(
-        &|v: &DenseTensor<f64>| matvec_cm(&h, n, v),
+        &|v: &DenseTensor<f64>| matvec(&h, v),
         n,
         &LanczosParams {
             max_iter: 50,
@@ -140,7 +107,7 @@ fn lanczos_random_symmetric_matches_eigh() {
         let lambda_ref = smallest_eigenvalue(&h);
 
         let result = lanczos_smallest::<f64, _>(
-            &|v: &DenseTensor<f64>| matvec_cm(&h, n, v),
+            &|v: &DenseTensor<f64>| matvec(&h, v),
             n,
             &LanczosParams {
                 max_iter: 4 * n,
@@ -172,7 +139,7 @@ fn lanczos_near_degenerate_cluster() {
     let h = diag_matrix(&diag);
 
     let result = lanczos_smallest::<f64, _>(
-        &|v: &DenseTensor<f64>| matvec_cm(&h, n, v),
+        &|v: &DenseTensor<f64>| matvec(&h, v),
         n,
         &LanczosParams {
             max_iter: 60,
@@ -204,7 +171,7 @@ fn lanczos_complex_hermitian_matches_eigh() {
     let lambda_ref = smallest_eigenvalue(&h);
 
     let result = lanczos_smallest::<Complex<f64>, _>(
-        &|v: &DenseTensor<Complex<f64>>| matvec_cm(&h, n, v),
+        &|v: &DenseTensor<Complex<f64>>| matvec(&h, v),
         n,
         &LanczosParams {
             max_iter: 4 * n,
@@ -232,7 +199,7 @@ fn lanczos_complex_hermitian_matches_eigh() {
 fn lanczos_n1_returns_iters_one() {
     let h = Host::shared().dense(vec![5.0_f64], vec![1, 1]);
     let result = lanczos_smallest::<f64, _>(
-        &|v: &DenseTensor<f64>| matvec_cm(&h, 1, v),
+        &|v: &DenseTensor<f64>| matvec(&h, v),
         1,
         &LanczosParams {
             max_iter: 10,
@@ -349,7 +316,7 @@ fn lanczos_finite_unconverged_is_ok_not_error() {
     let h = diag_matrix(&diag);
 
     let result = lanczos_smallest::<f64, _>(
-        &|v: &DenseTensor<f64>| matvec_cm(&h, n, v),
+        &|v: &DenseTensor<f64>| matvec(&h, v),
         n,
         &LanczosParams {
             max_iter: 1,

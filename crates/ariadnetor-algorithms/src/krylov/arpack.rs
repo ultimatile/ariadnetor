@@ -18,7 +18,8 @@ use ariadnetor_tensor::{ComputeBackendTensorExt, DenseTensor, Host, linear_combi
 use num_complex::{Complex32, Complex64};
 use num_traits::{NumCast, One, Zero};
 
-use super::lanczos::LinearOp;
+use super::LinearOp;
+use super::kernels::apply_checked;
 
 mod sealed {
     pub trait Sealed {}
@@ -299,6 +300,16 @@ impl ArpackScalar for Complex64 {
 /// closure / `LinearOp` is invoked many times per call (one per
 /// ARPACK reverse-communication step).
 ///
+/// # Panics
+///
+/// Panics if `dim == 0`, or if [`LinearOp::apply`] returns a tensor
+/// whose shape is not `[dim]`. These are programmer errors, not
+/// recoverable conditions.
+///
+/// The solver's internal invariant assertions are not part of this
+/// caller contract: they cannot fire for a valid operator, and a panic
+/// there signals a bug in the solver or in ARPACK, not caller misuse.
+///
 /// # Numerical preconditions
 ///
 /// - `params.tol` is honored down to `T::Real::epsilon()`. Asking for
@@ -332,12 +343,7 @@ where
         dim,
         &mut |x_slice, y_slice| {
             let x_dense = Host::shared().dense(x_slice.to_vec(), vec![dim]);
-            let y_dense = op.apply(&x_dense);
-            assert_eq!(
-                y_dense.shape(),
-                &[dim],
-                "LinearOp::apply must return a rank-1 tensor of shape [dim]",
-            );
+            let y_dense = apply_checked(op, &x_dense);
             y_slice.copy_from_slice(y_dense.data_slice());
         },
         params,
@@ -350,21 +356,7 @@ where
     eigenvector.normalize();
 
     // True residual ||H psi - lambda psi||_2.
-    let h_psi_raw = op.apply(&eigenvector);
-    assert_eq!(
-        h_psi_raw.shape(),
-        &[dim],
-        "LinearOp::apply must return a rank-1 tensor of shape [dim]",
-    );
-    // The user operator is not required to declare an output `order()`
-    // matching ARPACK's eigenvector. Normalize against
-    // `eigenvector.order()` so `linear_combine` does not reject mixed-
-    // order inputs; for 1D data this is metadata-only.
-    let h_psi = if h_psi_raw.order() == eigenvector.order() {
-        h_psi_raw
-    } else {
-        h_psi_raw.reordered(eigenvector.order())
-    };
+    let h_psi = apply_checked(op, &eigenvector);
     let lambda_t = T::from_real_imag(eigenvalue, T::Real::zero());
     let neg_lambda = lambda_t.scale_real(-T::Real::one());
     let residual_vec = linear_combine(&[&h_psi, &eigenvector], &[T::one(), neg_lambda])

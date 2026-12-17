@@ -1,6 +1,8 @@
-//! Direct unit tests for the private helpers `sub_real_axpy`,
-//! `sub_two_real_axpy`, `sub_complex_axpy`, and `random_unit_vector`.
+//! Direct unit tests for the private helpers `apply_checked`,
+//! `sub_real_axpy`, `sub_two_real_axpy`, `sub_complex_axpy`, and
+//! `random_unit_vector`.
 use super::*;
+use crate::test_fixtures::other_order;
 use num_complex::Complex;
 use num_traits::Float;
 use rand::SeedableRng;
@@ -178,4 +180,51 @@ where
 fn random_unit_vector_matches_unaltered_path_for_real_and_complex() {
     check_random_unit_vector_matches_unaltered_path::<f64>();
     check_random_unit_vector_matches_unaltered_path::<Complex<f64>>();
+}
+
+#[test]
+fn apply_checked_passes_through_output_in_the_input_order() {
+    let v = dense_from_real::<f64>(&[1.0, 2.0, 3.0]);
+    let op = |_: &DenseTensor<f64>| dense_from_real::<f64>(&[2.0, -4.0, 7.0]);
+    let w = apply_checked(&op, &v);
+    assert_eq!(w.order(), v.order());
+    assert_eq!(w.data_slice(), &[2.0, -4.0, 7.0]);
+}
+
+#[test]
+fn apply_checked_returns_output_of_the_other_order_in_the_input_order() {
+    let v = dense_from_real::<f64>(&[1.0, 2.0, 3.0]);
+    let op = |x: &DenseTensor<f64>| {
+        let out = dense_from_real::<f64>(&[2.0, -4.0, 7.0]).reordered(other_order(x.order()));
+        assert_ne!(out.order(), x.order());
+        out
+    };
+    let w = apply_checked(&op, &v);
+    assert_eq!(w.order(), v.order());
+    assert_eq!(w.data_slice(), &[2.0, -4.0, 7.0]);
+}
+
+#[test]
+#[should_panic(expected = "LinearOp::apply must return a rank-1 tensor of shape [dim]")]
+fn apply_checked_rejects_output_of_another_length() {
+    let v = dense_from_real::<f64>(&[1.0, 2.0, 3.0]);
+    let op = |_: &DenseTensor<f64>| Host::shared().dense(vec![0.0_f64; 4], vec![4]);
+    drop(apply_checked(&op, &v));
+}
+
+#[test]
+#[should_panic(expected = "LinearOp::apply must return a rank-1 tensor of shape [dim]")]
+fn apply_checked_rejects_output_of_another_rank() {
+    let v = dense_from_real::<f64>(&[1.0, 2.0, 3.0]);
+    let op = |_: &DenseTensor<f64>| Host::shared().dense(vec![0.0_f64; 3], vec![3, 1]);
+    drop(apply_checked(&op, &v));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "apply_checked: v must be rank-1")]
+fn apply_checked_rejects_an_input_that_is_not_rank_1() {
+    let v = Host::shared().dense(vec![1.0_f64; 3], vec![3, 1]);
+    let op = |x: &DenseTensor<f64>| x.clone();
+    drop(apply_checked(&op, &v));
 }

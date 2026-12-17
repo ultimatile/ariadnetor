@@ -1,9 +1,7 @@
-//! Internal arithmetic / RNG / tridiagonal helpers for
-//! [`super::lanczos::lanczos_smallest`].
-//!
-//! Split from `lanczos.rs` to keep the public entry-point file under
-//! the per-file line cap. The helpers themselves are
-//! crate-private — only the lanczos kernel needs them.
+//! Internal helpers for the Krylov solvers: the checked operator
+//! application that [`super::lanczos::lanczos_smallest`] and
+//! `arpack_smallest` share, and the arithmetic / RNG / tridiagonal
+//! helpers of the native Lanczos iteration.
 //!
 //! The three `sub_*_axpy` helpers all subtract a linear combination from
 //! their accumulator `w` in place. Two shared properties make this sound:
@@ -20,6 +18,41 @@ use ariadnetor_tensor::{ComputeBackendTensorExt, DenseTensor, Host};
 use num_traits::{One, Zero};
 use rand::RngExt;
 use rand::rngs::StdRng;
+
+use super::LinearOp;
+
+/// Apply `op` to the rank-1 vector `v` and return the result in `v`'s
+/// memory order.
+///
+/// Operators are not required to declare an output `order()` matching
+/// their input, but the solvers combine operator outputs with their own
+/// vectors through `linear_combine`, which rejects mixed-order inputs.
+/// For rank-1 data the element sequence is the same in either order, so
+/// only the declared order changes.
+///
+/// # Panics
+///
+/// Panics if `op` returns a tensor whose shape is not `v`'s shape
+/// `[dim]`: that breaks the [`LinearOp`] contract, a programmer error.
+/// In debug builds, also panics if `v` is not rank-1, a bug in the
+/// calling solver.
+pub(super) fn apply_checked<T: Scalar, Op: LinearOp<T>>(
+    op: &Op,
+    v: &DenseTensor<T>,
+) -> DenseTensor<T> {
+    debug_assert_eq!(v.rank(), 1, "apply_checked: v must be rank-1");
+    let w = op.apply(v);
+    assert_eq!(
+        w.shape(),
+        v.shape(),
+        "LinearOp::apply must return a rank-1 tensor of shape [dim]",
+    );
+    if w.order() == v.order() {
+        w
+    } else {
+        w.reordered(v.order())
+    }
+}
 
 /// Hermitian inner product `<a, b> = sum_i conj(a_i) * b_i`.
 pub(super) fn inner<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> T {
