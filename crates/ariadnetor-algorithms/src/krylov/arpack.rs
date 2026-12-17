@@ -300,6 +300,16 @@ impl ArpackScalar for Complex64 {
 /// closure / `LinearOp` is invoked many times per call (one per
 /// ARPACK reverse-communication step).
 ///
+/// # Panics
+///
+/// Panics if `dim == 0`, or if [`LinearOp::apply`] returns a tensor
+/// whose shape is not `[dim]`. These are programmer errors, not
+/// recoverable conditions.
+///
+/// The solver's internal invariant assertions are not part of this
+/// caller contract: they cannot fire for a valid operator, and a panic
+/// there signals a bug in the solver or in ARPACK, not caller misuse.
+///
 /// # Numerical preconditions
 ///
 /// - `params.tol` is honored down to `T::Real::epsilon()`. Asking for

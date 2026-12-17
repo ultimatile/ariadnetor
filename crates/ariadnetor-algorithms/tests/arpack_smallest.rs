@@ -12,6 +12,7 @@ use ariadnetor_algorithms::krylov::{ArpackError, ArpackParams, ArpackScalar, arp
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
     diag_matrix, matvec, random_hermitian_complex_f64, random_hermitian_f64, smallest_eigenvalue,
 };
+use ariadnetor_algorithms::test_fixtures::other_order;
 use ariadnetor_core::Scalar;
 use ariadnetor_tensor::{ComputeBackendTensorExt, DenseTensor, Host};
 use num_complex::Complex;
@@ -157,6 +158,26 @@ fn arpack_diagonal_f64_returns_smallest() {
         "matvec count should be positive: {}",
         result.n_matvec
     );
+}
+
+#[test]
+fn arpack_accepts_operator_returning_other_memory_order() {
+    // `LinearOp::apply` may return its vector in a memory order other than
+    // its input's. The solver must align the true-residual `H psi` with the
+    // eigenvector's order before combining them.
+    let n = 5;
+    let h = diag_matrix(&[-3.0_f64, -1.0, 0.0, 2.0, 5.0]);
+    let op = |v: &DenseTensor<f64>| -> DenseTensor<f64> {
+        let out = matvec(&h, v).reordered(other_order(v.order()));
+        assert_ne!(out.order(), v.order());
+        out
+    };
+
+    let result = arpack_smallest::<f64, _>(&op, n, &ArpackParams::default())
+        .expect("arpack should converge");
+
+    assert_abs_diff_eq!(result.eigenvalue, -3.0, epsilon = 1e-9);
+    assert!(result.residual < 1e-8, "residual = {}", result.residual);
 }
 
 #[test]
@@ -475,4 +496,28 @@ fn arpack_max_iter_too_small_surfaces_max_iter_reached() {
         }
         other => panic!("expected MaxIterReached, got {other:?}"),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Caller-contract panics
+// ---------------------------------------------------------------------------
+
+#[test]
+#[should_panic(expected = "arpack_smallest: dim must be >= 1")]
+fn arpack_panics_on_zero_dim() {
+    drop(arpack_smallest::<f64, _>(
+        &|v: &DenseTensor<f64>| v.clone(),
+        0,
+        &ArpackParams::default(),
+    ));
+}
+
+#[test]
+#[should_panic(expected = "LinearOp::apply must return a rank-1 tensor of shape [dim]")]
+fn arpack_panics_on_operator_output_of_wrong_shape() {
+    drop(arpack_smallest::<f64, _>(
+        &|_: &DenseTensor<f64>| Host::shared().dense(vec![0.0_f64; 5], vec![5]),
+        4,
+        &ArpackParams::default(),
+    ));
 }

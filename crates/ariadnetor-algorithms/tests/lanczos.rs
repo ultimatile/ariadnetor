@@ -9,7 +9,7 @@ use ariadnetor_algorithms::krylov::{LanczosError, LanczosParams, lanczos_smalles
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
     diag_matrix, matvec, random_hermitian_complex_f64, random_hermitian_f64, smallest_eigenvalue,
 };
-use ariadnetor_core::MemoryOrder;
+use ariadnetor_algorithms::test_fixtures::other_order;
 use ariadnetor_tensor::{ComputeBackendTensorExt, DenseTensor, Host};
 use num_complex::Complex;
 
@@ -57,11 +57,7 @@ fn lanczos_accepts_operator_returning_other_memory_order() {
     let n = 5;
     let h = diag_matrix(&[-3.0, -1.0, 0.0, 2.0, 5.0]);
     let op = |v: &DenseTensor<f64>| -> DenseTensor<f64> {
-        let other = match v.order() {
-            MemoryOrder::RowMajor => MemoryOrder::ColumnMajor,
-            MemoryOrder::ColumnMajor => MemoryOrder::RowMajor,
-        };
-        let out = matvec(&h, v).reordered(other);
+        let out = matvec(&h, v).reordered(other_order(v.order()));
         assert_ne!(out.order(), v.order());
         out
     };

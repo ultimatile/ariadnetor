@@ -1,7 +1,7 @@
-//! Internal helpers for the native Krylov solvers: the checked operator
+//! Internal helpers for the Krylov solvers: the checked operator
 //! application that [`super::lanczos::lanczos_smallest`] and
 //! `arpack_smallest` share, and the arithmetic / RNG / tridiagonal
-//! helpers of the Lanczos iteration.
+//! helpers of the native Lanczos iteration.
 //!
 //! The three `sub_*_axpy` helpers all subtract a linear combination from
 //! their accumulator `w` in place. Two shared properties make this sound:
@@ -34,10 +34,13 @@ use super::LinearOp;
 ///
 /// Panics if `op` returns a tensor whose shape is not `v`'s shape
 /// `[dim]`: that breaks the [`LinearOp`] contract, a programmer error.
+/// In debug builds, also panics if `v` is not rank-1, a bug in the
+/// calling solver.
 pub(super) fn apply_checked<T: Scalar, Op: LinearOp<T>>(
     op: &Op,
     v: &DenseTensor<T>,
 ) -> DenseTensor<T> {
+    debug_assert_eq!(v.rank(), 1, "apply_checked: v must be rank-1");
     let w = op.apply(v);
     assert_eq!(
         w.shape(),

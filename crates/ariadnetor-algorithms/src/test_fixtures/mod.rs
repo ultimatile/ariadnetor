@@ -1,7 +1,8 @@
 //! Shared algorithms-level fixtures for this crate's tests, examples, and
 //! benchmarks: U(1) MPS / MPO chains (`fixtures`) and Dense builders and
 //! dense references (`dense_fixtures`), and at the root `PanicCase` and
-//! `panic_message` for tables of panic cases. The tensor-layer densify /
+//! `panic_message` for tables of panic cases and `other_order`, the
+//! memory order other than a given one. The tensor-layer densify /
 //! leg helpers live in `ariadnetor_tensor::test_fixtures`.
 //!
 //! The module is gated on `cfg(any(test, feature = "test-fixtures"))`:
@@ -15,8 +16,18 @@
 
 use std::panic::{UnwindSafe, catch_unwind};
 
+use ariadnetor_core::MemoryOrder;
+
 pub mod dense_fixtures;
 pub mod fixtures;
+
+/// The memory order that is not `order`.
+pub fn other_order(order: MemoryOrder) -> MemoryOrder {
+    match order {
+        MemoryOrder::RowMajor => MemoryOrder::ColumnMajor,
+        MemoryOrder::ColumnMajor => MemoryOrder::RowMajor,
+    }
+}
 
 /// A call expected to panic, for tables of panic cases.
 pub type PanicCase = Box<dyn FnOnce() + UnwindSafe>;
