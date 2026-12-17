@@ -10,7 +10,7 @@
 use approx::assert_abs_diff_eq;
 use ariadnetor_algorithms::krylov::{ArpackError, ArpackParams, ArpackScalar, arpack_smallest};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
-    random_hermitian_complex_f64, random_hermitian_f64, smallest_eigenvalue,
+    diag_matrix, matvec, random_hermitian_complex_f64, random_hermitian_f64, smallest_eigenvalue,
 };
 use ariadnetor_core::Scalar;
 use ariadnetor_tensor::{ComputeBackendTensorExt, DenseTensor, Host};
@@ -20,20 +20,6 @@ use num_traits::{Float, NumCast, One, Zero};
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/// Hermitian matrix-vector product `H v`. Column-major storage.
-fn matvec_cm<T: Scalar>(h: &DenseTensor<T>, n: usize, v: &DenseTensor<T>) -> DenseTensor<T> {
-    let h_data = h.data_slice();
-    let v_data = v.data_slice();
-    let mut out = vec![T::zero(); n];
-    for j in 0..n {
-        let vj = v_data[j];
-        for (i, out_i) in out.iter_mut().enumerate().take(n) {
-            *out_i = *out_i + h_data[i + n * j] * vj;
-        }
-    }
-    Host::shared().dense(out, vec![n])
-}
 
 /// Diagonal-spectrum smallest-eigenpair check, generic over the scalar type.
 /// Builds `H = diag(diag_re)` (in the T-typed storage), drives
@@ -45,16 +31,14 @@ where
     T::Real: Scalar<Real = T::Real> + std::fmt::Debug,
 {
     let n = diag_re.len();
-    let real_zero = T::Real::zero();
-    let mut data = vec![T::zero(); n * n];
-    for i in 0..n {
-        let v: T::Real = NumCast::from(diag_re[i]).unwrap();
-        data[i + n * i] = T::from_real_imag(v, real_zero);
-    }
-    let h = Host::shared().dense(data, vec![n, n]);
+    let diag: Vec<T> = diag_re
+        .iter()
+        .map(|&x| T::from_real_imag(NumCast::from(x).unwrap(), T::Real::zero()))
+        .collect();
+    let h = diag_matrix(&diag);
 
     let result = arpack_smallest::<T, _>(
-        &|v: &DenseTensor<T>| matvec_cm(&h, n, v),
+        &|v: &DenseTensor<T>| matvec(&h, v),
         n,
         &ArpackParams {
             tol: 1e-6,
@@ -143,15 +127,10 @@ fn arpack_diagonal_complex_f64() {
 #[test]
 fn arpack_diagonal_f64_returns_smallest() {
     let n = 5;
-    let diag = [-3.0_f64, -1.0, 0.0, 2.0, 5.0];
-    let mut data = vec![0.0_f64; n * n];
-    for i in 0..n {
-        data[i + n * i] = diag[i];
-    }
-    let h = Host::shared().dense(data, vec![n, n]);
+    let h = diag_matrix(&[-3.0_f64, -1.0, 0.0, 2.0, 5.0]);
 
     let result = arpack_smallest::<f64, _>(
-        &|v: &DenseTensor<f64>| matvec_cm(&h, n, v),
+        &|v: &DenseTensor<f64>| matvec(&h, v),
         n,
         &ArpackParams {
             tol: 1e-10,
@@ -187,7 +166,7 @@ fn arpack_random_symmetric_f64_matches_eigh() {
         let lambda_ref = smallest_eigenvalue(&h);
 
         let result = arpack_smallest::<f64, _>(
-            &|v: &DenseTensor<f64>| matvec_cm(&h, n, v),
+            &|v: &DenseTensor<f64>| matvec(&h, v),
             n,
             &ArpackParams {
                 tol: 1e-10,
@@ -226,7 +205,7 @@ fn arpack_complex_hermitian_matches_eigh() {
     let lambda_ref = smallest_eigenvalue(&h);
 
     let result = arpack_smallest::<Complex<f64>, _>(
-        &|v: &DenseTensor<Complex<f64>>| matvec_cm(&h, n, v),
+        &|v: &DenseTensor<Complex<f64>>| matvec(&h, v),
         n,
         &ArpackParams {
             tol: 1e-10,
@@ -267,7 +246,7 @@ fn arpack_converged_flag_reflects_absolute_tol() {
     let h = random_hermitian_f64(n, 0xBAD_C0DE);
 
     let result = arpack_smallest::<f64, _>(
-        &|v: &DenseTensor<f64>| matvec_cm(&h, n, v),
+        &|v: &DenseTensor<f64>| matvec(&h, v),
         n,
         &ArpackParams {
             tol: 1e-15,
@@ -475,7 +454,7 @@ fn arpack_max_iter_too_small_surfaces_max_iter_reached() {
     let h = Host::shared().dense(data, vec![n, n]);
 
     let result = arpack_smallest::<f64, _>(
-        &|v: &DenseTensor<f64>| matvec_cm(&h, n, v),
+        &|v: &DenseTensor<f64>| matvec(&h, v),
         n,
         &ArpackParams {
             tol: 1e-15,

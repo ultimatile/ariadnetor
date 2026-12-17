@@ -10,13 +10,15 @@
 //! The operator is supplied through the [`LinearOp`] trait, which is the
 //! only contract callers need to implement.
 
+mod kernels;
 mod lanczos;
-mod lanczos_kernels;
+mod linear_op;
 
 #[cfg(feature = "arpack")]
 mod arpack;
 
-pub use lanczos::{LanczosError, LanczosParams, LanczosResult, LinearOp, lanczos_smallest};
+pub use lanczos::{LanczosError, LanczosParams, LanczosResult, lanczos_smallest};
+pub use linear_op::LinearOp;
 
 #[cfg(feature = "arpack")]
 pub use arpack::{ArpackError, ArpackParams, ArpackResult, ArpackScalar, arpack_smallest};
