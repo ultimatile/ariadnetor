@@ -20,7 +20,6 @@ num-traits = { workspace = true }
 rayon = { workspace = true }
 strided-perm = { workspace = true }
 strided-view = { workspace = true }
-threadteam = { workspace = true }
 
 [dev-dependencies]
 rstest = { workspace = true }

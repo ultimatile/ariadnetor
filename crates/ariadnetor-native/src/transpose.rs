@@ -18,8 +18,8 @@ use std::sync::OnceLock;
 
 use ariadnetor_core::Scalar;
 use ariadnetor_core::backend::{BackendError, ExecPolicy, MemoryOrder, TransposeDescriptor};
+use strided_perm::{Exec, Pool};
 use strided_view::{ElementOpApply, StridedView, StridedViewMut};
-use threadteam::{Exec, Pool};
 
 pub(crate) fn transpose_f64(desc: TransposeDescriptor<'_, f64>) -> Result<(), BackendError> {
     strided(desc)
