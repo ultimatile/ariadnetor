@@ -141,7 +141,6 @@ dependencies = [
  "rstest",
  "strided-perm",
  "strided-view",
- "threadteam",
 ]
 
 [[package]]
@@ -1724,9 +1723,9 @@ dependencies = [
 
 [[package]]
 name = "strided-perm"
-version = "0.17.0"
+version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "241880019ec477932528153a687ec37b029be240c9199a721e3d7fd080abb33b"
+checksum = "463e961097539beb88523b71537583018d57a4f5e688c2a74d0b32e57f384fb0"
 dependencies = [
  "strided-view",
  "thiserror 1.0.69",
@@ -1736,9 +1735,9 @@ dependencies = [
 
 [[package]]
 name = "strided-traits"
-version = "0.17.0"
+version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da2afbb710e563869bd82985e84bb2d214ffbd2f1d022b296c8cfd2438c6e67b"
+checksum = "e3051878c4be04e0c04a2315f7fd412565a072a30bd6135449bc2958710edd8c"
 dependencies = [
  "num-complex",
  "num-traits",
@@ -1746,9 +1745,9 @@ dependencies = [
 
 [[package]]
 name = "strided-view"
-version = "0.17.0"
+version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50ed517d302b6068985284c8c4aafa9f6e9c7dea5779454690711dcd1b8c79d4"
+checksum = "68104c2e00b807f3ce1840a940f08fff498c288c00fe12f10ac06fb66c08fc63"
 dependencies = [
  "num-complex",
  "num-traits",
@@ -1855,9 +1854,9 @@ dependencies = [
 
 [[package]]
 name = "threadteam"
-version = "0.6.1"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1569aa460678c61333c4dd8635cfd587e157f3ed461dd491b4223c8da5821a2d"
+checksum = "aaf624f59e15ce5ba032c71402a5738af87f7eda74f12a7fac6e1b33872eaabb"
 dependencies = [
  "libc",
  "loom",

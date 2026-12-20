@@ -19,9 +19,8 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 # Linear algebra
 faer = "0.24"
-strided-perm = { version = "0.17.0", features = ["parallel"] }
-strided-view = "0.17.0"
-threadteam = "0.6.0"
+strided-perm = { version = "0.19.0", features = ["parallel"] }
+strided-view = "0.19.0"
 
 # Memory alignment
 aligned-vec = "0.6"
