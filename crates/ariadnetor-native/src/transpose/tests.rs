@@ -15,19 +15,24 @@ fn budget(exec: Exec<'_>) -> usize {
     exec.budget().get()
 }
 
+/// The budget of the token `exec_in` gives `policy` on `pool`.
+fn budget_on(pool: &Pool, policy: ExecPolicy) -> usize {
+    budget(exec_in(|| Some(pool), policy))
+}
+
 #[test]
 fn sequential_is_serial() {
     let pool = pool4();
-    assert_eq!(budget(exec_in(|| Some(&pool), ExecPolicy::Sequential)), 1);
+    assert_eq!(budget_on(&pool, ExecPolicy::Sequential), 1);
 }
 
 #[test]
 fn parallel_off_a_rayon_worker_uses_the_pool() {
     let pool = pool4();
     assert!(!on_rayon_worker());
-    assert_eq!(budget(exec_in(|| Some(&pool), ExecPolicy::Parallel(0))), 4);
-    assert_eq!(budget(exec_in(|| Some(&pool), ExecPolicy::Parallel(3))), 3);
-    assert_eq!(budget(exec_in(|| Some(&pool), ExecPolicy::Parallel(64))), 4);
+    assert_eq!(budget_on(&pool, ExecPolicy::Parallel(0)), 4);
+    assert_eq!(budget_on(&pool, ExecPolicy::Parallel(3)), 3);
+    assert_eq!(budget_on(&pool, ExecPolicy::Parallel(64)), 4);
 }
 
 #[test]
@@ -35,8 +40,8 @@ fn parallel_on_a_global_rayon_worker_is_serial() {
     let pool = pool4();
     rayon::scope(|_| {
         assert!(on_rayon_worker());
-        assert_eq!(budget(exec_in(|| Some(&pool), ExecPolicy::Parallel(0))), 1);
-        assert_eq!(budget(exec_in(|| Some(&pool), ExecPolicy::Parallel(3))), 1);
+        assert_eq!(budget_on(&pool, ExecPolicy::Parallel(0)), 1);
+        assert_eq!(budget_on(&pool, ExecPolicy::Parallel(3)), 1);
     });
 }
 
@@ -49,7 +54,7 @@ fn parallel_on_a_custom_rayon_worker_is_serial() {
         .unwrap();
     custom.install(|| {
         assert!(on_rayon_worker());
-        assert_eq!(budget(exec_in(|| Some(&pool), ExecPolicy::Parallel(0))), 1);
+        assert_eq!(budget_on(&pool, ExecPolicy::Parallel(0)), 1);
     });
 }
 
