@@ -11,8 +11,8 @@
 //! `strided_perm::copy_into`. For real types conjugation is the identity, so a
 //! real `conj = true` transpose is a plain copy.
 //!
-//! strided-perm runs on a dedicated `threadteam` pool, not on the global Rayon
-//! pool, sized from the global Rayon pool's width on first parallel use.
+//! A copy that strided-perm splits runs on a dedicated `threadteam` pool, not
+//! on a Rayon pool; any other copy runs on the calling thread.
 
 use std::sync::OnceLock;
 use std::thread;
@@ -237,8 +237,8 @@ fn exec_for(policy: ExecPolicy) -> Exec<'static> {
 ///   runs inside a narrower pool keeps each copy within that width.
 /// * `Parallel(n)` → `n` slots.
 ///
-/// One slot gives a serial token without calling `pool`, so a copy that
-/// cannot be split builds no pool. Without a pool the token is serial too.
+/// One slot gives a serial token without calling `pool`, so a copy limited to
+/// one slot builds no pool. Without a pool the token is serial too.
 /// `Exec::new` clamps the slots to the pool's width, and strided-perm narrows
 /// them further when the copy is too small to repay a fan-out.
 fn exec_in<'p>(pool: impl FnOnce() -> Option<&'p Pool>, policy: ExecPolicy) -> Exec<'p> {

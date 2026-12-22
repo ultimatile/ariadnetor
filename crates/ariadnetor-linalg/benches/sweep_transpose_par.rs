@@ -9,7 +9,7 @@
 //! Each measurement uses `expert::permute` with a caller-provided
 //! `ExecPolicy`, except the conjugating sweeps, which call
 //! `ComputeBackend::transpose` directly because no public op conjugates as
-//! it permutes. The bench does not change global parallelism state.
+//! it permutes. The bench does not configure the global Rayon pool.
 //!
 //! The f64 sweeps cover `n × n` with `perm = [1, 0]` (up to 2048, the
 //! parallel-dominant regime), `n × n × n` with `perm = [2, 0, 1]`, and `n⁴`
