@@ -89,7 +89,6 @@ fn a_build_that_yields_no_pool_gives_none() {
 }
 
 #[test]
-#[should_panic(expected = "raised by the build")]
-fn a_panic_in_the_build_reaches_the_caller() {
-    on_plain_thread(|| panic!("raised by the build"));
+fn a_panic_in_the_build_gives_none() {
+    assert!(on_plain_thread(|| panic!("raised by the build")).is_none());
 }

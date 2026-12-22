@@ -150,13 +150,20 @@ impl ComputeBackend for NativeBackend {
     /// Transpose tensor axes according to permutation.
     ///
     /// Copies through strided-perm, conjugating each element of a complex
-    /// type when `conj` is set. Under `ExecPolicy::Parallel(n)` the copy runs
-    /// on a dedicated pool sized from the global Rayon pool, using at most
-    /// `n` of its threads and fewer when the copy is small. For `n == 0` the
-    /// limit is the width of the current Rayon pool (the global one unless the
-    /// caller installed another). The limit holds for each call, not for
-    /// concurrent calls together. A Rayon worker that calls this blocks until
-    /// the copy is done and runs no other job of its pool meanwhile.
+    /// type when `conj` is set. Under `ExecPolicy::Parallel(n)` a copy large
+    /// enough to split runs on a dedicated pool, using at most `n` of its
+    /// threads. Any other copy, and every copy when that pool cannot be built,
+    /// runs on the calling thread. For `n == 0` the limit is the width of the
+    /// current Rayon pool (the global one unless the caller installed another).
+    /// The limit holds for each call, not for concurrent calls together. A
+    /// Rayon worker that calls this blocks until the copy is done and runs no
+    /// other job of its pool meanwhile.
+    ///
+    /// The first call under `Parallel` builds the dedicated pool, as wide as
+    /// the global Rayon pool, and starts the global pool if nothing has yet.
+    /// Configure the global pool before that call. On Linux, the threads
+    /// started by that call inherit the CPU affinity of the calling thread, so
+    /// make it from a thread that is not pinned.
     ///
     /// # Errors
     ///

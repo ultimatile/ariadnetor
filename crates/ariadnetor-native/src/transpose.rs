@@ -14,7 +14,6 @@
 //! strided-perm runs on a dedicated `threadteam` pool, not on the global Rayon
 //! pool, sized from the global Rayon pool's width on first parallel use.
 
-use std::panic::resume_unwind;
 use std::sync::OnceLock;
 use std::thread;
 
@@ -209,8 +208,8 @@ fn build_pool() -> Option<Pool> {
 }
 
 /// Run `build` on a new thread, which belongs to no Rayon pool, and return
-/// its result, or `None` when the thread cannot be spawned. A panic in
-/// `build` is re-raised on the caller.
+/// its result. `None` when the thread cannot be spawned or `build` panics, as
+/// `rayon::current_num_threads` does when the global pool cannot be started.
 ///
 /// `build_pool` needs such a thread when its caller is a Rayon worker:
 ///
@@ -221,7 +220,7 @@ fn build_pool() -> Option<Pool> {
 ///   initialisation of `POOL` and hang. Joining a thread runs no Rayon job.
 fn on_plain_thread(build: impl FnOnce() -> Option<Pool> + Send + 'static) -> Option<Pool> {
     let handle = thread::Builder::new().spawn(build).ok()?;
-    handle.join().unwrap_or_else(|panic| resume_unwind(panic))
+    handle.join().ok().flatten()
 }
 
 /// The placement token for a strided-perm copy under `policy`, on the
