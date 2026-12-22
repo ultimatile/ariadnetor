@@ -1,8 +1,4 @@
 //! Placement-token and pool-construction tests for the strided-perm route.
-//!
-//! The `exec_in` tests pass a pool built here and run in Rayon pools of a
-//! chosen width, or compare with the global Rayon width, so their budgets do
-//! not depend on the host's core count.
 
 use super::*;
 
@@ -88,7 +84,7 @@ fn build_pool_on_a_rayon_worker_takes_the_global_width() {
 }
 
 #[test]
-fn a_failed_build_gives_no_pool() {
+fn a_build_that_yields_no_pool_gives_none() {
     assert!(on_plain_thread(|| None).is_none());
 }
 

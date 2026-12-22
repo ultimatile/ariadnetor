@@ -196,9 +196,9 @@ fn pool() -> Option<&'static Pool> {
     POOL.get_or_init(build_pool).as_ref()
 }
 
-/// Build a pool as wide as the global Rayon pool, so that
-/// `RAYON_NUM_THREADS` bounds both. The caller may be a worker of any Rayon
-/// pool.
+/// Build a pool as wide as the global Rayon pool, so that a limit on that
+/// pool, such as `RAYON_NUM_THREADS`, limits this one too. The caller may be a
+/// worker of any Rayon pool.
 fn build_pool() -> Option<Pool> {
     on_plain_thread(|| {
         Pool::builder()
@@ -208,20 +208,20 @@ fn build_pool() -> Option<Pool> {
     })
 }
 
-/// Run `build` on a new thread, which belongs to no Rayon pool, and wait for
-/// it. `None` when the thread cannot be spawned; a panic in `build` is
-/// re-raised on the caller.
+/// Run `build` on a new thread, which belongs to no Rayon pool, and return
+/// its result, or `None` when the thread cannot be spawned. A panic in
+/// `build` is re-raised on the caller.
 ///
 /// `build_pool` needs such a thread when its caller is a Rayon worker:
 ///
 /// * `rayon::current_num_threads` reads the pool of the calling worker, and
 ///   Rayon has no function that reads the global pool's width from there.
-/// * `Pool::build` can wait inside Rayon, where a worker runs other jobs of
-///   its pool. A transpose among them would re-enter the initialisation of
-///   `POOL` and hang. Joining a thread runs no Rayon job.
+/// * `PoolBuilder::build` can wait inside Rayon, where a worker runs other
+///   jobs of its pool. A transpose among them would re-enter the
+///   initialisation of `POOL` and hang. Joining a thread runs no Rayon job.
 fn on_plain_thread(build: impl FnOnce() -> Option<Pool> + Send + 'static) -> Option<Pool> {
-    let builder = thread::Builder::new().spawn(build).ok()?;
-    builder.join().unwrap_or_else(|panic| resume_unwind(panic))
+    let handle = thread::Builder::new().spawn(build).ok()?;
+    handle.join().unwrap_or_else(|panic| resume_unwind(panic))
 }
 
 /// The placement token for a strided-perm copy under `policy`, on the
