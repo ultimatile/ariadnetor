@@ -231,30 +231,30 @@ fn exec_for(policy: ExecPolicy) -> Exec<'static> {
 
 /// Map `policy` to a token on the pool `pool` yields.
 ///
-/// * `Sequential` → serial, without calling `pool`.
+/// * `Sequential` → one slot.
 /// * `Parallel(0)` → as many slots as the current Rayon pool has threads: the
 ///   caller's pool on a Rayon worker, the global pool elsewhere. A caller that
 ///   runs inside a narrower pool keeps each copy within that width.
 /// * `Parallel(n)` → `n` slots.
-/// * No pool → serial.
 ///
+/// One slot gives a serial token without calling `pool`, so a copy that
+/// cannot be split builds no pool. Without a pool the token is serial too.
 /// `Exec::new` clamps the slots to the pool's width, and strided-perm narrows
 /// them further when the copy is too small to repay a fan-out.
 fn exec_in<'p>(pool: impl FnOnce() -> Option<&'p Pool>, policy: ExecPolicy) -> Exec<'p> {
-    let n = match policy {
-        ExecPolicy::Sequential => return Exec::serial(),
+    let budget = match policy {
+        ExecPolicy::Sequential => 1,
+        ExecPolicy::Parallel(0) => rayon::current_num_threads(),
         ExecPolicy::Parallel(n) => n,
     };
+    if budget == 1 {
+        return Exec::serial();
+    }
     let Some(pool) = pool() else {
         return Exec::serial();
     };
-    // `Exec::new` fails only on a zero budget; a Rayon pool has at least one
-    // thread, and the other arm has `n > 0`.
-    let budget = if n == 0 {
-        rayon::current_num_threads()
-    } else {
-        n
-    };
+    // `Exec::new` fails only on a zero budget, and a Rayon pool has at least
+    // one thread.
     Exec::new(pool, budget).expect("the budget is nonzero")
 }
 

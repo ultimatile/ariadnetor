@@ -23,9 +23,12 @@ fn budget_on(pool: &Pool, policy: ExecPolicy) -> usize {
 }
 
 #[test]
-fn sequential_is_serial() {
-    let pool = pool_of(4);
-    assert_eq!(budget_on(&pool, ExecPolicy::Sequential), 1);
+fn a_one_slot_token_is_serial_and_asks_for_no_pool() {
+    let one_slot = |policy| budget(exec_in(|| panic!("asked for the pool"), policy));
+    assert_eq!(one_slot(ExecPolicy::Sequential), 1);
+    assert_eq!(one_slot(ExecPolicy::Parallel(1)), 1);
+    let got = rayon_pool(1).install(|| one_slot(ExecPolicy::Parallel(0)));
+    assert_eq!(got, 1);
 }
 
 /// The pool is one thread wider than the global Rayon pool, so a budget taken
@@ -60,7 +63,7 @@ fn parallel_n_is_clamped_to_the_pool_only() {
 
 #[test]
 fn parallel_without_a_pool_is_serial() {
-    assert_eq!(budget(exec_in(|| None, ExecPolicy::Parallel(0))), 1);
+    assert_eq!(budget(exec_in(|| None, ExecPolicy::Parallel(2))), 1);
 }
 
 #[test]

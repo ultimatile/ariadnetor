@@ -60,6 +60,19 @@ pub(crate) fn to_faer_par(policy: ExecPolicy) -> faer::Par {
 /// `Parallel(n)` is a partitioning hint rather than a thread count.
 /// Holds a `PerformanceManager` that drives the `par_for_*` dispatch
 /// decisions for each op based on a hardware-aware threshold table.
+///
+/// # Transpose pool
+///
+/// Parallel transposes run on a dedicated pool as wide as the global Rayon
+/// pool. It is built on first use and kept for the life of the process.
+///
+/// * Building it starts the global Rayon pool if nothing has yet, so configure
+///   that pool first.
+/// * On Linux, the threads started then inherit the CPU affinity of the thread
+///   whose transpose came first, including a transpose inside a permutation or
+///   a contraction. An application that restricts its Rayon workers to some
+///   cores should run a parallel transpose from an unrestricted thread before
+///   it uses them.
 #[derive(Debug, Clone)]
 pub struct NativeBackend {
     perf: PerformanceManager,
@@ -150,20 +163,14 @@ impl ComputeBackend for NativeBackend {
     /// Transpose tensor axes according to permutation.
     ///
     /// Copies through strided-perm, conjugating each element of a complex
-    /// type when `conj` is set. Under `ExecPolicy::Parallel(n)` a copy large
-    /// enough to split runs on a dedicated pool, using at most `n` of its
-    /// threads. Any other copy, and every copy when that pool cannot be built,
-    /// runs on the calling thread. For `n == 0` the limit is the width of the
-    /// current Rayon pool (the global one unless the caller installed another).
-    /// The limit holds for each call, not for concurrent calls together. A
-    /// Rayon worker that calls this blocks until the copy is done and runs no
-    /// other job of its pool meanwhile.
-    ///
-    /// The first call under `Parallel` builds the dedicated pool, as wide as
-    /// the global Rayon pool, and starts the global pool if nothing has yet.
-    /// Configure the global pool before that call. On Linux, the threads
-    /// started by that call inherit the CPU affinity of the calling thread, so
-    /// make it from a thread that is not pinned.
+    /// type when `conj` is set. Under `ExecPolicy::Parallel(n)` strided-perm
+    /// may split the copy over at most `n` threads of the transpose pool that
+    /// [`NativeBackend`] describes; a copy it does not split runs on the
+    /// calling thread. For `n == 0` the limit is the width of the current
+    /// Rayon pool (the global one unless the caller installed another). The
+    /// limit holds for each call, not for concurrent calls together. A Rayon
+    /// worker that calls this blocks until the copy is done and runs no other
+    /// job of its pool meanwhile.
     ///
     /// # Errors
     ///
