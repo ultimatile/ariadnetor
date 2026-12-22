@@ -152,8 +152,11 @@ impl ComputeBackend for NativeBackend {
     /// Copies through strided-perm, conjugating each element of a complex
     /// type when `conj` is set. Under `ExecPolicy::Parallel(n)` the copy runs
     /// on a dedicated pool sized from the global Rayon pool, using at most
-    /// `n` of its threads (all of them for `n == 0`) and fewer when the copy
-    /// is small; a call made on a Rayon worker runs on the calling thread.
+    /// `n` of its threads and fewer when the copy is small. For `n == 0` the
+    /// limit is the width of the current Rayon pool (the global one unless the
+    /// caller installed another). The limit holds for each call, not for
+    /// concurrent calls together. A Rayon worker that calls this blocks until
+    /// the copy is done and runs no other job of its pool meanwhile.
     ///
     /// # Errors
     ///
