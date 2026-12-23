@@ -228,12 +228,13 @@ fn on_plain_thread(build: impl FnOnce() -> Option<Pool> + Send + 'static) -> Opt
     handle.join().ok().flatten()
 }
 
-/// Held by the Rayon worker whose copy is using the shared pool.
+/// Held by a Rayon worker during a copy that strided-perm's estimate would
+/// split over the shared pool.
 static WORKER_TURN: Mutex<()> = Mutex::new(());
 
 /// Run `copy` on `len` elements with `exec`, or with a serial token when the
-/// caller is a Rayon worker, the copy would be split and another worker holds
-/// `turn`.
+/// caller is a Rayon worker, the estimate would split the copy and another
+/// worker holds `turn`.
 ///
 /// The items of an outer `par_iter` tend to transpose at the same time. The
 /// pool is no wider than the global Rayon pool, so if every worker handed its
@@ -273,9 +274,9 @@ fn exec_for(policy: ExecPolicy) -> Exec<'static> {
 /// Map `policy` to a token on the pool `pool` yields.
 ///
 /// * `Sequential` → one slot.
-/// * `Parallel(0)` → as many slots as the current Rayon pool has threads: the
-///   caller's pool on a Rayon worker, the global pool elsewhere. A caller that
-///   runs inside a narrower pool keeps each copy within that width.
+/// * `Parallel(0)` → on a Rayon worker, as many slots as its pool has threads,
+///   so that a caller inside a narrower pool keeps each copy within that width.
+///   Elsewhere, the whole width of `pool`.
 /// * `Parallel(n)` → `n` slots.
 ///
 /// One slot gives a serial token without calling `pool`, so a copy limited to
@@ -285,6 +286,7 @@ fn exec_for(policy: ExecPolicy) -> Exec<'static> {
 fn exec_in<'p>(pool: impl FnOnce() -> Option<&'p Pool>, policy: ExecPolicy) -> Exec<'p> {
     let budget = match policy {
         ExecPolicy::Sequential => 1,
+        ExecPolicy::Parallel(0) if rayon::current_thread_index().is_none() => usize::MAX,
         ExecPolicy::Parallel(0) => rayon::current_num_threads(),
         ExecPolicy::Parallel(n) => n,
     };

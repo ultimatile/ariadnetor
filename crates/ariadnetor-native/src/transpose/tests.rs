@@ -31,13 +31,12 @@ fn a_one_slot_token_is_serial_and_asks_for_no_pool() {
     assert_eq!(got, 1);
 }
 
-/// The pool is one thread wider than the global Rayon pool, so a budget taken
-/// from the pool's own width would differ.
+/// The pool is one thread wider than the global Rayon pool, so a budget read
+/// from Rayon would differ.
 #[test]
-fn parallel_zero_off_a_rayon_worker_takes_the_global_width() {
-    let global = rayon::current_num_threads();
-    let pool = pool_of(global + 1);
-    assert_eq!(budget_on(&pool, ExecPolicy::Parallel(0)), global);
+fn parallel_zero_off_a_rayon_worker_takes_the_pools_width() {
+    let width = rayon::current_num_threads() + 1;
+    assert_eq!(budget_on(&pool_of(width), ExecPolicy::Parallel(0)), width);
 }
 
 #[test]
@@ -151,5 +150,47 @@ fn a_turn_poisoned_by_a_panicking_copy_still_works() {
         assert!(turn.is_poisoned());
         assert!(slots_alone(&turn, &pool, LARGE) > 1);
         assert_eq!(slots_during(&turn, &pool, LARGE, LARGE), 1);
+    });
+}
+
+thread_local! {
+    static SLOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// A `CopyFn` that copies nothing and records the slots it was given.
+fn record_slots(
+    _: &mut StridedViewMut<'_, f64>,
+    _: &StridedView<'_, f64>,
+    exec: Exec<'_>,
+) -> strided_view::Result<()> {
+    SLOTS.set(budget(exec));
+    Ok(())
+}
+
+/// The slots `strided_with` gives a `LARGE` transpose under `Parallel(2)`.
+fn slots_of_a_transpose() -> usize {
+    let input = vec![0.0; LARGE];
+    let mut output = vec![0.0; LARGE];
+    let desc = TransposeDescriptor {
+        input: &input,
+        output: &mut output,
+        shape: &[LARGE / 4096, 4096],
+        perm: &[1, 0],
+        order: MemoryOrder::ColumnMajor,
+        conj: false,
+        policy: ExecPolicy::Parallel(2),
+    };
+    strided_with(desc, record_slots).unwrap();
+    SLOTS.get()
+}
+
+#[test]
+fn transposes_on_rayon_workers_share_one_turn() {
+    let width = pool().expect("pool builds").width().get();
+    rayon_pool(1).install(|| {
+        let turn = WORKER_TURN.lock().unwrap();
+        assert_eq!(slots_of_a_transpose(), 1);
+        drop(turn);
+        assert_eq!(slots_of_a_transpose(), width.min(2));
     });
 }

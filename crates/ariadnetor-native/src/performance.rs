@@ -85,8 +85,8 @@ impl ThresholdTable {
     ///
     /// `transpose` permits parallelism from 131_072 total elements, below the
     /// smallest copy strided-perm splits (see [`ThresholdTable::laptop`]), so
-    /// strided-perm alone decides when a copy fans out. The dispatch key is
-    /// total elements for any rank.
+    /// this value never keeps a copy serial that strided-perm would split. The
+    /// dispatch key is total elements for any rank.
     pub fn workstation() -> Self {
         Self {
             svd: usize::MAX,
