@@ -191,8 +191,8 @@ fn strided_failure(e: impl std::fmt::Display) -> BackendError {
 }
 
 /// The process-wide pool the strided-perm route runs parallel copies on,
-/// built on first parallel use. `None` when the pool could not be built;
-/// parallel copies then run serially.
+/// built for the first transpose allowed more than one slot, whatever its
+/// size. `None` when the pool could not be built; copies then run serially.
 static POOL: OnceLock<Option<Pool>> = OnceLock::new();
 
 /// The shared pool. Its threads are separate from the global Rayon pool's.
@@ -232,9 +232,10 @@ fn on_plain_thread(build: impl FnOnce() -> Option<Pool> + Send + 'static) -> Opt
 /// split over the shared pool.
 static WORKER_TURN: Mutex<()> = Mutex::new(());
 
-/// Run `copy` on `len` elements with `exec`, or with a serial token when the
-/// caller is a Rayon worker, the estimate would split the copy and another
-/// worker holds `turn`.
+/// Run `copy` on `len` elements with `exec`, narrowed to the width that
+/// strided-perm's estimate gives such a copy. When that is more than one slot,
+/// the caller is a Rayon worker and another worker holds `turn`, `copy` gets a
+/// serial token instead.
 ///
 /// The items of an outer `par_iter` tend to transpose at the same time. The
 /// pool is no wider than the global Rayon pool, so if every worker handed its
