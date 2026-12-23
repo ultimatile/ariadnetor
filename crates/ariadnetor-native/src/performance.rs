@@ -54,12 +54,11 @@ impl ThresholdTable {
     ///
     /// `transpose` permits parallelism from 65_536 total elements.
     /// strided-perm picks its own width and keeps a copy on one thread until
-    /// it is large enough to repay a fan-out, which under the cost model of
-    /// strided-perm 0.15 and threadteam 0.6 takes about 150_000 elements or
-    /// more on every host class for a caller outside the transpose pool, as
-    /// every `NativeBackend::transpose` caller is. This value only has to sit
-    /// below that point; below it `par_for_transpose` returns `Sequential`,
-    /// which mints no parallel token.
+    /// it is large enough to repay a fan-out, which under its cost model takes
+    /// about 150_000 elements or more on every host class for a caller outside
+    /// the transpose pool, as every `NativeBackend::transpose` caller is. This
+    /// value only has to sit below that point; below it `par_for_transpose`
+    /// returns `Sequential`, which mints no parallel token.
     pub fn laptop() -> Self {
         Self {
             svd: 384,

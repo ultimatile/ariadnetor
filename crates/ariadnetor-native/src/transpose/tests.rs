@@ -100,6 +100,11 @@ fn a_panic_in_the_build_gives_none() {
 const LARGE: usize = 1 << 24;
 const SMALL: usize = 1 << 10;
 
+/// A 4-thread pool and a turn that no other test shares.
+fn pool_and_turn() -> (Pool, Mutex<()>) {
+    (pool_of(4), Mutex::new(()))
+}
+
 /// The slots `in_turn` hands to a copy of `inner` elements that starts, on the
 /// same thread, while a copy of `outer` elements is in progress.
 fn slots_during(turn: &Mutex<()>, pool: &Pool, outer: usize, inner: usize) -> usize {
@@ -115,7 +120,7 @@ fn slots_alone(turn: &Mutex<()>, pool: &Pool, len: usize) -> usize {
 
 #[test]
 fn one_large_worker_copy_at_a_time_gets_the_pool() {
-    let (pool, turn) = (pool_of(4), Mutex::new(()));
+    let (pool, turn) = pool_and_turn();
     rayon_pool(2).install(|| {
         assert_eq!(slots_during(&turn, &pool, LARGE, LARGE), 1);
         assert!(slots_alone(&turn, &pool, LARGE) > 1);
@@ -124,7 +129,7 @@ fn one_large_worker_copy_at_a_time_gets_the_pool() {
 
 #[test]
 fn a_small_worker_copy_does_not_hold_the_turn() {
-    let (pool, turn) = (pool_of(4), Mutex::new(()));
+    let (pool, turn) = pool_and_turn();
     rayon_pool(2).install(|| {
         assert_eq!(slots_alone(&turn, &pool, SMALL), 1);
         assert!(slots_during(&turn, &pool, SMALL, LARGE) > 1);
@@ -133,13 +138,13 @@ fn a_small_worker_copy_does_not_hold_the_turn() {
 
 #[test]
 fn copies_off_rayon_workers_take_no_turn() {
-    let (pool, turn) = (pool_of(4), Mutex::new(()));
+    let (pool, turn) = pool_and_turn();
     assert!(slots_during(&turn, &pool, LARGE, LARGE) > 1);
 }
 
 #[test]
 fn a_turn_poisoned_by_a_panicking_copy_still_works() {
-    let (pool, turn) = (pool_of(4), Mutex::new(()));
+    let (pool, turn) = pool_and_turn();
     rayon_pool(2).install(|| {
         let copy = || {
             in_turn(&turn, Exec::new(&pool, 4).unwrap(), LARGE, |_| {
@@ -167,7 +172,7 @@ fn record_slots(
     Ok(())
 }
 
-/// The slots `strided_with` gives a `LARGE` transpose under `Parallel(2)`.
+/// The slots `strided_with` gives a `LARGE` transpose under `Parallel(0)`.
 fn slots_of_a_transpose() -> usize {
     let input = vec![0.0; LARGE];
     let mut output = vec![0.0; LARGE];
@@ -178,7 +183,7 @@ fn slots_of_a_transpose() -> usize {
         perm: &[1, 0],
         order: MemoryOrder::ColumnMajor,
         conj: false,
-        policy: ExecPolicy::Parallel(2),
+        policy: ExecPolicy::Parallel(0),
     };
     strided_with(desc, record_slots).unwrap();
     SLOTS.get()
@@ -187,7 +192,7 @@ fn slots_of_a_transpose() -> usize {
 #[test]
 fn transposes_on_rayon_workers_share_one_turn() {
     let width = pool().expect("pool builds").width().get();
-    rayon_pool(1).install(|| {
+    rayon_pool(2).install(|| {
         let turn = WORKER_TURN.lock().unwrap();
         assert_eq!(slots_of_a_transpose(), 1);
         drop(turn);

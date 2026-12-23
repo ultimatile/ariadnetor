@@ -64,16 +64,16 @@ pub(crate) fn to_faer_par(policy: ExecPolicy) -> faer::Par {
 /// # Transpose pool
 ///
 /// Parallel transposes run on a dedicated pool as wide as the global Rayon
-/// pool. The first transpose that may use more than one thread builds it, and
-/// it is kept for the life of the process.
+/// pool. It is built when a transpose under `ExecPolicy::Parallel` first asks
+/// for it, whatever the size of the copy, and kept for the life of the process.
 ///
 /// * Building it starts the global Rayon pool if nothing has yet, so configure
 ///   that pool first.
 /// * On Linux, the threads started then inherit the CPU affinity of the thread
 ///   that ran that transpose, which may be part of a permutation or a
 ///   contraction. An application that restricts its Rayon workers to some
-///   cores should run such a transpose from an unrestricted thread before it
-///   uses them.
+///   cores should first run a transpose under `ExecPolicy::Parallel(0)` from
+///   an unrestricted thread outside Rayon.
 #[derive(Debug, Clone)]
 pub struct NativeBackend {
     perf: PerformanceManager,
