@@ -12,10 +12,11 @@
 //! real `conj = true` transpose is a plain copy.
 //!
 //! A copy that strided-perm splits runs on a dedicated `threadteam` pool, not
-//! on a Rayon pool; any other copy runs on the calling thread.
+//! on the global Rayon pool; any other copy runs on the calling thread.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, TryLockError};
 use std::thread;
+use std::time::Duration;
 
 use ariadnetor_core::Scalar;
 use ariadnetor_core::backend::{BackendError, ExecPolicy, MemoryOrder, TransposeDescriptor};
@@ -168,8 +169,12 @@ fn strided_with<T: Scalar>(
         .map(stride_to_isize)
         .collect();
     let src = StridedView::new(input, &dims, &src_strides, 0).map_err(strided_failure)?;
+    let len = output.len();
     let mut dst = StridedViewMut::new(output, &dims, &dst_strides, 0).map_err(strided_failure)?;
-    copy(&mut dst, &src, exec_for(policy)).map_err(strided_failure)
+    in_turn(&WORKER_TURN, exec_for(policy), len, |exec| {
+        copy(&mut dst, &src, exec)
+    })
+    .map_err(strided_failure)
 }
 
 /// Convert a stride to the `isize` strided-view takes.
@@ -221,6 +226,42 @@ fn build_pool() -> Option<Pool> {
 fn on_plain_thread(build: impl FnOnce() -> Option<Pool> + Send + 'static) -> Option<Pool> {
     let handle = thread::Builder::new().spawn(build).ok()?;
     handle.join().ok().flatten()
+}
+
+/// Held by the Rayon worker whose copy is using the shared pool.
+static WORKER_TURN: Mutex<()> = Mutex::new(());
+
+/// Run `copy` on `len` elements with `exec`, or with a serial token when the
+/// caller is a Rayon worker, the copy would be split and another worker holds
+/// `turn`.
+///
+/// The items of an outer `par_iter` tend to transpose at the same time. The
+/// pool is no wider than the global Rayon pool, so if every worker handed its
+/// copy over, a batch that already fills the cores would gain none and pay for
+/// the hand-over. A lone call, such as one made directly inside
+/// `ThreadPool::install`, finds the turn free.
+fn in_turn<'p, R>(
+    turn: &Mutex<()>,
+    exec: Exec<'p>,
+    len: usize,
+    copy: impl FnOnce(Exec<'p>) -> R,
+) -> R {
+    // strided-perm narrows the token by the same estimate. Doing it here first
+    // keeps a copy too small to split from holding the turn.
+    let estimate = Duration::from_secs_f64(len as f64 * strided_perm::copy_ns_per_element() * 1e-9);
+    let width = exec.width_for(estimate, 1);
+    let exec = exec.limit(width);
+    if width.get() == 1 || rayon::current_thread_index().is_none() {
+        return copy(exec);
+    }
+    // Bound to a name so that the turn is held until `copy` returns. The lock
+    // guards no data, so one poisoned by a panicking copy is as good as free.
+    let turn = turn.try_lock();
+    let exec = match turn {
+        Err(TryLockError::WouldBlock) => Exec::serial(),
+        Ok(_) | Err(TryLockError::Poisoned(_)) => exec,
+    };
+    copy(exec)
 }
 
 /// The placement token for a strided-perm copy under `policy`, on the

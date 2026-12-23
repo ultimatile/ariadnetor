@@ -95,3 +95,61 @@ fn a_build_that_yields_no_pool_gives_none() {
 fn a_panic_in_the_build_gives_none() {
     assert!(on_plain_thread(|| panic!("raised by the build")).is_none());
 }
+
+/// Element counts strided-perm splits, and keeps on one thread, on a 4-thread
+/// pool on every host class.
+const LARGE: usize = 1 << 24;
+const SMALL: usize = 1 << 10;
+
+/// The slots `in_turn` hands to a copy of `inner` elements that starts, on the
+/// same thread, while a copy of `outer` elements is in progress.
+fn slots_during(turn: &Mutex<()>, pool: &Pool, outer: usize, inner: usize) -> usize {
+    let exec = || Exec::new(pool, 4).unwrap();
+    in_turn(turn, exec(), outer, |_| {
+        in_turn(turn, exec(), inner, budget)
+    })
+}
+
+fn slots_alone(turn: &Mutex<()>, pool: &Pool, len: usize) -> usize {
+    in_turn(turn, Exec::new(pool, 4).unwrap(), len, budget)
+}
+
+#[test]
+fn one_large_worker_copy_at_a_time_gets_the_pool() {
+    let (pool, turn) = (pool_of(4), Mutex::new(()));
+    rayon_pool(2).install(|| {
+        assert_eq!(slots_during(&turn, &pool, LARGE, LARGE), 1);
+        assert!(slots_alone(&turn, &pool, LARGE) > 1);
+    });
+}
+
+#[test]
+fn a_small_worker_copy_does_not_hold_the_turn() {
+    let (pool, turn) = (pool_of(4), Mutex::new(()));
+    rayon_pool(2).install(|| {
+        assert_eq!(slots_alone(&turn, &pool, SMALL), 1);
+        assert!(slots_during(&turn, &pool, SMALL, LARGE) > 1);
+    });
+}
+
+#[test]
+fn copies_off_rayon_workers_take_no_turn() {
+    let (pool, turn) = (pool_of(4), Mutex::new(()));
+    assert!(slots_during(&turn, &pool, LARGE, LARGE) > 1);
+}
+
+#[test]
+fn a_turn_poisoned_by_a_panicking_copy_still_works() {
+    let (pool, turn) = (pool_of(4), Mutex::new(()));
+    rayon_pool(2).install(|| {
+        let copy = || {
+            in_turn(&turn, Exec::new(&pool, 4).unwrap(), LARGE, |_| {
+                panic!("raised by the copy")
+            })
+        };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(copy)).unwrap_err();
+        assert!(turn.is_poisoned());
+        assert!(slots_alone(&turn, &pool, LARGE) > 1);
+        assert_eq!(slots_during(&turn, &pool, LARGE, LARGE), 1);
+    });
+}

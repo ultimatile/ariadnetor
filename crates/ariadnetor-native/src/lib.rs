@@ -169,9 +169,12 @@ impl ComputeBackend for NativeBackend {
     /// [`NativeBackend`] describes; a copy it does not split runs on the
     /// calling thread. For `n == 0` the limit is the width of the current
     /// Rayon pool (the global one unless the caller installed another). The
-    /// limit holds for each call, not for concurrent calls together. A Rayon
-    /// worker that calls this blocks until the copy is done and runs no other
-    /// job of its pool meanwhile.
+    /// limit holds for each call, not for concurrent calls together.
+    ///
+    /// Calls made on Rayon workers use the transpose pool one at a time: while
+    /// one does, the others copy on their calling threads. The worker whose
+    /// copy is on the pool blocks until it is done and runs no other job of its
+    /// own pool meanwhile.
     ///
     /// # Errors
     ///
