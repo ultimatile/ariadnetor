@@ -64,7 +64,8 @@ pub(crate) fn to_faer_par(policy: ExecPolicy) -> faer::Par {
 /// # Transpose pool
 ///
 /// Transposes that strided-perm splits run on a dedicated pool as wide as the
-/// global Rayon pool, built on demand and kept for the life of the process.
+/// global Rayon pool. Any transpose under `ExecPolicy::Parallel` may build it,
+/// even one too small to split, and it is kept for the life of the process.
 ///
 /// * Building it starts the global Rayon pool if nothing has yet, so configure
 ///   that pool first.

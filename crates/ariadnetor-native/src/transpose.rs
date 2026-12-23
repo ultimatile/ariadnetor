@@ -281,9 +281,7 @@ fn exec_for(policy: ExecPolicy) -> Exec<'static> {
 /// * `Parallel(n)` → `n` slots.
 ///
 /// One slot gives a serial token without calling `pool`. Without a pool the
-/// token is serial too.
-/// `Exec::new` clamps the slots to the pool's width, and strided-perm narrows
-/// them further when the copy is too small to repay a fan-out.
+/// token is serial too. `Exec::new` clamps the slots to the pool's width.
 fn exec_in<'p>(pool: impl FnOnce() -> Option<&'p Pool>, policy: ExecPolicy) -> Exec<'p> {
     let budget = match policy {
         ExecPolicy::Sequential => 1,

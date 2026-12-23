@@ -217,8 +217,7 @@ fn run_transpose<T: Sample>(
 
 const ORDERS: [MemoryOrder; 2] = [MemoryOrder::RowMajor, MemoryOrder::ColumnMajor];
 /// `Parallel(1)` is a one-slot budget, and `Parallel(64)` exceeds the pool's
-/// width on any host with fewer than 64 Rayon threads, so both ends of the
-/// budget range are copied for real there.
+/// width on any host with fewer than 64 Rayon threads.
 const POLICIES: [ExecPolicy; 5] = [
     ExecPolicy::Sequential,
     ExecPolicy::Parallel(0),
