@@ -240,8 +240,9 @@ fn init_with(
 ///
 /// The names do more than label the threads. Without one, `threadteam` may
 /// take over the threads of a dropped pool, and on Linux it then waits for each
-/// of them. The build would hang if one of those threads were itself waiting
-/// for the transpose pool. A pool with named threads always starts new ones.
+/// of them. The build for [`POOL`]'s first transpose would hang if that
+/// transpose, or another one waiting for `POOL`, ran on such a thread. A pool
+/// with named threads always starts new ones.
 fn named_pool(threads: usize) -> Result<Pool, String> {
     Pool::builder()
         .threads(threads)
