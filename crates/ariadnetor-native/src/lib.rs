@@ -10,6 +10,7 @@
 
 #![deny(missing_docs)]
 
+mod dispatch;
 mod eig;
 mod eigh;
 mod gemm;
@@ -21,6 +22,9 @@ mod svd;
 mod transpose;
 mod tridiag_eigh;
 
+#[cfg(test)]
+mod test_util;
+
 use std::num::NonZeroUsize;
 use std::sync::{Arc, OnceLock};
 
@@ -31,6 +35,8 @@ use ariadnetor_core::backend::{
     SolveDescriptor, SvdDescriptor, TransposeDescriptor, TridiagEighDescriptor,
 };
 use num_complex::Complex;
+
+use dispatch::{JOB_TURN, run_op, work_size};
 
 pub use performance::{PerformanceManager, ThresholdTable};
 
@@ -56,11 +62,22 @@ pub(crate) fn to_faer_par(policy: ExecPolicy) -> faer::Par {
 /// This is the sole owner of the faer and strided-perm dependencies in the
 /// workspace.
 /// Other crates access these capabilities through the `ComputeBackend` trait.
-/// The faer ops run on the current Rayon pool (the global one unless the
+/// The faer ops split over the current Rayon pool (the global one unless the
 /// caller installed another): `ExecPolicy::Parallel(0)` takes its width, and
 /// `Parallel(n)` is a partitioning hint rather than a thread count.
 /// Holds a `PerformanceManager` that drives the `par_for_*` dispatch
 /// decisions for each op based on a hardware-aware threshold table.
+///
+/// # Threads of the faer ops
+///
+/// A faer op starts on the thread that calls it, with one exception: a parallel
+/// op called off the Rayon workers may run as a whole on a worker of the global
+/// Rayon pool while the calling thread waits. It then uses the stack of that
+/// worker, whose size `rayon::ThreadPoolBuilder::stack_size` sets.
+///
+/// No job on the pool an op splits over may wait for the thread that called the
+/// op. A worker that waits for a part of the op can pick such a job up, and then
+/// neither of them finishes.
 ///
 /// # Transpose pool
 ///
@@ -154,6 +171,11 @@ fn tridiag_eigh_complex_unsupported() -> Result<(), BackendError> {
     ))
 }
 
+/// Run `op` with the kernels of this backend.
+fn dispatch_native<T: Scalar>(op: OpDesc<'_, T>) -> Result<(), BackendError> {
+    run_op(&NativeKernels, &JOB_TURN, op)
+}
+
 /// faer-backed decomposition / solve kernels accept column-major slices only.
 /// Reject any other order at the dispatcher boundary so per-type kernels
 /// never see a layout they cannot interpret.
@@ -183,7 +205,7 @@ impl ComputeBackend for NativeBackend {
     ///
     /// Dispatches to faer for f64/f32/`Complex<f64>`/`Complex<f32>`.
     fn gemm<T: Scalar>(&self, desc: GemmDescriptor<'_, T>) -> Result<(), BackendError> {
-        T::dispatch_op(&NativeKernels, OpDesc::Gemm(desc))
+        dispatch_native(OpDesc::Gemm(desc))
     }
 
     /// Transpose tensor axes according to permutation.
@@ -214,7 +236,7 @@ impl ComputeBackend for NativeBackend {
         if transpose::validate(&desc)? == 0 {
             return Ok(());
         }
-        T::dispatch_op(&NativeKernels, OpDesc::Transpose(desc))
+        dispatch_native(OpDesc::Transpose(desc))
     }
 
     /// Thin SVD via faer: A = U * diag(S) * Vt
@@ -225,7 +247,7 @@ impl ComputeBackend for NativeBackend {
     /// order are rejected with `BackendError::InvalidArgument`.
     fn svd<T: Scalar>(&self, desc: SvdDescriptor<'_, T>) -> Result<(), BackendError> {
         require_column_major("svd", desc.order)?;
-        T::dispatch_op(&NativeKernels, OpDesc::Svd(desc))
+        dispatch_native(OpDesc::Svd(desc))
     }
 
     /// Thin QR via faer: A = Q * R
@@ -235,7 +257,7 @@ impl ComputeBackend for NativeBackend {
     /// order are rejected with `BackendError::InvalidArgument`.
     fn qr<T: Scalar>(&self, desc: QrDescriptor<'_, T>) -> Result<(), BackendError> {
         require_column_major("qr", desc.order)?;
-        T::dispatch_op(&NativeKernels, OpDesc::Qr(desc))
+        dispatch_native(OpDesc::Qr(desc))
     }
 
     /// Thin LQ via faer: A = L * Q
@@ -246,7 +268,7 @@ impl ComputeBackend for NativeBackend {
     /// with any other order are rejected with `BackendError::InvalidArgument`.
     fn lq<T: Scalar>(&self, desc: LqDescriptor<'_, T>) -> Result<(), BackendError> {
         require_column_major("lq", desc.order)?;
-        T::dispatch_op(&NativeKernels, OpDesc::Lq(desc))
+        dispatch_native(OpDesc::Lq(desc))
     }
 
     /// Self-adjoint eigenvalue decomposition via faer
@@ -256,7 +278,7 @@ impl ComputeBackend for NativeBackend {
     /// any other order are rejected with `BackendError::InvalidArgument`.
     fn eigh<T: Scalar>(&self, desc: EighDescriptor<'_, T>) -> Result<(), BackendError> {
         require_column_major("eigh", desc.order)?;
-        T::dispatch_op(&NativeKernels, OpDesc::Eigh(desc))
+        dispatch_native(OpDesc::Eigh(desc))
     }
 
     /// Real symmetric tridiagonal eigenvalue decomposition via faer
@@ -272,7 +294,7 @@ impl ComputeBackend for NativeBackend {
         desc: TridiagEighDescriptor<'_, T>,
     ) -> Result<(), BackendError> {
         require_column_major("tridiag_eigh", desc.order)?;
-        T::dispatch_op(&NativeKernels, OpDesc::TridiagEigh(desc))
+        dispatch_native(OpDesc::TridiagEigh(desc))
     }
 
     /// General eigenvalue decomposition via faer
@@ -282,7 +304,7 @@ impl ComputeBackend for NativeBackend {
     /// any other order are rejected with `BackendError::InvalidArgument`.
     fn eig<T: Scalar>(&self, desc: EigDescriptor<'_, T>) -> Result<(), BackendError> {
         require_column_major("eig", desc.order)?;
-        T::dispatch_op(&NativeKernels, OpDesc::Eig(desc))
+        dispatch_native(OpDesc::Eig(desc))
     }
 
     /// Linear solve via faer LU decomposition with partial pivoting
@@ -292,21 +314,21 @@ impl ComputeBackend for NativeBackend {
     /// order are rejected with `BackendError::InvalidArgument`.
     fn solve<T: Scalar>(&self, desc: SolveDescriptor<'_, T>) -> Result<(), BackendError> {
         require_column_major("solve", desc.order)?;
-        T::dispatch_op(&NativeKernels, OpDesc::Solve(desc))
+        dispatch_native(OpDesc::Solve(desc))
     }
 
     fn par_for_svd(&self, m: usize, n: usize) -> ExecPolicy {
-        let work_proxy = (m as f64 * n as f64 * m.min(n) as f64).cbrt() as usize;
+        let work_proxy = work_size(m, n, m.min(n));
         PerformanceManager::policy_by_n(self.perf.thresholds().svd, work_proxy)
     }
 
     fn par_for_qr(&self, m: usize, n: usize) -> ExecPolicy {
-        let work_proxy = (m as f64 * n as f64 * m.min(n) as f64).cbrt() as usize;
+        let work_proxy = work_size(m, n, m.min(n));
         PerformanceManager::policy_by_n(self.perf.thresholds().qr, work_proxy)
     }
 
     fn par_for_lq(&self, m: usize, n: usize) -> ExecPolicy {
-        let work_proxy = (m as f64 * n as f64 * m.min(n) as f64).cbrt() as usize;
+        let work_proxy = work_size(m, n, m.min(n));
         PerformanceManager::policy_by_n(self.perf.thresholds().lq, work_proxy)
     }
 
@@ -319,7 +341,7 @@ impl ComputeBackend for NativeBackend {
     }
 
     fn par_for_gemm(&self, m: usize, n: usize, k: usize) -> ExecPolicy {
-        let work_proxy = (m as f64 * n as f64 * k as f64).cbrt() as usize;
+        let work_proxy = work_size(m, n, k);
         PerformanceManager::policy_by_n(self.perf.thresholds().gemm, work_proxy)
     }
 
