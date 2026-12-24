@@ -113,11 +113,10 @@ where
         #[cfg(feature = "arpack")]
         LocalEigensolverParams::Arpack(p) => {
             let res = arpack_smallest::<T, _>(&heff, dim, p)?;
-            // See `super::heff::dmrg_2site_step` ARPACK arm for the
-            // rationale: the step-level converged flag tracks
-            // ARPACK's relative-tol stopping (Ok return), not the
-            // absolute-tol divergence indicator that ARPACK exposes
-            // as `ArpackResult.converged`.
+            // The step-level converged flag tracks ARPACK's
+            // relative-tol stopping (Ok return), not the absolute-tol
+            // divergence indicator that ARPACK exposes as
+            // `ArpackResult.converged`.
             (
                 res.eigenvalue,
                 res.eigenvector,

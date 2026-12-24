@@ -351,10 +351,7 @@ fn bsp_heff_step_stale_right_index_pinpoint() {
 // (with the same total dim and the same direction as the original).
 // All earlier checks pass — rank and total-dim equality. The first
 // `check_qn_pair("left.bot_ket vs psi.axis 0 (MPS[i].left_bond)", _)`
-// fails on sector-list mismatch. Under the stub `Ok(())` mutation,
-// that call returns success, validation continues, and the surfaced
-// error has a different `field` string. Exact-match `field` binding
-// distinguishes original from mutation.
+// fails on sector-list mismatch.
 #[test]
 fn bsp_heff_step_qn_mismatch_contracted_axis_sectors() {
     let (_, mpo, envs) = n2_f64_chain();
