@@ -15,14 +15,15 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use super::helpers::{
-    apply_ok, bsp_mps_contract_full, cap, cm_dense_tensor, make_identity_mpo, make_identity_u1_mpo,
-    mps_to_dense, random_mps, random_tensor, relative_frobenius, target_only,
+    apply_ok, bsp_mps_contract_full, cap, cm_dense_tensor, make_2site_entangled_u1_mps,
+    make_identity_mpo, make_identity_u1_mpo, mps_to_dense, random_mps, random_tensor,
+    relative_frobenius, target_only,
 };
 
-type U1Mps = Mps<BlockSparseStorage<f64>, BlockSparseLayout<U1Sector>>;
-type U1Mpo = Mpo<BlockSparseStorage<f64>, BlockSparseLayout<U1Sector>>;
+type U1Storage = BlockSparseStorage<f64>;
+type U1Layout = BlockSparseLayout<U1Sector>;
 
-fn u1_mps_to_dense(psi: &U1Mps) -> DenseTensor<f64> {
+fn u1_mps_to_dense(psi: &Mps<U1Storage, U1Layout>) -> DenseTensor<f64> {
     densify_bsp_f64(&bsp_mps_contract_full(psi))
 }
 
@@ -66,7 +67,7 @@ fn sectors(sectors: &[(i32, usize)]) -> Vec<(U1Sector, usize)> {
 }
 
 /// BlockSparse counterpart of [`random_problem`], at total charge 3.
-fn random_u1_problem() -> (U1Mpo, U1Mps) {
+fn random_u1_problem() -> (Mpo<U1Storage, U1Layout>, Mps<U1Storage, U1Layout>) {
     let mut rng = StdRng::seed_from_u64(3);
     let phys = sectors(&[(0, 1), (1, 1)]);
     let psi_bonds = [
@@ -105,7 +106,7 @@ fn random_u1_problem() -> (U1Mpo, U1Mps) {
 }
 
 /// BlockSparse counterpart of [`regauged`].
-fn regauged_u1(op: &U1Mpo) -> U1Mpo {
+fn regauged_u1(op: &Mpo<U1Storage, U1Layout>) -> Mpo<U1Storage, U1Layout> {
     let backend = NativeBackend::new();
     let bond = sectors(&[(0, 2)]);
     let [x, x_inv] = [X, X_INV].map(|m| {
@@ -249,6 +250,43 @@ fn zero_mpo_sites_give_the_zero_state_block_sparse() {
     check_zero_state(&op, &psi, u1_mps_to_dense);
 }
 
+/// Applies a two-site identity whose last site is scaled to entries of `1.5e308`,
+/// which are finite while their norm is not. `psi` must have norm below one.
+fn check_overflowing_site_norm<St, L>(
+    op: &Mpo<St, L>,
+    psi: &Mps<St, L>,
+    to_dense: fn(&Mps<St, L>) -> DenseTensor<f64>,
+) where
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+    Mps<St, L>: MpsOps<f64, Storage = St, Layout = L>,
+    NativeBackend: OpsFor<St>,
+{
+    let phi = apply_ok(&NativeBackend::new(), op, psi, None, ApplyMethod::ZipUp);
+    let state = to_dense(&phi).scaled(1e-300).scaled(1.0 / 1.5e8);
+    let distance = relative_frobenius(&state, &to_dense(psi));
+    assert!(distance < 1e-12, "{distance}");
+}
+
+#[test]
+fn an_mpo_site_whose_norm_overflows_is_applied() {
+    let mut op = make_identity_mpo(2, 2);
+    op.site_mut(1).scale(1.5e308);
+    assert!(op.site(1).norm().is_infinite());
+    let psi = random_mps(&[2; 2], &[1, 2, 1], 5);
+    check_overflowing_site_norm(&op, &psi, mps_to_dense);
+}
+
+#[test]
+fn an_mpo_site_whose_norm_overflows_is_applied_block_sparse() {
+    let mut op = make_identity_u1_mpo(2);
+    op.site_mut(1).scale(1.5e308);
+    assert!(op.site(1).norm().is_infinite());
+    let mut psi = make_2site_entangled_u1_mps();
+    psi.site_mut(0).scale(1.0 / 16.0);
+    check_overflowing_site_norm(&op, &psi, u1_mps_to_dense);
+}
+
 #[test]
 fn a_charged_mpo_site_keeps_the_product() {
     let backend = NativeBackend::new();
@@ -265,7 +303,7 @@ fn a_charged_mpo_site_keeps_the_product() {
 const FACTORS: [f64; 3] = [6.0, 1.0 / 3.0, 0.5];
 
 /// Nonzero entries `(left, phys, right)` of the sites of `0.8 |100⟩ + 0.6 |001⟩`,
-/// with the charge so far as the bond index.
+/// with the charge so far as the index of the two inner bonds.
 const TWO_TERM_STATE: [[([usize; 3], f64); 2]; 3] = [
     [([0, 1, 1], 0.8), ([0, 0, 0], 0.6)],
     [([0, 0, 0], 1.0), ([1, 0, 1], 1.0)],

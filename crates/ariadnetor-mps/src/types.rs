@@ -233,9 +233,10 @@ pub enum ApplyMethod {
     /// `chi_max` backward sweep.
     ///
     /// `target_trunc_err` limits what the SVD at each site may discard, not the
-    /// error of the result. An [`Absolute`](crate::TruncErrTarget::Absolute)
-    /// target is compared with singular values whose scale depends on how the
-    /// caller spread the MPO's norm over its sites; `chi_max` and a
+    /// error of the result. What an
+    /// [`Absolute`](crate::TruncErrTarget::Absolute) target discards depends on
+    /// how the caller spread the MPO's norm over its sites, because that sets the
+    /// scale of the matrix truncated at each site; `chi_max` and a
     /// [`Relative`](crate::TruncErrTarget::Relative) target give the same result
     /// for every such choice, up to roundoff.
     ZipUp,

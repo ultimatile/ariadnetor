@@ -6,7 +6,7 @@ use ariadnetor_linalg::{lq, qr};
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, DenseLayout, DenseStorage, OpsFor, Sector,
 };
-use num_traits::Zero;
+use num_traits::{Float, Zero};
 
 use super::absorb::{
     absorb_from_left, absorb_from_left_bsp, absorb_from_right, absorb_from_right_bsp,
@@ -63,6 +63,11 @@ where
     C: TensorChain<DenseStorage<T>, DenseLayout>,
 {
     for j in (1..chain.len()).rev() {
+        // The norm of finite entries can overflow; scale them down first if so.
+        let shrink = chain.site(j).norm().is_infinite();
+        if shrink {
+            chain.site_mut(j).scale(T::Real::epsilon());
+        }
         let norm = chain.site(j).norm();
         // `normalize` panics on a zero norm.
         let nonzero = norm > T::Real::zero();
@@ -72,6 +77,9 @@ where
         right_lq_step(chain, j, backend);
         if nonzero {
             chain.site_mut(j).scale(norm);
+        }
+        if shrink {
+            chain.site_mut(j).scale(T::Real::epsilon().recip());
         }
     }
 }
@@ -202,6 +210,11 @@ where
     C: TensorChain<BlockSparseStorage<T>, BlockSparseLayout<S>>,
 {
     for j in (1..chain.len()).rev() {
+        // The norm of finite entries can overflow; scale them down first if so.
+        let shrink = chain.site(j).norm().is_infinite();
+        if shrink {
+            chain.site_mut(j).scale(T::Real::epsilon());
+        }
         let norm = chain.site(j).norm();
         // `normalize` panics on a zero norm.
         let nonzero = norm > T::Real::zero();
@@ -211,6 +224,9 @@ where
         right_lq_step_bsp(chain, j, backend);
         if nonzero {
             chain.site_mut(j).scale(norm);
+        }
+        if shrink {
+            chain.site_mut(j).scale(T::Real::epsilon().recip());
         }
     }
 }
