@@ -10,36 +10,51 @@ use std::sync::{Mutex, TryLockError};
 
 use ariadnetor_core::Scalar;
 use ariadnetor_core::backend::{BackendError, ExecPolicy, OpDesc, ScalarKernels};
+use num_complex::Complex;
+
+use crate::{eig, eigh, gemm, lq, qr, solve, svd, transpose, tridiag_eigh};
 
 /// The smallest size [`run_or_hand_over`] hands over.
 ///
-/// Handing an op over costs tens of microseconds, more than a small op takes.
-/// The thresholds of the faer ops in [`ThresholdTable`](crate::ThresholdTable)
-/// lie above it.
+/// Handing an op over costs tens of microseconds, which the op can win back only
+/// if faer splits it. This size keeps small ops, many of which faer does not
+/// split, on the calling thread. No built-in threshold of a faer op in
+/// [`ThresholdTable`](crate::ThresholdTable) is below it.
 const MIN_JOB_SIZE: usize = 128;
 
 /// Held by a caller off the Rayon workers while its op runs as one job.
-pub(crate) static JOB_TURN: Mutex<()> = Mutex::new(());
+static JOB_TURN: Mutex<()> = Mutex::new(());
 
-/// The size of an op whose work grows as `a * b * c`: the edge of the cube with
-/// that volume, rounded down.
-pub(crate) fn work_size(a: usize, b: usize, c: usize) -> usize {
-    (a as f64 * b as f64 * c as f64).cbrt() as usize
+/// The size of a GEMM with an `m` by `n` result and inner extent `k`: the edge of
+/// the cube with the volume `m * n * k`, rounded down.
+pub(crate) fn gemm_size(m: usize, n: usize, k: usize) -> usize {
+    (m as f64 * n as f64 * k as f64).cbrt() as usize
+}
+
+/// The size of an SVD, a QR or an LQ of an `m` by `n` matrix: that of a GEMM with
+/// the same `m` and `n` and the inner extent `min(m, n)`.
+pub(crate) fn decomposition_size(m: usize, n: usize) -> usize {
+    gemm_size(m, n, m.min(n))
+}
+
+/// Run `op` with the kernels of this backend.
+pub(crate) fn dispatch<T: Scalar>(op: OpDesc<'_, T>) -> Result<(), BackendError> {
+    run_op(&NativeKernels, &JOB_TURN, op)
 }
 
 /// Run `op` with the kernel for its scalar type, a faer op through
 /// [`run_or_hand_over`]. The size of a faer op is the key its `par_for_*` method
 /// compares with the threshold, and `n` for the tridiagonal one.
-pub(crate) fn run_op<K: ScalarKernels + Sync, T: Scalar>(
+fn run_op<K: ScalarKernels + Sync, T: Scalar>(
     kernels: &K,
     turn: &Mutex<()>,
     op: OpDesc<'_, T>,
 ) -> Result<(), BackendError> {
     let (policy, size) = match &op {
-        OpDesc::Gemm(d) => (d.policy, work_size(d.m, d.n, d.k)),
-        OpDesc::Svd(d) => (d.policy, work_size(d.m, d.n, d.m.min(d.n))),
-        OpDesc::Qr(d) => (d.policy, work_size(d.m, d.n, d.m.min(d.n))),
-        OpDesc::Lq(d) => (d.policy, work_size(d.m, d.n, d.m.min(d.n))),
+        OpDesc::Gemm(d) => (d.policy, gemm_size(d.m, d.n, d.k)),
+        OpDesc::Svd(d) => (d.policy, decomposition_size(d.m, d.n)),
+        OpDesc::Qr(d) => (d.policy, decomposition_size(d.m, d.n)),
+        OpDesc::Lq(d) => (d.policy, decomposition_size(d.m, d.n)),
         OpDesc::Eigh(d) => (d.policy, d.n),
         OpDesc::TridiagEigh(d) => (d.policy, d.n),
         OpDesc::Eig(d) => (d.policy, d.n),
@@ -57,8 +72,9 @@ pub(crate) fn run_op<K: ScalarKernels + Sync, T: Scalar>(
 /// splits are cheap already, and when another caller holds `turn`.
 ///
 /// One op at a time is handed over because a worker that waits for a split
-/// picks up other jobs of its pool. If every op were one, whole ops would nest
-/// on the stack of such a worker, and the outer one would wait for the inner.
+/// picks up other jobs of its pool. If every op were such a job, whole ops
+/// would nest on the stack of a worker, and the outer one would wait for the
+/// inner.
 fn run_or_hand_over<R: Send>(
     turn: &Mutex<()>,
     policy: ExecPolicy,
@@ -77,6 +93,83 @@ fn run_or_hand_over<R: Send>(
     match turn {
         Err(TryLockError::WouldBlock) => kernel(),
         Ok(_) | Err(TryLockError::Poisoned(_)) => rayon::scope(|_| kernel()),
+    }
+}
+
+/// Shared rejection for complex `tridiag_eigh` instantiations: a general
+/// complex symmetric tridiagonal matrix is not Hermitian, so no complex
+/// kernel exists — reject instead of silently reinterpreting the data.
+/// One definition keeps the c64/c32 dispatch arms' error text identical.
+fn tridiag_eigh_complex_unsupported() -> Result<(), BackendError> {
+    Err(BackendError::NotSupported(
+        "tridiag_eigh: requires a real scalar type".into(),
+    ))
+}
+
+/// faer / transpose kernel set the call-site dispatcher routes to.
+///
+/// `DispatchScalar::dispatch_op` resolves a generic `OpDesc<'_, T>` to one of
+/// these four methods, where the scalar is concrete; each method then matches the op
+/// and calls the corresponding monomorphic kernel directly. This is what lets
+/// the generic `ComputeBackend` methods reach the per-type kernels without an
+/// `unsafe` `Descriptor<T>` -> `Descriptor<concrete>` reinterpretation.
+struct NativeKernels;
+
+impl ScalarKernels for NativeKernels {
+    fn run_f64(&self, op: OpDesc<'_, f64>) -> Result<(), BackendError> {
+        match op {
+            OpDesc::Gemm(d) => gemm::gemm_f64(d),
+            OpDesc::Svd(d) => svd::svd_f64(d),
+            OpDesc::Qr(d) => qr::qr_f64(d),
+            OpDesc::Lq(d) => lq::lq_f64(d),
+            OpDesc::Eigh(d) => eigh::eigh_f64(d),
+            OpDesc::TridiagEigh(d) => tridiag_eigh::tridiag_eigh_f64(d),
+            OpDesc::Eig(d) => eig::eig_f64(d),
+            OpDesc::Solve(d) => solve::solve_f64(d),
+            OpDesc::Transpose(d) => transpose::transpose_f64(d),
+        }
+    }
+
+    fn run_f32(&self, op: OpDesc<'_, f32>) -> Result<(), BackendError> {
+        match op {
+            OpDesc::Gemm(d) => gemm::gemm_f32(d),
+            OpDesc::Svd(d) => svd::svd_f32(d),
+            OpDesc::Qr(d) => qr::qr_f32(d),
+            OpDesc::Lq(d) => lq::lq_f32(d),
+            OpDesc::Eigh(d) => eigh::eigh_f32(d),
+            OpDesc::TridiagEigh(d) => tridiag_eigh::tridiag_eigh_f32(d),
+            OpDesc::Eig(d) => eig::eig_f32(d),
+            OpDesc::Solve(d) => solve::solve_f32(d),
+            OpDesc::Transpose(d) => transpose::transpose_f32(d),
+        }
+    }
+
+    fn run_c64(&self, op: OpDesc<'_, Complex<f64>>) -> Result<(), BackendError> {
+        match op {
+            OpDesc::Gemm(d) => gemm::gemm_c64(d),
+            OpDesc::Svd(d) => svd::svd_c64(d),
+            OpDesc::Qr(d) => qr::qr_c64(d),
+            OpDesc::Lq(d) => lq::lq_c64(d),
+            OpDesc::Eigh(d) => eigh::eigh_c64(d),
+            OpDesc::TridiagEigh(_) => tridiag_eigh_complex_unsupported(),
+            OpDesc::Eig(d) => eig::eig_c64(d),
+            OpDesc::Solve(d) => solve::solve_c64(d),
+            OpDesc::Transpose(d) => transpose::transpose_c64(d),
+        }
+    }
+
+    fn run_c32(&self, op: OpDesc<'_, Complex<f32>>) -> Result<(), BackendError> {
+        match op {
+            OpDesc::Gemm(d) => gemm::gemm_c32(d),
+            OpDesc::Svd(d) => svd::svd_c32(d),
+            OpDesc::Qr(d) => qr::qr_c32(d),
+            OpDesc::Lq(d) => lq::lq_c32(d),
+            OpDesc::Eigh(d) => eigh::eigh_c32(d),
+            OpDesc::TridiagEigh(_) => tridiag_eigh_complex_unsupported(),
+            OpDesc::Eig(d) => eig::eig_c32(d),
+            OpDesc::Solve(d) => solve::solve_c32(d),
+            OpDesc::Transpose(d) => transpose::transpose_c32(d),
+        }
     }
 }
 
