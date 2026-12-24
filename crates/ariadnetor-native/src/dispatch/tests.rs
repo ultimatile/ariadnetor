@@ -13,6 +13,9 @@ use super::*;
 use crate::test_util::rayon_pool;
 use crate::{NativeBackend, ThresholdTable};
 
+/// A policy that allows several threads whatever the width of the global pool.
+const POLICY: ExecPolicy = ExecPolicy::Parallel(2);
+
 /// Where a kernel ran.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Place {
@@ -34,10 +37,10 @@ fn place_of(turn: &Mutex<()>, policy: ExecPolicy, size: usize) -> Place {
 #[test]
 fn a_parallel_op_off_the_workers_runs_on_a_worker() {
     let turn = Mutex::new(());
-    for policy in [ExecPolicy::Parallel(0), ExecPolicy::Parallel(2)] {
-        let place = place_of(&turn, policy, MIN_JOB_SIZE);
-        assert!(place.on_worker, "{policy:?}");
-    }
+    assert!(place_of(&turn, POLICY, MIN_JOB_SIZE).on_worker);
+    // `Parallel(0)` allows one thread where the global pool has one.
+    let place = place_of(&turn, ExecPolicy::Parallel(0), MIN_JOB_SIZE);
+    assert_eq!(place.on_worker, rayon::current_num_threads() > 1);
 }
 
 #[test]
@@ -58,10 +61,7 @@ fn a_serial_or_small_op_stays_on_the_calling_thread() {
 fn an_op_on_a_worker_stays_on_it() {
     let turn = Mutex::new(());
     rayon_pool(2).install(|| {
-        assert_eq!(
-            place_of(&turn, ExecPolicy::Parallel(0), MIN_JOB_SIZE),
-            here()
-        );
+        assert_eq!(place_of(&turn, POLICY, MIN_JOB_SIZE), here());
     });
 }
 
@@ -69,17 +69,14 @@ fn an_op_on_a_worker_stays_on_it() {
 fn an_op_stays_on_the_calling_thread_while_the_turn_is_taken() {
     let turn = Mutex::new(());
     let held = turn.lock().unwrap();
-    assert_eq!(
-        place_of(&turn, ExecPolicy::Parallel(0), MIN_JOB_SIZE),
-        here()
-    );
+    assert_eq!(place_of(&turn, POLICY, MIN_JOB_SIZE), here());
     drop(held);
-    assert!(place_of(&turn, ExecPolicy::Parallel(0), MIN_JOB_SIZE).on_worker);
+    assert!(place_of(&turn, POLICY, MIN_JOB_SIZE).on_worker);
 }
 
 /// Whether the turn is taken while a kernel that was handed over runs.
 fn turn_is_taken_during_a_job(turn: &Mutex<()>) -> bool {
-    run_or_hand_over(turn, ExecPolicy::Parallel(0), MIN_JOB_SIZE, || {
+    run_or_hand_over(turn, POLICY, MIN_JOB_SIZE, || {
         assert!(here().on_worker);
         matches!(turn.try_lock(), Err(TryLockError::WouldBlock))
     })
@@ -96,7 +93,7 @@ fn a_job_holds_the_turn_until_it_is_done() {
 fn a_panic_reaches_the_caller_and_leaves_the_turn_usable() {
     let turn = Mutex::new(());
     let job = || {
-        run_or_hand_over(&turn, ExecPolicy::Parallel(0), MIN_JOB_SIZE, || {
+        run_or_hand_over(&turn, POLICY, MIN_JOB_SIZE, || {
             panic!("raised by the kernel")
         })
     };
@@ -111,15 +108,10 @@ fn a_panic_reaches_the_caller_and_leaves_the_turn_usable() {
 
 #[test]
 fn an_error_of_a_job_reaches_the_caller() {
-    let result = run_or_hand_over(
-        &Mutex::new(()),
-        ExecPolicy::Parallel(0),
-        MIN_JOB_SIZE,
-        || {
-            assert!(here().on_worker);
-            Err::<(), _>("raised by the kernel")
-        },
-    );
+    let result = run_or_hand_over(&Mutex::new(()), POLICY, MIN_JOB_SIZE, || {
+        assert!(here().on_worker);
+        Err::<(), _>("raised by the kernel")
+    });
     assert_eq!(result, Err("raised by the kernel"));
 }
 
@@ -171,7 +163,6 @@ fn place_of_op(op: OpDesc<'_, f64>) -> Place {
 }
 
 const ORDER: MemoryOrder = MemoryOrder::ColumnMajor;
-const POLICY: ExecPolicy = ExecPolicy::Parallel(0);
 
 /// A GEMM with inner extent `k`, and the decompositions of an `m` by `n` matrix.
 /// The slices are empty, since `Recorder` does not read them.

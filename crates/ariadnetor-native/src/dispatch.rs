@@ -81,10 +81,7 @@ fn run_or_hand_over<R: Send>(
     size: usize,
     kernel: impl FnOnce() -> R + Send,
 ) -> R {
-    if matches!(policy, ExecPolicy::Sequential | ExecPolicy::Parallel(1))
-        || size < MIN_JOB_SIZE
-        || rayon::current_thread_index().is_some()
-    {
+    if size < MIN_JOB_SIZE || rayon::current_thread_index().is_some() || is_serial(policy) {
         return kernel();
     }
     // The guard lives until the end of the match, so the turn is held while
@@ -93,6 +90,16 @@ fn run_or_hand_over<R: Send>(
     match turn.try_lock() {
         Err(TryLockError::WouldBlock) => kernel(),
         Ok(_) | Err(TryLockError::Poisoned(_)) => rayon::scope(|_| kernel()),
+    }
+}
+
+/// Whether `policy` allows one thread. `Parallel(0)` takes the width of the
+/// global Rayon pool off the Rayon workers; reading it starts that pool.
+fn is_serial(policy: ExecPolicy) -> bool {
+    match policy {
+        ExecPolicy::Sequential | ExecPolicy::Parallel(1) => true,
+        ExecPolicy::Parallel(0) => rayon::current_num_threads() == 1,
+        ExecPolicy::Parallel(_) => false,
     }
 }
 
