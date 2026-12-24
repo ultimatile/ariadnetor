@@ -10,7 +10,9 @@
 //! transposition: a swapped leg, a reversed pass, or a missing half step
 //! changes the result.
 
-use ariadnetor_algorithms::tebd::{TebdParams, TebdStepRecord, TebdStepper, TimeStep, tebd};
+use ariadnetor_algorithms::tebd::{
+    TebdError, TebdParams, TebdStepRecord, TebdStepper, TimeStep, tebd,
+};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
     NO_TRUNC, bond_term_hamiltonian, distance, embed_bond_term, matmul, matvec,
     random_bond_terms_c64, random_mps_c64, random_mps_unknown_f64, smallest_eigenvalue,
@@ -494,10 +496,7 @@ fn f32_imaginary_time_tracks_scalar_growth_until_it_underflows() {
 
     let err = scalar_run(-200.0, 1.0).expect_err("exp(-200) underflows f32");
     assert!(
-        matches!(
-            err,
-            ariadnetor_algorithms::tebd::TebdError::NormBreakdown { step: 0 }
-        ),
+        matches!(err, TebdError::NormBreakdown { step: 0 }),
         "{err:?}"
     );
 }
@@ -518,6 +517,33 @@ fn norm_product_can_underflow_while_the_state_stays_normalized() {
         assert!((stepper.state().site(0).norm() - 1.0).abs() < 1e-6);
     }
     assert_eq!(stepper.norm_product(), 0.0);
+}
+
+/// A chain of scalars of norm `1e30`, multiplied by `exp(-110) = 1.7e-48` per
+/// step. The first step leaves the norm at `1.7e-18`; the second starts from
+/// unit norm and underflows `f32` to zero. The error names the second step,
+/// and the totals keep the first step's values.
+#[test]
+fn breakdown_after_a_completed_step_leaves_the_totals() {
+    let mut psi: DenseMps<f32> = Mps::from_sites(vec![DenseTensor::ones(vec![1, 1, 1]); 2]);
+    psi.site_mut(0).scale(1e30);
+    let mut h = DenseTensor::<f32>::zeros(vec![1, 1, 1, 1]);
+    h.set([0, 0, 0, 0], 110.0);
+    let mut stepper =
+        TebdStepper::new(&mut psi, &[h], TimeStep::Imaginary(1.0), NO_TRUNC).expect("stepper");
+    let first = stepper
+        .step()
+        .expect("the large initial norm keeps it finite");
+    let expected = (1e30_f64 * (-110.0_f64).exp()) as f32;
+    assert!((first.norm - expected).abs() < 1e-4 * expected, "{first:?}");
+
+    let err = stepper.step().expect_err("exp(-110) underflows f32");
+    assert!(
+        matches!(err, TebdError::NormBreakdown { step: 1 }),
+        "{err:?}"
+    );
+    assert_eq!(stepper.norm_product(), first.norm);
+    assert_eq!(stepper.total_trunc_err(), first.trunc_err_sum);
 }
 
 /// `S_i · S_{i+1} = Sz Sz + (S+ S- + S- S+) / 2` with legs

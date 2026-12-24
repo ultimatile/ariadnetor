@@ -129,7 +129,9 @@ where
 /// chain of `n` sites, where one [`braket`](crate::braket) per site takes
 /// `O(n²)`. The right environments of all bonds are held at the same time.
 ///
-/// Dense-only: there is no block-sparse counterpart.
+/// Dense-only: on a block-sparse chain the operator would also have to carry
+/// its charge, which a [`DenseTensor`] cannot express. Use one
+/// [`braket`](crate::braket) per site there.
 ///
 /// # Panics
 ///
@@ -149,13 +151,15 @@ where
 {
     let n = psi.len();
     assert_eq!(n, phi.len(), "braket_each_site: MPS lengths must match");
-    for x in 0..n {
-        let (d_psi, d_phi) = (psi.site(x).shape()[1], phi.site(x).shape()[1]);
-        assert_eq!(
-            op.shape(),
-            [d_psi, d_phi],
-            "braket_each_site: operator shape must be [d, d] for the physical dimension of site {x}",
-        );
+    for (name, chain) in [("psi", psi), ("phi", phi)] {
+        for x in 0..n {
+            let d = chain.site(x).shape()[1];
+            assert_eq!(
+                op.shape(),
+                [d, d],
+                "braket_each_site: operator shape must be [d, d] for the physical dimension d of {name} site {x}",
+            );
+        }
     }
     let ein = |a: &DenseTensor<T>, b: &DenseTensor<T>, spec: &str| {
         contract(backend, a, b, spec).expect("braket_each_site contraction failed")

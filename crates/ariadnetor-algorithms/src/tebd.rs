@@ -188,6 +188,11 @@ impl<'a, T: Scalar> TebdStepper<'a, T> {
     ///   on a real scalar type, `trunc.chi_max` is `Some(0)`, or the value of
     ///   `trunc.target_trunc_err` is not finite or is negative.
     /// - [`TebdError::GateConstruction`] if exponentiating a term fails.
+    ///
+    /// # Panics
+    ///
+    /// `psi` must be a well-formed chain, as [`step`](Self::step) requires.
+    /// This is not checked here; a site of rank below 2 panics.
     pub fn new(
         psi: &'a mut Mps<DenseStorage<T>, DenseLayout>,
         bond_terms: &[DenseTensor<T>],
@@ -305,9 +310,9 @@ impl<'a, T: Scalar> TebdStepper<'a, T> {
         self.psi
             .set_canonical_form(CanonicalForm::Mixed { center: 0 });
 
-        // The step's error was measured on the renormalized incoming state,
-        // so the norm product before this step puts it on the evolved
-        // state's scale.
+        // The step's error was measured on the incoming state, which is the
+        // evolved state divided by the norm product so far, so that product
+        // puts the error on the evolved state's scale.
         self.total_trunc_err = self.total_trunc_err + self.norm_product * trunc_err_sum;
         self.norm_product = self.norm_product * norm;
         self.n_done += 1;
@@ -344,8 +349,8 @@ impl<'a, T: Scalar> TebdStepper<'a, T> {
     /// distance between the untruncated evolution of the initial state and
     /// [`norm_product`](Self::norm_product) times [`state`](Self::state). In
     /// imaginary time it is not a bound, because later steps can enlarge the
-    /// error of earlier ones, and it stops being finite once the norm product
-    /// does.
+    /// error of earlier ones. Once the norm product is infinite, the next
+    /// step makes it infinite or NaN.
     pub fn total_trunc_err(&self) -> T::Real {
         self.total_trunc_err
     }

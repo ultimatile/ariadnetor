@@ -135,8 +135,42 @@ fn panics_on_a_longer_bra() {
 
 /// The operator fits site 0 but not site 1.
 #[test]
-#[should_panic(expected = "physical dimension of site 1")]
+#[should_panic(expected = "physical dimension d of psi site 1")]
 fn panics_on_an_operator_that_does_not_fit_every_site() {
     let psi = random_mps::<f64>(&[2, 3], &[1, 2, 1], 1);
+    braket_each_site(&NativeBackend::new(), &psi, &SpinHalf.sz(), &psi);
+}
+
+/// ψ has physical dimension 2 and φ has 3, so a `2 × 3` operator fits every
+/// contraction, but it is not an operator on either chain.
+#[test]
+#[should_panic(expected = "operator shape must be [d, d]")]
+fn panics_on_states_of_different_physical_dimension() {
+    let psi = random_mps::<f64>(&[2, 2], &[1, 2, 1], 1);
+    let phi = random_mps::<f64>(&[3, 3], &[1, 2, 1], 2);
+    let op = DenseTensor::<f64>::ones(vec![2, 3]);
+    braket_each_site(&NativeBackend::new(), &psi, &op, &phi);
+}
+
+/// The square operator fits ψ, but not φ.
+#[test]
+#[should_panic(expected = "physical dimension d of phi site 0")]
+fn panics_on_an_operator_that_fits_only_the_bra() {
+    let psi = random_mps::<f64>(&[2, 2], &[1, 2, 1], 1);
+    let phi = random_mps::<f64>(&[3, 3], &[1, 2, 1], 2);
+    braket_each_site(&NativeBackend::new(), &psi, &SpinHalf.sz(), &phi);
+}
+
+#[test]
+#[should_panic(expected = "braket_each_site contraction failed")]
+fn panics_on_an_open_left_edge_bond() {
+    let psi = random_mps::<f64>(&[2, 2], &[2, 2, 1], 1);
+    braket_each_site(&NativeBackend::new(), &psi, &SpinHalf.sz(), &psi);
+}
+
+#[test]
+#[should_panic(expected = "braket_each_site contraction failed")]
+fn panics_on_an_open_right_edge_bond() {
+    let psi = random_mps::<f64>(&[2, 2], &[1, 2, 2], 1);
     braket_each_site(&NativeBackend::new(), &psi, &SpinHalf.sz(), &psi);
 }
