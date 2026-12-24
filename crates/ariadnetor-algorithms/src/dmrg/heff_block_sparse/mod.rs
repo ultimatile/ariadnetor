@@ -4,7 +4,7 @@
 //! `BlockSparseTensor<T, S>`-backed chain. The effective
 //! Hamiltonian built from `(left(i), W[i], W[i+1], right(i+2))` is
 //! exposed as a [`crate::krylov::LinearOp<T>`] so the existing Dense
-//! Krylov solvers (Lanczos by default, ARPACK behind the `arpack`
+//! Krylov eigensolvers (Lanczos by default, ARPACK behind the `arpack`
 //! feature) drive it without a separate native BlockSparse Krylov
 //! path.
 //!

@@ -1,7 +1,8 @@
 //! Internal helpers for the Krylov solvers: the checked operator
-//! application that [`super::lanczos::lanczos_smallest`] and
-//! `arpack_smallest` share, and the arithmetic / RNG / tridiagonal
-//! helpers of the native Lanczos iteration.
+//! application that all of them share, the inner product, real `axpy` and
+//! error-payload conversion that [`super::lanczos::lanczos_smallest`] and
+//! [`super::cg::conjugate_gradient`] share, and the remaining arithmetic /
+//! RNG / tridiagonal helpers of the native Lanczos iteration.
 //!
 //! The three `sub_*_axpy` helpers all subtract a linear combination from
 //! their accumulator `w` in place. Two shared properties make this sound:
@@ -15,7 +16,7 @@
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::tridiag_eigh_with_backend;
 use ariadnetor_tensor::{ComputeBackendTensorExt, DenseTensor, Host};
-use num_traits::{One, Zero};
+use num_traits::{One, ToPrimitive, Zero};
 use rand::RngExt;
 use rand::rngs::StdRng;
 
@@ -25,7 +26,7 @@ use super::LinearOp;
 /// memory order.
 ///
 /// Operators are not required to declare an output `order()` matching
-/// their input, but the solvers combine operator outputs with their own
+/// their input, but the eigensolvers combine operator outputs with their own
 /// vectors through `linear_combine`, which rejects mixed-order inputs.
 /// For rank-1 data the element sequence is the same in either order, so
 /// only the declared order changes.
@@ -62,11 +63,17 @@ pub(super) fn inner<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> T {
         .fold(T::zero(), |acc, (&x, &y)| acc + x.conj() * y)
 }
 
+/// The real scalar `x` as the `f64` a solver error carries, NaN if it has no
+/// `f64` value.
+pub(super) fn to_f64_or_nan(x: impl ToPrimitive) -> f64 {
+    x.to_f64().unwrap_or(f64::NAN)
+}
+
 /// Subtract `alpha * v` from `w` in place, where alpha is real.
 pub(super) fn sub_real_axpy<T: Scalar>(w: &mut DenseTensor<T>, alpha: T::Real, v: &DenseTensor<T>) {
     // The zip below truncates to the shorter slice; a length mismatch is a
-    // solver bug (all Lanczos vectors are length `dim`), so fail fast in debug
-    // instead of silently updating only a prefix of `w`.
+    // solver bug (all vectors of one solve have the same length), so fail
+    // fast in debug instead of silently updating only a prefix of `w`.
     debug_assert_eq!(
         w.data_slice().len(),
         v.data_slice().len(),

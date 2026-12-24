@@ -7,7 +7,8 @@
 use approx::assert_abs_diff_eq;
 use ariadnetor_algorithms::krylov::{LanczosError, LanczosParams, lanczos_smallest};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
-    diag_matrix, matvec, random_hermitian_complex_f64, random_hermitian_f64, smallest_eigenvalue,
+    counted, diag_matrix, matvec, random_hermitian_complex_f64, random_hermitian_f64,
+    smallest_eigenvalue,
 };
 use ariadnetor_algorithms::test_fixtures::other_order;
 use ariadnetor_tensor::{ComputeBackendTensorExt, DenseTensor, Host};
@@ -271,15 +272,14 @@ fn lanczos_nonfinite_residual_with_finite_eigenvalue_returns_error() {
     // finite eigenvalue, then emits NaN on the true-residual application.
     // A non-finite residual alone must surface as `NonFinite`.
     let calls = std::cell::Cell::new(0usize);
-    let op = |v: &DenseTensor<f64>| -> DenseTensor<f64> {
-        calls.set(calls.get() + 1);
+    let op = counted(&calls, |v: &DenseTensor<f64>| {
         let data: Vec<f64> = if calls.get() == 1 {
             v.data_slice().iter().map(|x| 5.0 * x).collect()
         } else {
             v.data_slice().iter().map(|_| f64::NAN).collect()
         };
         Host::shared().dense(data, vec![1])
-    };
+    });
 
     let result = lanczos_smallest::<f64, _>(
         &op,

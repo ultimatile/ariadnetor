@@ -12,11 +12,11 @@
 
 use ariadnetor_algorithms::tebd::{TebdParams, TebdStepRecord, TimeStep, tebd};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
-    NO_TRUNC, bond_term_hamiltonian, embed_bond_term, matvec, random_bond_terms_c64,
-    random_mps_c64, random_mps_unknown_f64, smallest_eigenvalue,
+    NO_TRUNC, bond_term_hamiltonian, distance, embed_bond_term, matmul, matvec,
+    random_bond_terms_c64, random_mps_c64, random_mps_unknown_f64, smallest_eigenvalue,
 };
 use ariadnetor_core::Scalar;
-use ariadnetor_linalg::{contract, expm_antihermitian_with_backend, expm_with_backend, tensordot};
+use ariadnetor_linalg::{expm_antihermitian_with_backend, expm_with_backend, tensordot};
 use ariadnetor_mps::{
     CanonicalForm, GateCenter, Mps, SpinHalf, TensorChain, TruncErrTarget, TruncSvdParams,
     TruncateParams, inner,
@@ -82,10 +82,6 @@ fn state_vector<T: Scalar>(psi: &DenseMps<T>) -> DenseTensor<T> {
     acc.reshape_logical(vec![dim])
 }
 
-fn matmul<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> DenseTensor<T> {
-    contract(&NativeBackend::new(), a, b, "ij,jk->ik").expect("matmul")
-}
-
 /// `exp(-w A)` for `w` the half step: `i dt / 2` in real time, `tau / 2` in
 /// imaginary time.
 fn half_step_exp<T: Scalar<Real = f64>>(a: &DenseTensor<T>, time_step: TimeStep) -> DenseTensor<T> {
@@ -135,15 +131,6 @@ fn dense_evolved<T: Scalar<Real = f64>>(
         v = matvec(&s, &v);
     }
     normalized(&v)
-}
-
-/// `‖a − b‖` over two vectors, through logical indices.
-fn distance<T: Scalar<Real = f64>>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> f64 {
-    assert_eq!(a.shape(), b.shape());
-    (0..a.shape()[0])
-        .map(|i| (a.get([i]) + b.get([i]).scale_real(-1.0)).abs().powi(2))
-        .sum::<f64>()
-        .sqrt()
 }
 
 /// Without truncation, three steps reproduce the dense `S^3 psi0`,
