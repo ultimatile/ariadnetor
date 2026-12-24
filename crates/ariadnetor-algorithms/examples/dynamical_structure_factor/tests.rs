@@ -391,7 +391,9 @@ fn forwards_a_tebd_breakdown() {
 
 /// `Params::new` accepts the smallest positive `δt` when `η` and `K` are
 /// large enough for the window to decay, but its half rounds to zero, which
-/// the stepper rejects before the first step.
+/// the stepper rejects before the first step. A `K` that large needs a 64-bit
+/// `usize`.
+#[cfg(target_pointer_width = "64")]
 #[test]
 fn forwards_a_tebd_setup_failure() {
     let params = Params::new(Inputs {

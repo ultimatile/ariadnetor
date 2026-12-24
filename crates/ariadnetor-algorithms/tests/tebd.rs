@@ -568,13 +568,14 @@ fn breakdown_leaves_out_the_truncation_error_of_the_failing_step() {
         up.set([0, 0, 0], 1.0);
         let mut psi: DenseMps<f32> = Mps::from_sites(vec![up; 3]);
         let mut flip = DenseTensor::<f32>::zeros(vec![2, 2, 2, 2]);
-        let mut shifted = flip.clone();
         for i in 0..2 {
             for j in 0..2 {
                 flip.set([i, j, 1 - i, 1 - j], 1.0);
-                shifted.set([i, j, i, j], shift);
             }
         }
+        let shifted = DenseTensor::eye(4)
+            .scaled(shift)
+            .reshape_logical(vec![2, 2, 2, 2]);
         let terms = [flip, shifted];
         let mut stepper =
             TebdStepper::new(&mut psi, &terms, TimeStep::Imaginary(1.0), cap(1)).expect("stepper");

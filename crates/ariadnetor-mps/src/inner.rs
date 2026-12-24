@@ -136,9 +136,9 @@ where
 /// # Panics
 ///
 /// Panics if the MPS lengths differ, or if `op` is not `d × d` for the
-/// physical dimension `d` of every site of both chains. Also panics if a
-/// contraction fails, as it does for a chain whose edge bonds are not of
-/// dimension 1.
+/// physical dimension `d` of every site of both chains. Also panics if
+/// either chain is malformed: a site that is not rank 3, adjacent bond
+/// dimensions that disagree, or an edge bond whose dimension is not 1.
 pub fn braket_each_site<T, B>(
     backend: &B,
     psi: &Mps<DenseStorage<T>, DenseLayout>,

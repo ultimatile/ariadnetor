@@ -375,7 +375,7 @@ impl<'a, T: Scalar> TebdStepper<'a, T> {
 ///
 /// # Panics
 ///
-/// As [`TebdStepper::step`].
+/// As [`TebdStepper::new`] and [`TebdStepper::step`].
 pub fn tebd<T: Scalar>(
     psi: &mut Mps<DenseStorage<T>, DenseLayout>,
     bond_terms: &[DenseTensor<T>],
