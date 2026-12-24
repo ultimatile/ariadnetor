@@ -3,8 +3,9 @@
 //! MPO builder, random Dense MPS generators, random Hermitian matrices and
 //! bond terms, a bond term embedded into the full space and the dense
 //! Hamiltonian of a list of bond terms, a diagonal matrix, the dense
-//! matrix-vector product, the smallest eigenvalue of a dense Hermitian
-//! matrix, and truncation parameters that keep every singular value.
+//! matrix-vector and matrix-matrix products, the distance between two
+//! vectors, the smallest eigenvalue of a dense Hermitian matrix, and
+//! truncation parameters that keep every singular value.
 //!
 //! Heisenberg rather than TFI is the test Hamiltonian because it is U(1)
 //! symmetric, which keeps the Dense results comparable with the
@@ -241,6 +242,20 @@ pub fn diag_matrix<T: Scalar>(diag: &[T]) -> DenseTensor<T> {
 /// Matrix-vector product `a v` of a dense matrix `a` and vector `v`.
 pub fn matvec<T: Scalar>(a: &DenseTensor<T>, v: &DenseTensor<T>) -> DenseTensor<T> {
     contract(&NativeBackend::new(), a, v, "ij,j->i").expect("matvec")
+}
+
+/// Matrix-matrix product `a b` of two dense matrices.
+pub fn matmul<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> DenseTensor<T> {
+    contract(&NativeBackend::new(), a, b, "ij,jk->ik").expect("matmul")
+}
+
+/// `‖a − b‖` of two vectors, whatever their memory orders.
+pub fn distance<T: Scalar<Real = f64>>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> f64 {
+    assert_eq!(a.shape(), b.shape());
+    (0..a.shape()[0])
+        .map(|i| (a.get([i]) + b.get([i]).scale_real(-1.0)).abs().powi(2))
+        .sum::<f64>()
+        .sqrt()
 }
 
 /// Smallest eigenvalue of the Hermitian matrix `h`, by dense `eigh`.
