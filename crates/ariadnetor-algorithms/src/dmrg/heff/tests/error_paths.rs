@@ -2,11 +2,10 @@
 //! in its own module from `step.rs` to stay under the per-test-file
 //! line cap.
 
-use super::{identity_mpo, product_state_mps};
 use crate::dmrg::heff::dmrg_2site_step;
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::LanczosParams;
-use crate::test_fixtures::dense_fixtures::NO_TRUNC;
+use crate::test_fixtures::dense_fixtures::{NO_TRUNC, identity_mpo, product_state_mps};
 use ariadnetor_linalg::{LinalgError, TruncSvdParams};
 use ariadnetor_mps::BraketEnvs;
 

@@ -1,54 +1,71 @@
-//! `EffectiveHamiltonian2SiteBlockSparse` and its `LinearOp<T>`
-//! implementation.
+//! The BlockSparse / U(1) 2-site effective Hamiltonian.
 //!
-//! The flat-buffer matvec lives here: scatter the flat input into a
-//! pre-allocated psi `BlockSparseTensor` template, run four
-//! `tensordot` calls against the operator's
-//! host substrate handle (the natural `lhs_free | rhs_free` order ends
-//! in `[chi_l, d_i, d_{i+1}, chi_r]`, matching the input shape with
-//! no axis swap), gather the rank-4 result back into a flat vector.
-//! The template is owned by the operator so per-matvec allocation is
-//! bounded to a single `BlockSparseTensor::clone` plus the transient
-//! contract intermediates.
+//! ## Flat-buffer adapter
+//!
+//! [`LinearOp`] works on flat `DenseTensor<T>` vectors, so that the
+//! Krylov solvers need no BlockSparse path of their own. `apply` goes
+//! through three steps:
+//!
+//! 1. **Scatter** the flat input into a clone of the psi template, a
+//!    zero `BlockSparseTensor` whose legs and flux are those of the
+//!    two-site block.
+//! 2. **Contract** it with the env and MPO tensors in four [`tensordot`]
+//!    calls. Their natural output order `lhs_free | rhs_free` ends in
+//!    `[chi_l, d_i, d_{i+1}, chi_r]`, the input's leg order, so no axis
+//!    swap is needed.
+//! 3. **Gather** the rank-4 result back into a flat vector, walking the
+//!    template's blocks and looking each one up in the result by
+//!    coordinate.
+//!
+//! Symmetry preservation is structural: the template only allocates
+//! flux-allowed blocks, and `tensordot` propagates flux as
+//! `lhs.flux().fuse(rhs.flux())`. The constructor requires identity flux
+//! of the env and MPO tensors, so the output's flux equals the block's.
+//!
+//! The template is owned by the operator, so an `apply` allocates one
+//! clone of it plus the contraction intermediates.
 
 use std::sync::Arc;
 
 use ariadnetor_core::{ComputeBackend, Scalar};
 use ariadnetor_linalg::tensordot;
+use ariadnetor_mps::{BraketEnvs, Mpo, Mps};
 use ariadnetor_tensor::{
-    BlockCoord, BlockSparseTensor, ComputeBackendTensorExt, DenseTensor, Host, Sector,
+    BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, ComputeBackendTensorExt,
+    DenseTensor, Host, Sector,
 };
 
-use super::super::heff_error::DmrgHeffError;
+use super::{TwoSiteHeffError, TwoSiteOperands};
 use crate::krylov::LinearOp;
 
-/// Effective Hamiltonian operator for the BlockSparse 2-site DMRG
-/// block at sites `(i, i+1)`.
+mod validation;
+
+/// Effective Hamiltonian of the BlockSparse two-site block at `(i, i+1)`.
 pub(crate) struct EffectiveHamiltonian2SiteBlockSparse<'a, T, S>
 where
     T: Scalar,
     S: Sector,
 {
-    pub(super) left: &'a BlockSparseTensor<T, S>,
-    pub(super) w_i: &'a BlockSparseTensor<T, S>,
-    pub(super) w_ip1: &'a BlockSparseTensor<T, S>,
-    pub(super) right: &'a BlockSparseTensor<T, S>,
+    left: &'a BlockSparseTensor<T, S>,
+    w_i: &'a BlockSparseTensor<T, S>,
+    w_ip1: &'a BlockSparseTensor<T, S>,
+    right: &'a BlockSparseTensor<T, S>,
     /// Zero-filled rank-4 BlockSparseTensor with the psi indices /
     /// flux. Cloned on every `apply` to receive the scattered flat
     /// input; also reused on the gather side so the output indexing
     /// matches.
-    pub(super) psi_template: BlockSparseTensor<T, S>,
+    psi_template: BlockSparseTensor<T, S>,
     /// Cumulative flat offsets for each block in
     /// `psi_template.block_metas()` order.
-    pub(super) block_offsets: Vec<usize>,
+    block_offsets: Vec<usize>,
     /// Cached `BlockCoord` per template block in
     /// `psi_template.block_metas()` order. Cached so the matvec hot
     /// path (`scatter_flat_to_template`) does not clone the coord
     /// `Vec` on every Lanczos / ARPACK iteration.
-    pub(super) block_coords: Vec<BlockCoord>,
+    block_coords: Vec<BlockCoord>,
     /// Host substrate handle; the matvec body's contractions dispatch
-    /// through it. The whole DMRG path is host-pinned, so this is a
-    /// concrete `Arc<Host>` rather than an erased call-site backend.
+    /// through it. The operator is host-pinned, so this is a concrete
+    /// `Arc<Host>` rather than an erased call-site backend.
     backend: Arc<Host>,
     psi_flux: S,
     dim: usize,
@@ -59,34 +76,32 @@ where
     T: Scalar,
     S: Sector,
 {
-    /// Construct from env / MPO references plus the surrounding MPS
-    /// sites (used only to derive the psi template's indices and
-    /// flux).
+    /// Build the operator of the block at `(site, site + 1)`.
     ///
-    /// Asserts that the four contracted operands (`left`, `w_i`,
-    /// `w_ip1`, `right`) have a layout `MemoryOrder` matching the host
-    /// substrate's `preferred_order()`. The matvec body's
-    /// `tensordot` calls put intermediates
-    /// into the host's preferred order; an operand whose layout was
-    /// built with a different order would fail the release-active
-    /// layout-order check at the next contract entry, but failing here
-    /// gives the caller a per-operand diagnostic before any matvec
-    /// runs. The MPS sites (`mps_i`, `mps_ip1`) are used only to
-    /// derive the psi template.
+    /// The MPS only supplies the block's legs and flux; see the
+    /// [module docs](super) for what the environments must hold.
+    ///
+    /// # Errors
+    ///
+    /// Any [`TwoSiteHeffError`] variant. `OrderMismatch` covers the four
+    /// contracted operands only: the psi template derived from the MPS
+    /// sites is built in host order whatever theirs is.
     pub(crate) fn new(
-        left: &'a BlockSparseTensor<T, S>,
-        w_i: &'a BlockSparseTensor<T, S>,
-        w_ip1: &'a BlockSparseTensor<T, S>,
-        right: &'a BlockSparseTensor<T, S>,
-        mps_i: &BlockSparseTensor<T, S>,
-        mps_ip1: &BlockSparseTensor<T, S>,
-    ) -> Result<Self, DmrgHeffError> {
-        debug_assert_eq!(left.rank(), 3, "left.rank == 3");
-        debug_assert_eq!(right.rank(), 3, "right.rank == 3");
-        debug_assert_eq!(w_i.rank(), 4, "W[i].rank == 4");
-        debug_assert_eq!(w_ip1.rank(), 4, "W[i+1].rank == 4");
-        debug_assert_eq!(mps_i.rank(), 3, "MPS[i].rank == 3");
-        debug_assert_eq!(mps_ip1.rank(), 3, "MPS[i+1].rank == 3");
+        envs: &'a BraketEnvs<BlockSparseStorage<T>, BlockSparseLayout<S>>,
+        mps: &Mps<BlockSparseStorage<T>, BlockSparseLayout<S>>,
+        mpo: &'a Mpo<BlockSparseStorage<T>, BlockSparseLayout<S>>,
+        site: usize,
+    ) -> Result<Self, TwoSiteHeffError> {
+        let operands = TwoSiteOperands::locate(envs, mps, mpo, site)?;
+        validation::check_operands(&operands, site)?;
+        let TwoSiteOperands {
+            left,
+            w_i,
+            w_ip1,
+            right,
+            mps_i,
+            mps_ip1,
+        } = operands;
 
         let backend = Host::shared();
         let expected = backend.preferred_order();
@@ -98,7 +113,7 @@ where
         ] {
             let actual = tensor.data().layout().order();
             if actual != expected {
-                return Err(DmrgHeffError::OrderMismatch {
+                return Err(TwoSiteHeffError::OrderMismatch {
                     operand,
                     detail: format!(
                         "layout order {actual:?}, expected {expected:?} (host preferred_order)"
@@ -126,6 +141,24 @@ where
         }
         block_offsets.push(running);
         let dim = running;
+        if dim == 0 {
+            // Every leg has a sector, but none of their combinations
+            // needs to reach the combined flux of the two MPS sites. The
+            // Krylov solvers require `dim >= 1`.
+            return Err(TwoSiteHeffError::QnMismatch {
+                site,
+                field: "psi_template",
+                detail: format!(
+                    "no flux-allowed (q_l, q_p, q_p, q_r) tuple satisfies psi_flux = {psi_flux:?} \
+                     given MPS[i].axis 0 = {:?}, MPS[i].axis 1 = {:?}, \
+                     MPS[i+1].axis 1 = {:?}, MPS[i+1].axis 2 = {:?}",
+                    mps_i.indices()[0].blocks(),
+                    mps_i.indices()[1].blocks(),
+                    mps_ip1.indices()[1].blocks(),
+                    mps_ip1.indices()[2].blocks(),
+                ),
+            });
+        }
 
         Ok(Self {
             left,
@@ -146,45 +179,50 @@ where
         self.dim
     }
 
-    /// 2-site flux derived from `flux(MPS[i]) ⊕ flux(MPS[i+1])`.
-    pub(crate) fn psi_flux(&self) -> &S {
-        &self.psi_flux
+    /// Read a flat vector of length [`Self::dim`] as the two-site tensor
+    /// `[chi_l, d_i, d_{i+1}, chi_r]`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `v` does not have shape `[dim]`.
+    pub(crate) fn two_site_tensor(&self, v: &DenseTensor<T>) -> BlockSparseTensor<T, S> {
+        assert_eq!(
+            v.shape(),
+            &[self.dim],
+            "BlockSparse heff input must have shape [dim]"
+        );
+        scatter_flat_to_template(
+            v.data_slice(),
+            &self.psi_template,
+            &self.block_offsets,
+            &self.block_coords,
+        )
     }
 }
 
-impl<'a, T, S> LinearOp<T> for EffectiveHamiltonian2SiteBlockSparse<'a, T, S>
+impl<T, S> LinearOp<T> for EffectiveHamiltonian2SiteBlockSparse<'_, T, S>
 where
     T: Scalar,
     S: Sector,
 {
     fn apply(&self, v: &DenseTensor<T>) -> DenseTensor<T> {
-        assert_eq!(
-            v.shape(),
-            &[self.dim],
-            "BlockSparse heff matvec input must have shape [dim]"
-        );
-        let psi = scatter_flat_to_template(
-            v.data_slice(),
-            &self.psi_template,
-            &self.block_offsets,
-            &self.block_coords,
-        );
+        let psi = self.two_site_tensor(v);
 
         // env(a,b,c) × psi(c,i,j,f) → tmp1(a,b,i,j,f)
         let tmp1 = tensordot(self.backend.as_ref(), self.left, &psi, &[2], &[0])
-            .expect("BlockSparse heff step 1: validated by entry point");
+            .expect("BlockSparse heff step 1: operands pre-validated");
 
         // tmp1(a,b,i,j,f) × W[i](b,i,s,m) → tmp2(a,j,f,s,m)
         let tmp2 = tensordot(self.backend.as_ref(), &tmp1, self.w_i, &[1, 2], &[0, 1])
-            .expect("BlockSparse heff step 2: validated by entry point");
+            .expect("BlockSparse heff step 2: operands pre-validated");
 
         // tmp2(a,j,f,s,m) × W[i+1](m,j,t,g) → tmp3(a,f,s,t,g)
         let tmp3 = tensordot(self.backend.as_ref(), &tmp2, self.w_ip1, &[1, 4], &[1, 0])
-            .expect("BlockSparse heff step 3: validated by entry point");
+            .expect("BlockSparse heff step 3: operands pre-validated");
 
         // tmp3(a,f,s,t,g) × right(h,g,f) → out(a,s,t,h)
         let out = tensordot(self.backend.as_ref(), &tmp3, self.right, &[1, 4], &[2, 1])
-            .expect("BlockSparse heff step 4: validated by entry point");
+            .expect("BlockSparse heff step 4: operands pre-validated");
 
         assert_eq!(
             out.flux(),
@@ -222,7 +260,7 @@ where
 }
 
 /// Scatter a flat slice into a clone of the psi template.
-pub(super) fn scatter_flat_to_template<T, S>(
+fn scatter_flat_to_template<T, S>(
     flat: &[T],
     template: &BlockSparseTensor<T, S>,
     block_offsets: &[usize],

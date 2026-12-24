@@ -16,11 +16,13 @@
 //! and tolerance extraction so [`super::sweep::sweep_2site`] and the
 //! heff entry points don't drift.
 
-use ariadnetor_core::Scalar;
+use ariadnetor_core::{Scalar, try_real_from_f64};
 
 #[cfg(feature = "arpack")]
 use crate::krylov::ArpackParams;
 use crate::krylov::LanczosParams;
+
+use super::heff_error::DmrgHeffError;
 
 /// Runtime-selectable local eigensolver for the 2-site DMRG step.
 ///
@@ -59,8 +61,9 @@ impl From<ArpackParams> for LocalEigensolverParams {
 }
 
 /// Validate the per-variant solver params (max_iter, tol). The
-/// `T::Real` representability check is left to the caller because it
-/// depends on the storage's element type.
+/// `T::Real` representability check is not included because it depends
+/// on the storage's element type; [`check_step_eigensolver_params`] adds
+/// it.
 ///
 /// Returns the `&'static str` detail of the first failing constraint
 /// so the caller can wrap it into either
@@ -100,6 +103,22 @@ pub(crate) fn validate_eigensolver_params(
             Ok(())
         }
     }
+}
+
+/// Check the solver params for a 2-site step over element type `T`:
+/// [`validate_eigensolver_params`], plus that `tol` is representable in
+/// `T::Real`.
+pub(super) fn check_step_eigensolver_params<T: Scalar>(
+    params: &LocalEigensolverParams,
+) -> Result<(), DmrgHeffError> {
+    validate_eigensolver_params(params)
+        .map_err(|detail| DmrgHeffError::InvalidEigensolverParams { detail })?;
+    if try_real_from_f64::<T>(eigensolver_tol(params)).is_none() {
+        return Err(DmrgHeffError::InvalidEigensolverParams {
+            detail: "tol is not representable in T::Real",
+        });
+    }
+    Ok(())
 }
 
 /// Extract the variant's `tol` field as `f64` for cross-variant

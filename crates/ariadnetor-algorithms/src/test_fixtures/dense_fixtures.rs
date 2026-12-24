@@ -1,6 +1,7 @@
 //! Dense test fixtures (no U(1) block structure) shared across the algorithms
 //! crate's tests, examples, and benchmarks: a minimal spin-1/2 Heisenberg
-//! MPO builder, random Dense MPS generators, random Hermitian matrices and
+//! MPO builder, a product-state MPS and an identity MPO, random Dense MPS
+//! generators, random Hermitian matrices and
 //! bond terms, a bond term embedded into the full space and the dense
 //! Hamiltonian of a list of bond terms, a diagonal matrix, the dense
 //! matrix-vector and matrix-matrix products, the distance between two
@@ -407,6 +408,32 @@ pub fn random_mps_unknown_f64(
     random_mps(&vec![d; n], &uniform_bonds(n, chi), seed, |rng| {
         rng.random_range(-0.5_f64..0.5)
     })
+}
+
+/// Product state |0...0⟩ with bond dim 1 at every internal bond.
+pub fn product_state_mps(n: usize, d: usize) -> Mps<DenseStorage<f64>, DenseLayout> {
+    let sites: Vec<DenseTensor<f64>> = (0..n)
+        .map(|_| {
+            let mut data = vec![0.0_f64; d];
+            data[0] = 1.0;
+            Host::shared().dense(data, vec![1, d, 1])
+        })
+        .collect();
+    Mps::from_sites(sites)
+}
+
+/// Identity MPO at every site, bond dim 1.
+pub fn identity_mpo(n: usize, d: usize) -> Mpo<DenseStorage<f64>, DenseLayout> {
+    let sites: Vec<DenseTensor<f64>> = (0..n)
+        .map(|_| {
+            let mut data = vec![0.0_f64; d * d];
+            for k in 0..d {
+                data[k + d * k] = 1.0;
+            }
+            Host::shared().dense(data, vec![1, d, d, 1])
+        })
+        .collect();
+    Mpo::from_sites(sites)
 }
 
 #[cfg(test)]

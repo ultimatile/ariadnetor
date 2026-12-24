@@ -23,7 +23,7 @@ use ariadnetor_tensor::{ComputeBackendTensorExt, DenseLayout, DenseStorage, Dens
 // matrix is stored column-major, so `data[row + nrows * col]` is the
 // (row, col) entry. For MPO sites with shape
 // `[W_L, d_ket, d_bra, W_R]` (axis 1 = ket, axis 2 = bra, per the axis
-// convention in the `dmrg::heff` module doc), the column-major linear
+// convention in the `two_site_heff` module doc), the column-major linear
 // index is
 // `vL + W_L * (k + d_ket * (b + d_bra * vR))`.
 // ---------------------------------------------------------------------------

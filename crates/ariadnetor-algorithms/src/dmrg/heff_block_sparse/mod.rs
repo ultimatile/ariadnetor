@@ -1,61 +1,26 @@
 //! BlockSparse / U(1) variant of the 2-site DMRG local update.
 //!
 //! Mirrors [`super::heff`] (the Dense path) for a
-//! `BlockSparseTensor<T, S>`-backed chain. The effective
-//! Hamiltonian built from `(left(i), W[i], W[i+1], right(i+2))` is
-//! exposed as a [`crate::krylov::LinearOp<T>`] so the existing Dense
-//! Krylov eigensolvers (Lanczos by default, ARPACK behind the `arpack`
-//! feature) drive it without a separate native BlockSparse Krylov
-//! path.
-//!
-//! ## Flat-buffer adapter
-//!
-//! `LinearOp<T>` operates on `DenseTensor<T>` flat vectors. The
-//! BlockSparse Heff implements `apply(&DenseTensor<T>) -> DenseTensor<T>` via:
-//!
-//! 1. **Scatter** the flat input into a populated
-//!    `BlockSparseTensor` 2-site tensor whose indices and flux
-//!    match the psi template derived from the MPS sites at
-//!    `(site, site+1)`.
-//! 2. **Contract** through the env / W tensors using
-//!    [`ariadnetor_linalg::tensordot`] in four steps. The
-//!    axis convention mirrors `ariadnetor_mps::inner::braket_bsp` and
-//!    the block-sparse `BraketEnvOps::extend_left_step` /
-//!    `extend_right_step` impls; the natural output
-//!    order `lhs_free | rhs_free` ends in
-//!    `[chi_l, d_i, d_{i+1}, chi_r]`, matching the input shape with
-//!    no axis swap.
-//! 3. **Gather** the rank-4 result back into a flat `DenseTensor<T>`
-//!    of the same length, walking the psi template's
-//!    [`BlockSparseTensor::block_metas`] and looking up each block
-//!    in the contracted output by coordinate.
-//!
-//! Symmetry preservation is structural: the psi template only
-//! allocates flux-allowed blocks, and `tensordot`
-//! propagates flux as `lhs.flux().fuse(rhs.flux())`. With env /
-//! MPO fluxes pre-validated to identity at the entry point, the
-//! matvec output's flux equals `psi.flux()` by construction.
-
-mod operator;
-mod validation;
+//! `BlockSparseTensor<T, S>`-backed chain. The effective Hamiltonian
+//! ([`crate::two_site_heff`]) works on flat vectors, so the Dense Krylov
+//! eigensolvers (Lanczos by default, ARPACK behind the `arpack` feature)
+//! drive it without a separate BlockSparse Krylov path.
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) use operator::EffectiveHamiltonian2SiteBlockSparse;
-
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::{BlockScalars, TruncSvdParams, trunc_svd};
-use ariadnetor_mps::{Mpo, Mps};
+use ariadnetor_mps::{BraketEnvs, Mpo, Mps};
 use ariadnetor_tensor::{BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, Host, Sector};
 
 #[cfg(feature = "arpack")]
 use crate::krylov::arpack_smallest;
 use crate::krylov::lanczos_smallest;
+use crate::two_site_heff::EffectiveHamiltonian2SiteBlockSparse;
 
 use super::heff_error::DmrgHeffError;
-use super::solver::{DmrgScalar, LocalEigensolverParams};
-use ariadnetor_mps::BraketEnvs;
+use super::solver::{DmrgScalar, LocalEigensolverParams, check_step_eigensolver_params};
 
 /// Result of a single BlockSparse 2-site DMRG step: smallest local
 /// eigenpair plus the truncated-SVD split of its eigenvector.
@@ -130,39 +95,10 @@ where
     T::Real: Scalar<Real = T::Real>,
     S: Sector,
 {
-    let v = validation::validate_inputs(envs, mps, mpo, site, eigensolver)?;
+    check_step_eigensolver_params::<T>(eigensolver)?;
+    let heff = EffectiveHamiltonian2SiteBlockSparse::new(envs, mps, mpo, site)?;
 
-    let heff = EffectiveHamiltonian2SiteBlockSparse::new(
-        v.left, v.w_i, v.w_ip1, v.right, v.mps_i, v.mps_ip1,
-    )?;
     let dim = heff.dim();
-    if dim == 0 {
-        // Per-axis `total_dim() >= 1` checks in `validate_inputs`
-        // ensure individual outer axes are non-empty, but the
-        // combined `psi_flux = mps_i.flux ⊕ mps_ip1.flux` may
-        // still be unreachable on the (axis_0 × axis_1 × axis_1
-        // × axis_2) sector lattice — in which case the
-        // `BlockSparseTensor::zeros(...)` template allocates
-        // zero blocks. Without this check the underlying solver's
-        // `dim >= 1` assertion (Lanczos and ARPACK alike) panics on
-        // otherwise valid user input. Doing the check here (post
-        // `new`) avoids a second template allocation that a
-        // validation-time check would have required.
-        return Err(DmrgHeffError::QnMismatch {
-            site,
-            field: "psi_template",
-            detail: format!(
-                "no flux-allowed (q_l, q_p, q_p, q_r) tuple satisfies psi_flux = {:?} \
-                 given MPS[i].axis 0 = {:?}, MPS[i].axis 1 = {:?}, \
-                 MPS[i+1].axis 1 = {:?}, MPS[i+1].axis 2 = {:?}",
-                heff.psi_flux(),
-                v.mps_i.indices()[0].blocks(),
-                v.mps_i.indices()[1].blocks(),
-                v.mps_ip1.indices()[1].blocks(),
-                v.mps_ip1.indices()[2].blocks(),
-            ),
-        });
-    }
     let (eigenvalue, eigenvector, iters, converged, residual) = match eigensolver {
         LocalEigensolverParams::Lanczos(p) => {
             let lan = lanczos_smallest::<T, _>(&heff, dim, p)?;
@@ -192,12 +128,7 @@ where
         }
     };
 
-    let psi_4d = operator::scatter_flat_to_template(
-        eigenvector.data_slice(),
-        &heff.psi_template,
-        &heff.block_offsets,
-        &heff.block_coords,
-    );
+    let psi_4d = heff.two_site_tensor(&eigenvector);
     let (u, s, vt, trunc_err) =
         trunc_svd(Host::shared().as_ref(), &psi_4d, 2, trunc).map_err(DmrgHeffError::TruncSvd)?;
 

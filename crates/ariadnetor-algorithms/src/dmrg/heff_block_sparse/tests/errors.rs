@@ -1,12 +1,14 @@
 //! Error-path tests for `dmrg_2site_step_block_sparse` and a
 //! complex-storage smoke test.
 
-use crate::dmrg::heff_block_sparse::{
-    EffectiveHamiltonian2SiteBlockSparse, dmrg_2site_step_block_sparse,
-};
+use crate::dmrg::heff_block_sparse::dmrg_2site_step_block_sparse;
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::{LanczosParams, LinearOp};
 use crate::test_fixtures::dense_fixtures::NO_TRUNC;
+use crate::test_fixtures::fixtures::{
+    make_n2_mpo_c64, make_n2_mps_c64, make_n3_mpo_f64, make_n3_mps_f64, n2_f64_chain,
+};
+use crate::two_site_heff::EffectiveHamiltonian2SiteBlockSparse;
 use ariadnetor_linalg::{LinalgError, TruncSvdParams};
 use ariadnetor_mps::BraketEnvs;
 use ariadnetor_mps::{Mpo, TensorChain};
@@ -18,8 +20,6 @@ use num_complex::Complex;
 
 use ariadnetor_mps::Mps;
 
-use super::fixtures::{make_n2_mpo_c64, make_n2_mps_c64, make_n3_mpo_f64, make_n3_mps_f64};
-use super::n2_f64_chain;
 use ariadnetor_tensor::test_fixtures::densify_bsp_c64;
 
 #[test]
@@ -211,8 +211,7 @@ fn bsp_heff_step_error_paths_empty_psi_template() {
 #[test]
 fn bsp_heff_step_error_paths_qn_mismatch_mpo_bra_ket() {
     // Replace W[0] with one whose bra direction is `In` instead of
-    // `Out` — violates the bra/ket duality + the bra-vs-MPS-phys
-    // direction match (both checks fire on this single defect).
+    // `Out` — violates the bra/ket duality.
     let phys = vec![(U1Sector(0), 1), (U1Sector(1), 1)];
     let trivial = vec![(U1Sector(0), 1)];
     let xy_bond = vec![(U1Sector(-1), 1), (U1Sector(1), 1)];
@@ -246,15 +245,8 @@ fn bsp_heff_complex_path() {
     let mps = make_n2_mps_c64();
     let mpo = make_n2_mpo_c64(1.5);
     let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("c64 envs");
-    let bsp_heff = EffectiveHamiltonian2SiteBlockSparse::new(
-        envs.left(0).expect("left"),
-        mpo.site(0),
-        mpo.site(1),
-        envs.right(2).expect("right"),
-        mps.site(0),
-        mps.site(1),
-    )
-    .expect("operands share backend preferred_order by construction");
+    let bsp_heff =
+        EffectiveHamiltonian2SiteBlockSparse::new(&envs, &mps, &mpo, 0).expect("bsp heff");
 
     let dim = bsp_heff.dim();
     let mut h_data = vec![Complex::new(0.0, 0.0); dim * dim];
@@ -302,7 +294,7 @@ fn bsp_heff_complex_path() {
 // the asymmetric branch and continues into the rank checks. Binding
 // the explicit `mps`/`mpo`/`envs` values pins the variant.
 #[test]
-fn bsp_validate_inputs_asymmetric_length_mismatch() {
+fn bsp_heff_step_asymmetric_length_mismatch() {
     let (mps_n2, mpo_n2, envs_n2) = n2_f64_chain();
     let mps_n3 = make_n3_mps_f64();
     let mpo_n3 = make_n3_mpo_f64(1.5);
@@ -346,7 +338,7 @@ fn bsp_validate_inputs_asymmetric_length_mismatch() {
 // `right[1]`, `advance_left(1)` clears `right[2]` (interior since
 // `1 + 1 < 3`).
 #[test]
-fn bsp_validate_inputs_stale_right_index_pinpoint() {
+fn bsp_heff_step_stale_right_index_pinpoint() {
     let mps = make_n3_mps_f64();
     let mpo = make_n3_mpo_f64(1.5);
     let mut envs = BraketEnvs::build(&mps, &mpo, &mps).expect("envs build n=3");
@@ -384,7 +376,7 @@ fn bsp_validate_inputs_stale_right_index_pinpoint() {
 // error has a different `field` string. Exact-match `field` binding
 // distinguishes original from mutation.
 #[test]
-fn bsp_validate_inputs_qn_mismatch_contracted_axis_sectors() {
+fn bsp_heff_step_qn_mismatch_contracted_axis_sectors() {
     let (_, mpo, envs) = n2_f64_chain();
 
     let phys = vec![(U1Sector(0), 1), (U1Sector(1), 1)];

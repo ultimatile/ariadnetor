@@ -1,15 +1,14 @@
-//! Tests targeting the validation prelude of the crate-internal
+//! Tests targeting the input checks of the crate-internal
 //! `dmrg_2site_step`.
 //!
 //! Kept in its own module from `step.rs` to stay under the project's
 //! per-test-file line cap. The fixtures are the minimum needed to drive
 //! the predicate paths — no oracles or cross-checks.
 
-use super::{identity_mpo, product_state_mps};
 use crate::dmrg::heff::dmrg_2site_step;
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::LanczosParams;
-use crate::test_fixtures::dense_fixtures::NO_TRUNC;
+use crate::test_fixtures::dense_fixtures::{NO_TRUNC, identity_mpo, product_state_mps};
 use ariadnetor_mps::BraketEnvs;
 use ariadnetor_tensor::{DenseLayout, DenseStorage};
 

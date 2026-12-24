@@ -257,6 +257,15 @@ sound only because `arpack::Error` is a leaf (info codes, no nested
 `source()`), so re-materializing its data drops no cause. Do not mirror
 an inner error that has its own `source()` chain.
 
+#### Exception: `TwoSiteHeffError` is converted, not wrapped
+
+`TwoSiteHeffError` (`two_site_heff/error.rs`) is crate-internal, so a
+public error cannot hold it via `#[from]`. Each algorithm that builds a
+2-site effective Hamiltonian converts it with a hand-written `From` into
+variants of its own public error. Those variants carry the messages, so
+`TwoSiteHeffError` implements neither `Display` nor `Error`. Like
+`ArpackError`'s source, it is a leaf, so the conversion drops no cause.
+
 ### Test layout
 
 The test paths are `tests/` and `test_fixtures/` directories and files

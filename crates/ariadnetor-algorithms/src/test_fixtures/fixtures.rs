@@ -6,15 +6,19 @@
 //! chain charge in `MPS[2].right_bond = U1(1)` (per-site fluxes
 //! identity) so an extended-env path runs without the flux check
 //! overlapping. A complex variant of the n=2 fixture exercises the
-//! `Scalar = Complex<f64>` matvec path.
+//! `Scalar = Complex<f64>` matvec path. `densify_mps_f64` and
+//! `densify_mpo_f64` turn a U(1) chain into the Dense chain it stands for.
 
-use ariadnetor_mps::{Mpo, Mps};
-use ariadnetor_tensor::test_fixtures::legs;
+use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain};
+use ariadnetor_tensor::test_fixtures::{densify_bsp_f64, legs};
 use ariadnetor_tensor::{
-    BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, Direction, Sector,
-    U1Sector,
+    BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseLayout,
+    DenseStorage, Direction, Sector, U1Sector,
 };
 use num_complex::Complex;
+
+type F64Storage = BlockSparseStorage<f64>;
+type U1Layout = BlockSparseLayout<U1Sector>;
 
 // ---------------------------------------------------------------------------
 // n=2 f64
@@ -95,6 +99,19 @@ pub fn make_n2_mpo_f64(j: f64) -> Mpo<BlockSparseStorage<f64>, BlockSparseLayout
         .expect("S-")[0] = 1.0;
 
     Mpo::from_sites(vec![w0, w1])
+}
+
+/// The `n = 2` f64 chain (`make_n2_mps_f64`, `make_n2_mpo_f64(1.5)`) with
+/// its environments built.
+pub fn n2_f64_chain() -> (
+    Mps<F64Storage, U1Layout>,
+    Mpo<F64Storage, U1Layout>,
+    BraketEnvs<F64Storage, U1Layout>,
+) {
+    let mps = make_n2_mps_f64();
+    let mpo = make_n2_mpo_f64(1.5);
+    let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("envs build");
+    (mps, mpo, envs)
 }
 
 // ---------------------------------------------------------------------------
@@ -272,4 +289,22 @@ pub fn make_n2_mpo_c64(
     w1.block_data_mut(&BlockCoord(vec![1, 1, 0, 0])).expect("d")[0] = one;
 
     Mpo::from_sites(vec![w0, w1])
+}
+
+// ---------------------------------------------------------------------------
+// Dense counterparts
+// ---------------------------------------------------------------------------
+
+/// The Dense MPS a U(1) `f64` MPS stands for, site by site.
+pub fn densify_mps_f64(
+    mps: &Mps<BlockSparseStorage<f64>, BlockSparseLayout<U1Sector>>,
+) -> Mps<DenseStorage<f64>, DenseLayout> {
+    Mps::from_sites(mps.sites().iter().map(densify_bsp_f64).collect())
+}
+
+/// The Dense MPO a U(1) `f64` MPO stands for, site by site.
+pub fn densify_mpo_f64(
+    mpo: &Mpo<BlockSparseStorage<f64>, BlockSparseLayout<U1Sector>>,
+) -> Mpo<DenseStorage<f64>, DenseLayout> {
+    Mpo::from_sites(mpo.sites().iter().map(densify_bsp_f64).collect())
 }

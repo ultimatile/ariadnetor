@@ -3,20 +3,19 @@
 //! env via `extend_right_step`).
 
 use crate::dmrg::LocalEigensolverParams;
-use crate::dmrg::heff::EffectiveHamiltonian2Site;
-use crate::dmrg::heff_block_sparse::{
-    EffectiveHamiltonian2SiteBlockSparse, dmrg_2site_step_block_sparse,
-};
+use crate::dmrg::heff_block_sparse::dmrg_2site_step_block_sparse;
 use crate::krylov::{LanczosParams, LinearOp};
 use crate::test_fixtures::dense_fixtures::{NO_TRUNC, smallest_eigenvalue};
+use crate::test_fixtures::fixtures::{
+    densify_mpo_f64, densify_mps_f64, make_n3_mpo_f64, make_n3_mps_f64, n2_f64_chain,
+};
+use crate::two_site_heff::{EffectiveHamiltonian2Site, EffectiveHamiltonian2SiteBlockSparse};
 use ariadnetor_mps::BraketEnvs;
 use ariadnetor_mps::TensorChain;
 use ariadnetor_tensor::MemoryOrder;
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 use ariadnetor_tensor::{Sector, U1Sector};
 
-use super::fixtures::{make_n3_mpo_f64, make_n3_mps_f64};
-use super::n2_f64_chain;
 use ariadnetor_tensor::test_fixtures::{
     build_dense_psi_from_flat, dense_to_template_flat, densify_bsp_f64, template_block_offsets,
     template_from_mps_pair,
@@ -26,27 +25,15 @@ use ariadnetor_tensor::test_fixtures::{
 fn bsp_heff_matvec_matches_dense_oracle() {
     let (mps, mpo, envs) = n2_f64_chain();
 
-    let bsp_heff = EffectiveHamiltonian2SiteBlockSparse::new(
-        envs.left(0).expect("left env"),
-        mpo.site(0),
-        mpo.site(1),
-        envs.right(2).expect("right env"),
-        mps.site(0),
-        mps.site(1),
-    )
-    .expect("operands share backend preferred_order by construction");
+    let bsp_heff =
+        EffectiveHamiltonian2SiteBlockSparse::new(&envs, &mps, &mpo, 0).expect("bsp heff");
 
-    let left_d = densify_bsp_f64(envs.left(0).expect("left"));
-    let right_d = densify_bsp_f64(envs.right(2).expect("right"));
-    let w0_d = densify_bsp_f64(mpo.site(0));
-    let w1_d = densify_bsp_f64(mpo.site(1));
-    let chi_l = left_d.shape()[0];
-    let d0 = mps.site(0).shape()[1];
-    let d1 = mps.site(1).shape()[1];
-    let chi_r = right_d.shape()[0];
+    let (mps_d, mpo_d) = (densify_mps_f64(&mps), densify_mpo_f64(&mpo));
+    let envs_d = BraketEnvs::build(&mps_d, &mpo_d, &mps_d).expect("dense envs");
     let dense_heff =
-        EffectiveHamiltonian2Site::new(&left_d, &w0_d, &w1_d, &right_d, chi_l, d0, d1, chi_r);
+        EffectiveHamiltonian2Site::new(&envs_d, &mps_d, &mpo_d, 0).expect("dense heff");
 
+    let (chi_l, d0, d1, chi_r) = (1, 2, 2, 1);
     let dim = bsp_heff.dim();
     let test_inputs: Vec<Vec<f64>> = vec![
         (0..dim).map(|i| (i + 1) as f64 * 0.13).collect(),
@@ -87,15 +74,8 @@ fn bsp_heff_matvec_matches_dense_oracle_n3_bulk() {
     // envs.right(2) (extended through MPS[2] + W[2]) — the latter
     // is the "bulk env" path the n=2 fixture cannot reach.
     let site = 0;
-    let bsp_heff = EffectiveHamiltonian2SiteBlockSparse::new(
-        envs.left(site).expect("left boundary"),
-        mpo.site(site),
-        mpo.site(site + 1),
-        envs.right(site + 2).expect("right ext"),
-        mps.site(site),
-        mps.site(site + 1),
-    )
-    .expect("operands share backend preferred_order by construction");
+    let bsp_heff =
+        EffectiveHamiltonian2SiteBlockSparse::new(&envs, &mps, &mpo, site).expect("bsp heff");
 
     let right_total_dim = envs.right(site + 2).expect("right").shape()[0];
     assert!(
@@ -104,17 +84,11 @@ fn bsp_heff_matvec_matches_dense_oracle_n3_bulk() {
          got total_dim={right_total_dim} (single-sector dim-1 = boundary path, not bulk)"
     );
 
-    let left_d = densify_bsp_f64(envs.left(site).expect("left"));
-    let right_d = densify_bsp_f64(envs.right(site + 2).expect("right"));
-    let w_i_d = densify_bsp_f64(mpo.site(site));
-    let w_ip1_d = densify_bsp_f64(mpo.site(site + 1));
-    let chi_l = left_d.shape()[0];
-    let d_i = mps.site(site).shape()[1];
-    let d_ip1 = mps.site(site + 1).shape()[1];
-    let chi_r = right_d.shape()[0];
-    let dense_heff = EffectiveHamiltonian2Site::new(
-        &left_d, &w_i_d, &w_ip1_d, &right_d, chi_l, d_i, d_ip1, chi_r,
-    );
+    let (mps_d, mpo_d) = (densify_mps_f64(&mps), densify_mpo_f64(&mpo));
+    let envs_d = BraketEnvs::build(&mps_d, &mpo_d, &mps_d).expect("dense envs");
+    let dense_heff =
+        EffectiveHamiltonian2Site::new(&envs_d, &mps_d, &mpo_d, site).expect("dense heff");
+    let (chi_l, d_i, d_ip1, chi_r) = (1, 2, 2, right_total_dim);
 
     let template = template_from_mps_pair(mps.site(site), mps.site(site + 1));
     let dim = bsp_heff.dim();
@@ -156,15 +130,8 @@ fn bsp_heff_matvec_matches_dense_oracle_n3_bulk() {
 #[test]
 fn bsp_heff_step_eigenvalue_matches_eigh_on_bsp_flat() {
     let (mps, mpo, envs) = n2_f64_chain();
-    let bsp_heff = EffectiveHamiltonian2SiteBlockSparse::new(
-        envs.left(0).expect("left"),
-        mpo.site(0),
-        mpo.site(1),
-        envs.right(2).expect("right"),
-        mps.site(0),
-        mps.site(1),
-    )
-    .expect("operands share backend preferred_order by construction");
+    let bsp_heff =
+        EffectiveHamiltonian2SiteBlockSparse::new(&envs, &mps, &mpo, 0).expect("bsp heff");
     let dim = bsp_heff.dim();
     assert!(
         dim >= 2,

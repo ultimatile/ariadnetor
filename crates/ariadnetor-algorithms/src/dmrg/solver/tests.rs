@@ -32,6 +32,22 @@ fn eigensolver_tol_reads_lanczos_tol() {
     assert_eq!(eigensolver_tol(&p), 0.5);
 }
 
+// 1e300 is a valid `tol` on its own, but overflows `f32`.
+#[test]
+fn step_params_require_tol_representable_in_the_real_type() {
+    let p = LocalEigensolverParams::Lanczos(LanczosParams {
+        tol: 1e300,
+        ..LanczosParams::default()
+    });
+    assert!(check_step_eigensolver_params::<f64>(&p).is_ok());
+    assert!(matches!(
+        check_step_eigensolver_params::<f32>(&p),
+        Err(DmrgHeffError::InvalidEigensolverParams {
+            detail: "tol is not representable in T::Real"
+        })
+    ));
+}
+
 #[cfg(feature = "arpack")]
 #[test]
 fn from_arpack_preserves_payload_and_tol() {
