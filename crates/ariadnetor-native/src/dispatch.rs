@@ -53,7 +53,8 @@ pub(crate) fn dispatch<T: Scalar>(op: OpDesc<'_, T>) -> Result<(), BackendError>
 /// A GEMM enters the pool far less often than those, so handing it over gains
 /// little. It can also cost memory: on x86-64 with AVX2, faer keeps a packing
 /// buffer of twice the size of the L3 cache for each thread that calls its GEMM,
-/// and every worker that took such a job would get one.
+/// and every worker that took such a job would get one. The other ops call GEMMs
+/// on the workers anyway.
 fn run_op<K: ScalarKernels + Sync, T: Scalar>(
     kernels: &K,
     turn: &Mutex<()>,

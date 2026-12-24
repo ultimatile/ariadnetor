@@ -320,9 +320,9 @@ fn a_transpose_stays_on_the_calling_thread() {
 }
 
 /// The slices are too short for the extents, so the kernel panics. That poisons
-/// the shared turn if the op was handed over, and leaves it alone otherwise.
+/// the shared turn if the backend holds it while the kernel runs.
 #[test]
-fn an_op_of_the_backend_is_handed_over_under_the_shared_turn() {
+fn an_op_of_the_backend_runs_under_the_shared_turn() {
     let [(_, OpDesc::Svd(desc)), ..] = rectangular_ops(1025, 128) else {
         unreachable!("the first op is the SVD")
     };
