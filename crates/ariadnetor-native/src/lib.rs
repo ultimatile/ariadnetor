@@ -35,8 +35,7 @@ use ariadnetor_core::backend::{
     SvdDescriptor, TransposeDescriptor, TridiagEighDescriptor,
 };
 
-use dispatch::{decomposition_size, dispatch, gemm_size};
-
+use dispatch::dispatch;
 use performance::{decomposition_size, gemm_size};
 
 pub use performance::{PerformanceManager, ThresholdTable};

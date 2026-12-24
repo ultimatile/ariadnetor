@@ -12,34 +12,16 @@ use ariadnetor_core::Scalar;
 use ariadnetor_core::backend::{BackendError, ExecPolicy, OpDesc, ScalarKernels};
 use num_complex::Complex;
 
+use crate::performance::decomposition_size;
 use crate::{eig, eigh, gemm, lq, qr, solve, svd, transpose, tridiag_eigh};
 
-/// The smallest size [`run_or_hand_over`] hands over.
-///
-/// This is the smallest threshold that the built-in tables of
-/// [`ThresholdTable`](crate::ThresholdTable) give a decomposition or a solve, so
-/// with them the automatic policy runs no smaller one in parallel. Of the
-/// smaller ones that a caller runs in parallel itself, faer splits some and not
-/// others. Handing over one that it does not split takes time and gains
-/// nothing, so all of them stay on the calling thread. faer may also leave a
-/// larger op with one very long extent unsplit. Such an op is handed over all
-/// the same, since faer does not tell in advance what it will split.
+/// The smallest size [`run_or_hand_over`] hands over: the smallest built-in
+/// threshold of a decomposition or a solve. faer leaves some small ops unsplit,
+/// and handing one of those over only costs time.
 const MIN_JOB_SIZE: usize = 256;
 
 /// Held by a caller off the Rayon workers while its op runs as one job.
 static JOB_TURN: Mutex<()> = Mutex::new(());
-
-/// The size of a GEMM with an `m` by `n` result and inner extent `k`: the cube
-/// root of `m * n * k`, computed in floating point and truncated.
-pub(crate) fn gemm_size(m: usize, n: usize, k: usize) -> usize {
-    (m as f64 * n as f64 * k as f64).cbrt() as usize
-}
-
-/// The size of an SVD, a QR or an LQ of an `m` by `n` matrix: that of a GEMM with
-/// the same `m` and `n` and the inner extent `min(m, n)`.
-pub(crate) fn decomposition_size(m: usize, n: usize) -> usize {
-    gemm_size(m, n, m.min(n))
-}
 
 /// Run `op` with the kernels of this backend.
 pub(crate) fn dispatch<T: Scalar>(op: OpDesc<'_, T>) -> Result<(), BackendError> {
@@ -75,10 +57,6 @@ fn run_op<K: ScalarKernels + Sync, T: Scalar>(
 
 /// Run `kernel`, a faer op of `size` under `policy`, as one job on the global
 /// Rayon pool if that can pay, and on the calling thread otherwise.
-///
-/// It stays on the calling thread when the policy allows one thread, when
-/// `size` is below [`MIN_JOB_SIZE`], when the caller is a Rayon worker, where
-/// splits are cheap already, and when another caller holds `turn`.
 ///
 /// One op at a time is handed over because a worker that waits for a split
 /// picks up other jobs of its pool. If every op were such a job, whole ops
