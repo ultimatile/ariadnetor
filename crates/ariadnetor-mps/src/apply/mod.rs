@@ -210,6 +210,8 @@ fn finish_dense<T, B>(
 /// right-canonical chains is not right-canonical in general. There is no
 /// separate backward pass.
 ///
+/// `op` is swept as given when the norm of one of its sites is not finite.
+///
 /// `params = None` (or both `chi_max` and `target_trunc_err` set to `None`)
 /// keeps the full SVD rank at every bond, making the sweep lossless: the
 /// result then matches the exact MPO-MPS product up to gauge and

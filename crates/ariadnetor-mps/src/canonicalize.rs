@@ -56,18 +56,19 @@ where
 /// [`canonicalize_dense`] at center 0 puts the Frobenius norm of the whole chain
 /// on site 0. For an MPO that norm can grow exponentially with the length
 /// (`2^(N/2)` for a spin-1/2 identity) and overflow the scalar on a long chain.
+///
+/// A chain with a site whose norm is not finite is left as it is, since moving
+/// factors of that size between sites can overflow finite entries.
 pub(super) fn right_canonicalize_scaled_dense<T, B, C>(backend: &B, chain: &mut C)
 where
     T: Scalar,
     B: OpsFor<DenseStorage<T>>,
     C: TensorChain<DenseStorage<T>, DenseLayout>,
 {
+    if !chain.sites().iter().all(|site| site.norm().is_finite()) {
+        return;
+    }
     for j in (1..chain.len()).rev() {
-        // The norm of finite entries can overflow; scale them down first if so.
-        let shrink = chain.site(j).norm().is_infinite();
-        if shrink {
-            chain.site_mut(j).scale(T::Real::epsilon());
-        }
         let norm = chain.site(j).norm();
         // `normalize` panics on a zero norm.
         let nonzero = norm > T::Real::zero();
@@ -77,9 +78,6 @@ where
         right_lq_step(chain, j, backend);
         if nonzero {
             chain.site_mut(j).scale(norm);
-        }
-        if shrink {
-            chain.site_mut(j).scale(T::Real::epsilon().recip());
         }
     }
 }
@@ -209,12 +207,10 @@ where
     B: OpsFor<BlockSparseStorage<T>>,
     C: TensorChain<BlockSparseStorage<T>, BlockSparseLayout<S>>,
 {
+    if !chain.sites().iter().all(|site| site.norm().is_finite()) {
+        return;
+    }
     for j in (1..chain.len()).rev() {
-        // The norm of finite entries can overflow; scale them down first if so.
-        let shrink = chain.site(j).norm().is_infinite();
-        if shrink {
-            chain.site_mut(j).scale(T::Real::epsilon());
-        }
         let norm = chain.site(j).norm();
         // `normalize` panics on a zero norm.
         let nonzero = norm > T::Real::zero();
@@ -224,9 +220,6 @@ where
         right_lq_step_bsp(chain, j, backend);
         if nonzero {
             chain.site_mut(j).scale(norm);
-        }
-        if shrink {
-            chain.site_mut(j).scale(T::Real::epsilon().recip());
         }
     }
 }

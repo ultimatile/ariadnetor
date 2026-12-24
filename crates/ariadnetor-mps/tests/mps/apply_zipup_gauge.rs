@@ -2,7 +2,8 @@
 
 use ariadnetor_linalg::{contract, tensordot};
 use ariadnetor_mps::{
-    ApplyMethod, Mpo, Mps, MpsOps, TensorChain, TruncErrTarget, TruncateParams, inner,
+    ApplyMethod, Mpo, Mps, MpsOps, TensorChain, TruncErrTarget, TruncateParams, apply_with_method,
+    inner,
 };
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::Direction::{In, Out};
@@ -16,8 +17,8 @@ use rand::rngs::StdRng;
 
 use super::helpers::{
     apply_ok, bsp_mps_contract_full, cap, cm_dense_tensor, make_2site_entangled_u1_mps,
-    make_identity_mpo, make_identity_u1_mpo, mps_to_dense, random_mps, random_tensor,
-    relative_frobenius, target_only,
+    make_identity_mpo, make_identity_u1_mpo, make_total_n_dense_mpo, make_total_n_u1_mpo,
+    mps_to_dense, random_mps, random_tensor, relative_frobenius, target_only,
 };
 
 type U1Storage = BlockSparseStorage<f64>;
@@ -250,11 +251,18 @@ fn zero_mpo_sites_give_the_zero_state_block_sparse() {
     check_zero_state(&op, &psi, u1_mps_to_dense);
 }
 
-/// Applies a two-site identity whose last site is scaled to entries of `1.5e308`,
-/// which are finite while their norm is not. `psi` must have norm below one.
+/// Entries of this size are finite, but the norm of a few of them is not.
+const HUGE: f64 = 1.7e308;
+/// For [`HUGE`] on MPO site 0 and on site 1, the factor on the state that keeps the
+/// matrix cut at the bond in the range where its SVD is accurate.
+const SHRINK: [f64; 2] = [1e-200, 1e-3];
+
+/// Checks zip-up of `huge_op` and `small_psi` against `op` and `psi`, of which they
+/// are the multiples by [`HUGE`] and by `shrink`.
 fn check_overflowing_site_norm<St, L>(
-    op: &Mpo<St, L>,
-    psi: &Mps<St, L>,
+    [op, huge_op]: [&Mpo<St, L>; 2],
+    [psi, small_psi]: [&Mps<St, L>; 2],
+    shrink: f64,
     to_dense: fn(&Mps<St, L>) -> DenseTensor<f64>,
 ) where
     St: Storage + StorageFor<L>,
@@ -262,29 +270,41 @@ fn check_overflowing_site_norm<St, L>(
     Mps<St, L>: MpsOps<f64, Storage = St, Layout = L>,
     NativeBackend: OpsFor<St>,
 {
-    let phi = apply_ok(&NativeBackend::new(), op, psi, None, ApplyMethod::ZipUp);
-    let state = to_dense(&phi).scaled(1e-300).scaled(1.0 / 1.5e8);
-    let distance = relative_frobenius(&state, &to_dense(psi));
+    let backend = NativeBackend::new();
+    let exact = to_dense(&apply_ok(&backend, op, psi, None, ApplyMethod::default()));
+    let phi = apply_with_method(&backend, huge_op, small_psi, None, ApplyMethod::ZipUp)
+        .expect("zip-up returns no error");
+    let state = to_dense(&phi).scaled(1.0 / (HUGE * shrink));
+    let distance = relative_frobenius(&state, &exact);
     assert!(distance < 1e-12, "{distance}");
 }
 
 #[test]
-fn an_mpo_site_whose_norm_overflows_is_applied() {
-    let mut op = make_identity_mpo(2, 2);
-    op.site_mut(1).scale(1.5e308);
-    assert!(op.site(1).norm().is_infinite());
+fn an_mpo_whose_site_norm_overflows_is_applied() {
+    let op = make_total_n_dense_mpo(2);
     let psi = random_mps(&[2; 2], &[1, 2, 1], 5);
-    check_overflowing_site_norm(&op, &psi, mps_to_dense);
+    for (j, shrink) in SHRINK.into_iter().enumerate() {
+        let mut small_psi = psi.clone();
+        small_psi.site_mut(0).scale(shrink);
+        let mut huge_op = op.clone();
+        huge_op.site_mut(j).scale(HUGE);
+        assert!(huge_op.site(j).norm().is_infinite());
+        check_overflowing_site_norm([&op, &huge_op], [&psi, &small_psi], shrink, mps_to_dense);
+    }
 }
 
 #[test]
-fn an_mpo_site_whose_norm_overflows_is_applied_block_sparse() {
-    let mut op = make_identity_u1_mpo(2);
-    op.site_mut(1).scale(1.5e308);
-    assert!(op.site(1).norm().is_infinite());
-    let mut psi = make_2site_entangled_u1_mps();
-    psi.site_mut(0).scale(1.0 / 16.0);
-    check_overflowing_site_norm(&op, &psi, u1_mps_to_dense);
+fn an_mpo_whose_site_norm_overflows_is_applied_block_sparse() {
+    let op = make_total_n_u1_mpo(2);
+    let psi = make_2site_entangled_u1_mps();
+    for (j, shrink) in SHRINK.into_iter().enumerate() {
+        let mut small_psi = psi.clone();
+        small_psi.site_mut(0).scale(shrink);
+        let mut huge_op = op.clone();
+        huge_op.site_mut(j).scale(HUGE);
+        assert!(huge_op.site(j).norm().is_infinite());
+        check_overflowing_site_norm([&op, &huge_op], [&psi, &small_psi], shrink, u1_mps_to_dense);
+    }
 }
 
 #[test]
