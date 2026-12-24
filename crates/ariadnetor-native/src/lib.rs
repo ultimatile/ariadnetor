@@ -10,6 +10,7 @@
 
 #![deny(missing_docs)]
 
+mod dispatch;
 mod eig;
 mod eigh;
 mod gemm;
@@ -30,11 +31,11 @@ use std::sync::{Arc, OnceLock};
 use ariadnetor_core::Scalar;
 use ariadnetor_core::backend::{
     BackendError, ComputeBackend, DeviceType, EigDescriptor, EighDescriptor, ExecPolicy,
-    GemmDescriptor, LqDescriptor, MemoryOrder, OpDesc, QrDescriptor, ScalarKernels,
-    SolveDescriptor, SvdDescriptor, TransposeDescriptor, TridiagEighDescriptor,
+    GemmDescriptor, LqDescriptor, MemoryOrder, OpDesc, QrDescriptor, SolveDescriptor,
+    SvdDescriptor, TransposeDescriptor, TridiagEighDescriptor,
 };
-use num_complex::Complex;
 
+use dispatch::dispatch;
 use performance::{decomposition_size, gemm_size};
 
 pub use performance::{PerformanceManager, ThresholdTable};
@@ -61,11 +62,23 @@ pub(crate) fn to_faer_par(policy: ExecPolicy) -> faer::Par {
 /// This is the sole owner of the faer and strided-perm dependencies in the
 /// workspace.
 /// Other crates access these capabilities through the `ComputeBackend` trait.
-/// The faer ops run on the current Rayon pool (the global one unless the
+/// The faer ops split over the current Rayon pool (the global one unless the
 /// caller installed another): `ExecPolicy::Parallel(0)` takes its width, and
 /// `Parallel(n)` is a partitioning hint rather than a thread count.
 /// Holds a `PerformanceManager` that drives the `par_for_*` dispatch
 /// decisions for each op based on a hardware-aware threshold table.
+///
+/// # Threads of the faer ops
+///
+/// A faer op starts on the thread that calls it, with one exception: a parallel
+/// decomposition or solve called off the Rayon workers may run as a whole on a
+/// worker of the global Rayon pool while the calling thread waits. It then uses the stack of that
+/// worker, whose size `rayon::ThreadPoolBuilder::stack_size` sets.
+///
+/// While a parallel op runs, no job on the Rayon pool it uses may wait for the
+/// thread that called it. The op may need a worker while all of them run such
+/// jobs, and a worker that waits for a part of the op can pick such a job up.
+/// Neither the op nor the job then finishes.
 ///
 /// # Transpose pool
 ///
@@ -149,16 +162,6 @@ impl Default for NativeBackend {
     }
 }
 
-/// Shared rejection for complex `tridiag_eigh` instantiations: a general
-/// complex symmetric tridiagonal matrix is not Hermitian, so no complex
-/// kernel exists — reject instead of silently reinterpreting the data.
-/// One definition keeps the c64/c32 dispatch arms' error text identical.
-fn tridiag_eigh_complex_unsupported() -> Result<(), BackendError> {
-    Err(BackendError::NotSupported(
-        "tridiag_eigh: requires a real scalar type".into(),
-    ))
-}
-
 /// faer-backed decomposition / solve kernels accept column-major slices only.
 /// Reject any other order at the dispatcher boundary so per-type kernels
 /// never see a layout they cannot interpret.
@@ -188,7 +191,7 @@ impl ComputeBackend for NativeBackend {
     ///
     /// Dispatches to faer for f64/f32/`Complex<f64>`/`Complex<f32>`.
     fn gemm<T: Scalar>(&self, desc: GemmDescriptor<'_, T>) -> Result<(), BackendError> {
-        T::dispatch_op(&NativeKernels, OpDesc::Gemm(desc))
+        dispatch(OpDesc::Gemm(desc))
     }
 
     /// Transpose tensor axes according to permutation.
@@ -219,7 +222,7 @@ impl ComputeBackend for NativeBackend {
         if transpose::validate(&desc)? == 0 {
             return Ok(());
         }
-        T::dispatch_op(&NativeKernels, OpDesc::Transpose(desc))
+        dispatch(OpDesc::Transpose(desc))
     }
 
     /// Thin SVD via faer: A = U * diag(S) * Vt
@@ -230,7 +233,7 @@ impl ComputeBackend for NativeBackend {
     /// order are rejected with `BackendError::InvalidArgument`.
     fn svd<T: Scalar>(&self, desc: SvdDescriptor<'_, T>) -> Result<(), BackendError> {
         require_column_major("svd", desc.order)?;
-        T::dispatch_op(&NativeKernels, OpDesc::Svd(desc))
+        dispatch(OpDesc::Svd(desc))
     }
 
     /// Thin QR via faer: A = Q * R
@@ -240,7 +243,7 @@ impl ComputeBackend for NativeBackend {
     /// order are rejected with `BackendError::InvalidArgument`.
     fn qr<T: Scalar>(&self, desc: QrDescriptor<'_, T>) -> Result<(), BackendError> {
         require_column_major("qr", desc.order)?;
-        T::dispatch_op(&NativeKernels, OpDesc::Qr(desc))
+        dispatch(OpDesc::Qr(desc))
     }
 
     /// Thin LQ via faer: A = L * Q
@@ -251,7 +254,7 @@ impl ComputeBackend for NativeBackend {
     /// with any other order are rejected with `BackendError::InvalidArgument`.
     fn lq<T: Scalar>(&self, desc: LqDescriptor<'_, T>) -> Result<(), BackendError> {
         require_column_major("lq", desc.order)?;
-        T::dispatch_op(&NativeKernels, OpDesc::Lq(desc))
+        dispatch(OpDesc::Lq(desc))
     }
 
     /// Self-adjoint eigenvalue decomposition via faer
@@ -261,7 +264,7 @@ impl ComputeBackend for NativeBackend {
     /// any other order are rejected with `BackendError::InvalidArgument`.
     fn eigh<T: Scalar>(&self, desc: EighDescriptor<'_, T>) -> Result<(), BackendError> {
         require_column_major("eigh", desc.order)?;
-        T::dispatch_op(&NativeKernels, OpDesc::Eigh(desc))
+        dispatch(OpDesc::Eigh(desc))
     }
 
     /// Real symmetric tridiagonal eigenvalue decomposition via faer
@@ -277,7 +280,7 @@ impl ComputeBackend for NativeBackend {
         desc: TridiagEighDescriptor<'_, T>,
     ) -> Result<(), BackendError> {
         require_column_major("tridiag_eigh", desc.order)?;
-        T::dispatch_op(&NativeKernels, OpDesc::TridiagEigh(desc))
+        dispatch(OpDesc::TridiagEigh(desc))
     }
 
     /// General eigenvalue decomposition via faer
@@ -287,7 +290,7 @@ impl ComputeBackend for NativeBackend {
     /// any other order are rejected with `BackendError::InvalidArgument`.
     fn eig<T: Scalar>(&self, desc: EigDescriptor<'_, T>) -> Result<(), BackendError> {
         require_column_major("eig", desc.order)?;
-        T::dispatch_op(&NativeKernels, OpDesc::Eig(desc))
+        dispatch(OpDesc::Eig(desc))
     }
 
     /// Linear solve via faer LU decomposition with partial pivoting
@@ -297,7 +300,7 @@ impl ComputeBackend for NativeBackend {
     /// order are rejected with `BackendError::InvalidArgument`.
     fn solve<T: Scalar>(&self, desc: SolveDescriptor<'_, T>) -> Result<(), BackendError> {
         require_column_major("solve", desc.order)?;
-        T::dispatch_op(&NativeKernels, OpDesc::Solve(desc))
+        dispatch(OpDesc::Solve(desc))
     }
 
     fn par_for_svd(&self, m: usize, n: usize) -> ExecPolicy {
@@ -337,72 +340,5 @@ impl ComputeBackend for NativeBackend {
         // threshold and silently dispatch Sequential.
         let total: usize = shape.iter().copied().fold(1usize, usize::saturating_mul);
         PerformanceManager::policy_by_n(self.perf.thresholds().transpose, total)
-    }
-}
-
-/// faer / transpose kernel set the call-site dispatcher routes to.
-///
-/// `DispatchScalar::dispatch_op` resolves a generic `OpDesc<'_, T>` to one of
-/// these four methods, where the scalar is concrete; each method then matches the op
-/// and calls the corresponding monomorphic kernel directly. This is what lets
-/// the generic `ComputeBackend` methods reach the per-type kernels without an
-/// `unsafe` `Descriptor<T>` -> `Descriptor<concrete>` reinterpretation.
-struct NativeKernels;
-
-impl ScalarKernels for NativeKernels {
-    fn run_f64(&self, op: OpDesc<'_, f64>) -> Result<(), BackendError> {
-        match op {
-            OpDesc::Gemm(d) => gemm::gemm_f64(d),
-            OpDesc::Svd(d) => svd::svd_f64(d),
-            OpDesc::Qr(d) => qr::qr_f64(d),
-            OpDesc::Lq(d) => lq::lq_f64(d),
-            OpDesc::Eigh(d) => eigh::eigh_f64(d),
-            OpDesc::TridiagEigh(d) => tridiag_eigh::tridiag_eigh_f64(d),
-            OpDesc::Eig(d) => eig::eig_f64(d),
-            OpDesc::Solve(d) => solve::solve_f64(d),
-            OpDesc::Transpose(d) => transpose::transpose_f64(d),
-        }
-    }
-
-    fn run_f32(&self, op: OpDesc<'_, f32>) -> Result<(), BackendError> {
-        match op {
-            OpDesc::Gemm(d) => gemm::gemm_f32(d),
-            OpDesc::Svd(d) => svd::svd_f32(d),
-            OpDesc::Qr(d) => qr::qr_f32(d),
-            OpDesc::Lq(d) => lq::lq_f32(d),
-            OpDesc::Eigh(d) => eigh::eigh_f32(d),
-            OpDesc::TridiagEigh(d) => tridiag_eigh::tridiag_eigh_f32(d),
-            OpDesc::Eig(d) => eig::eig_f32(d),
-            OpDesc::Solve(d) => solve::solve_f32(d),
-            OpDesc::Transpose(d) => transpose::transpose_f32(d),
-        }
-    }
-
-    fn run_c64(&self, op: OpDesc<'_, Complex<f64>>) -> Result<(), BackendError> {
-        match op {
-            OpDesc::Gemm(d) => gemm::gemm_c64(d),
-            OpDesc::Svd(d) => svd::svd_c64(d),
-            OpDesc::Qr(d) => qr::qr_c64(d),
-            OpDesc::Lq(d) => lq::lq_c64(d),
-            OpDesc::Eigh(d) => eigh::eigh_c64(d),
-            OpDesc::TridiagEigh(_) => tridiag_eigh_complex_unsupported(),
-            OpDesc::Eig(d) => eig::eig_c64(d),
-            OpDesc::Solve(d) => solve::solve_c64(d),
-            OpDesc::Transpose(d) => transpose::transpose_c64(d),
-        }
-    }
-
-    fn run_c32(&self, op: OpDesc<'_, Complex<f32>>) -> Result<(), BackendError> {
-        match op {
-            OpDesc::Gemm(d) => gemm::gemm_c32(d),
-            OpDesc::Svd(d) => svd::svd_c32(d),
-            OpDesc::Qr(d) => qr::qr_c32(d),
-            OpDesc::Lq(d) => lq::lq_c32(d),
-            OpDesc::Eigh(d) => eigh::eigh_c32(d),
-            OpDesc::TridiagEigh(_) => tridiag_eigh_complex_unsupported(),
-            OpDesc::Eig(d) => eig::eig_c32(d),
-            OpDesc::Solve(d) => solve::solve_c32(d),
-            OpDesc::Transpose(d) => transpose::transpose_c32(d),
-        }
     }
 }
