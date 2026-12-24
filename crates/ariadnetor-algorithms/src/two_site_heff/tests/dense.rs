@@ -1,7 +1,7 @@
 //! Dense operator: the matvec against an explicit sum, and every
 //! constructor check the inputs can fail.
 
-use super::{SITE, assert_rejects_bad_lengths_sites_and_stale_envs};
+use super::{SITE, assert_rejects_bad_lengths_sites_and_stale_envs, shape};
 use crate::krylov::LinearOp;
 use crate::test_fixtures::dense_fixtures::{product_state_mps, random_c64, random_mps_c64};
 use crate::test_fixtures::{envs_at, panic_message};
@@ -73,7 +73,7 @@ fn two_site_tensor_rejects_a_vector_of_another_length() {
         let len = heff.dim() + 1;
         heff.two_site_tensor(&DenseTensor::zeros(vec![len]));
     });
-    assert!(message.contains("storage.flat_len() = 121"), "{message}");
+    assert!(message.contains("must have shape [dim]"), "{message}");
 }
 
 /// `out[a, s, t, h] = Σ L[a, b, c] W_i[b, i, s, m] W_{i+1}[m, j, t, g]
@@ -154,16 +154,6 @@ fn new_rejects_bad_lengths_sites_and_stale_environments() {
             n_sites: 1
         })
     );
-}
-
-/// `ShapeMismatch` at `SITE`.
-fn shape(field: &'static str, expected: usize, actual: usize) -> TwoSiteHeffError {
-    TwoSiteHeffError::ShapeMismatch {
-        site: SITE,
-        field,
-        expected,
-        actual,
-    }
 }
 
 /// Every rank and extent check that reads an MPS or MPO site. Each case

@@ -1,9 +1,9 @@
 //! BlockSparse operator: the matvec against the Dense operator of the
 //! densified chain, and every constructor check the inputs can fail.
 
-use super::{SITE, assert_rejects_bad_lengths_sites_and_stale_envs};
+use super::{SITE, assert_rejects_bad_lengths_sites_and_stale_envs, shape};
 use crate::krylov::LinearOp;
-use crate::test_fixtures::fixtures::densify_chain_f64;
+use crate::test_fixtures::fixtures::{densify_chain_f64, n2_f64_chain};
 use crate::test_fixtures::{envs_at, other_order, panic_message};
 use crate::two_site_heff::{
     EffectiveHamiltonian2Site, EffectiveHamiltonian2SiteBlockSparse, TwoSiteHeffError,
@@ -103,32 +103,47 @@ fn error_at(envs: &U1Envs, mps: &U1Mps, mpo: &U1Mpo, site: usize) -> TwoSiteHeff
         .expect("expected an error")
 }
 
-#[test]
-fn matvec_matches_the_dense_operator() {
-    let (mps, mpo, envs) = chain();
-    let heff = EffectiveHamiltonian2SiteBlockSparse::new(&envs, &mps, &mpo, SITE).expect("heff");
-
-    let (mps_d, mpo_d, envs_d) = densify_chain_f64(&mps, &mpo, SITE);
-    let heff_d = EffectiveHamiltonian2Site::new(&envs_d, &mps_d, &mpo_d, SITE).expect("dense heff");
+/// Check `two_site_tensor` and `apply` at `site` on a random vector
+/// against the Dense operator of the densified chain.
+fn assert_matches_the_dense_operator(mps: &U1Mps, mpo: &U1Mpo, site: usize) {
+    let envs = envs_at(mps, mpo, mps, site);
+    let heff = EffectiveHamiltonian2SiteBlockSparse::new(&envs, mps, mpo, site).expect("heff");
+    let (mps_d, mpo_d, envs_d) = densify_chain_f64(mps, mpo, site);
+    let heff_d = EffectiveHamiltonian2Site::new(&envs_d, &mps_d, &mpo_d, site).expect("dense heff");
 
     let v = DenseTensor::<f64>::random(vec![heff.dim()], &mut StdRng::seed_from_u64(0x77));
-    let template = template_from_mps_pair(mps.site(1), mps.site(2));
+    let template = template_from_mps_pair(mps.site(site), mps.site(site + 1));
     let psi_d = build_dense_psi_from_flat(v.data_slice(), &template);
 
     let psi = heff.two_site_tensor(&v);
-    assert_eq!(psi.flux(), &U1Sector::identity());
+    assert_eq!(psi.flux(), template.flux());
     assert_eq!(densify_bsp_f64(&psi).data_slice(), psi_d.data_slice());
 
     let out = heff.apply(&v);
     let out_d = heff_d
         .apply(&psi_d.reshape(vec![heff_d.dim()]))
-        .reshape(vec![2, 2, 3, 5]);
+        .reshape(template.shape().to_vec());
     let expected = dense_to_template_flat(&out_d, &template);
     assert_eq!(out.shape(), &[heff.dim()]);
     assert!(expected.iter().any(|x| x.abs() > 1e-3), "trivial reference");
     for (a, b) in out.data_slice().iter().zip(&expected) {
         assert_abs_diff_eq!(*a, *b, epsilon = 1e-10);
     }
+}
+
+#[test]
+fn matvec_matches_the_dense_operator() {
+    let (mps, mpo, _) = chain();
+    assert_matches_the_dense_operator(&mps, &mpo, SITE);
+}
+
+/// Both environments are boundaries, and the block has a charge.
+#[test]
+fn matvec_of_a_charged_two_site_chain_matches_the_dense_operator() {
+    let (mps, mpo, _) = n2_f64_chain();
+    let flux = mps.site(0).flux().fuse(mps.site(1).flux());
+    assert_ne!(flux, U1Sector::identity());
+    assert_matches_the_dense_operator(&mps, &mpo, 0);
 }
 
 #[test]
@@ -147,16 +162,6 @@ fn two_site_tensor_rejects_a_vector_of_another_length() {
 fn new_rejects_bad_lengths_sites_and_stale_environments() {
     let (mps, mpo, _) = chain();
     assert_rejects_bad_lengths_sites_and_stale_envs(&mps, &mpo, error_at);
-}
-
-/// `ShapeMismatch` at `SITE`.
-fn shape(field: &'static str, expected: usize, actual: usize) -> TwoSiteHeffError {
-    TwoSiteHeffError::ShapeMismatch {
-        site: SITE,
-        field,
-        expected,
-        actual,
-    }
 }
 
 /// `QnMismatch` at `SITE`.

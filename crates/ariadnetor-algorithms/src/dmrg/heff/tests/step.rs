@@ -456,10 +456,9 @@ fn heff_matvec_matches_dense_apply_complex() {
 
 /// Identity-diagonal local MPO with a single NaN entry on `poison_site`,
 /// so the 2-site step covering that site builds a non-finite `H_eff`.
-/// Shapes / order stay valid (same `[1, d, d, 1]` blocks as
-/// [`Mpo::identity`]), so the step's pre-validation passes — it checks
-/// shape / order, not value finiteness — and the NaN reaches the Lanczos
-/// matvec.
+/// The shapes stay valid (same `[1, d, d, 1]` blocks as
+/// [`Mpo::identity`]), and the constructor looks at no tensor values, so
+/// the NaN reaches the Lanczos matvec.
 fn nan_poisoned_mpo_f64(
     n: usize,
     d: usize,

@@ -6,9 +6,9 @@ use ariadnetor_tensor::{BlockSparseLayout, BlockSparseStorage, QNIndex, Sector};
 
 use super::super::{TwoSiteHeffError, TwoSiteOperands, check_eq, check_nonempty};
 
-/// Check that the operands' extents, sectors, directions and fluxes fit
-/// together, so that the matvec contracts and returns a tensor with the
-/// block's legs and flux.
+/// Check that the contracted tensors' extents, sectors, directions and
+/// fluxes fit each other and the block's legs, so that the matvec
+/// contracts and returns a tensor with the block's legs and flux.
 pub(super) fn check_operands<T, S>(
     operands: &TwoSiteOperands<'_, '_, BlockSparseStorage<T>, BlockSparseLayout<S>>,
     site: usize,

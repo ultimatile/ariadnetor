@@ -137,8 +137,13 @@ impl<'a, T: Scalar> EffectiveHamiltonian2Site<'a, T> {
     ///
     /// # Panics
     ///
-    /// Panics if `v` does not hold [`Self::dim`] elements.
+    /// Panics if `v` does not have shape `[dim]`.
     pub(crate) fn two_site_tensor(&self, v: &DenseTensor<T>) -> DenseTensor<T> {
+        assert_eq!(
+            v.shape(),
+            &[self.dim()],
+            "Dense heff input must have shape [dim]"
+        );
         v.reshape(self.shape.to_vec())
     }
 }

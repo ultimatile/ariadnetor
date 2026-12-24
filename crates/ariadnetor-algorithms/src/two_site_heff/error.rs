@@ -16,8 +16,8 @@ pub(crate) enum TwoSiteHeffError {
     InvalidSite { site: usize, n_sites: usize },
     /// The environment slot the block needs is `None`.
     StaleEnv { side: &'static str, index: usize },
-    /// A rank or an extent disagrees with the surrounding tensors, or an
-    /// extent is zero. `field` names the failed constraint.
+    /// A tensor has the wrong rank, or an extent is zero or disagrees
+    /// with the surrounding tensors. `field` names the failed constraint.
     ShapeMismatch {
         site: usize,
         field: &'static str,

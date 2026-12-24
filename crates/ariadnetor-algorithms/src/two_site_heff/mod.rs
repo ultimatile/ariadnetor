@@ -5,9 +5,10 @@
 //!
 //! [`EffectiveHamiltonian2Site`] is the Dense operator and
 //! [`EffectiveHamiltonian2SiteBlockSparse`] the BlockSparse / U(1) one.
-//! Their constructors check that the operands' shapes and sectors fit
-//! together, so an operator that exists can be applied. They look at no
-//! tensor values, which leaves two requirements to the caller:
+//! Their constructors check that the contracted tensors' shapes and
+//! sectors fit each other and the block's legs, so an operator that
+//! exists can be applied. They look at no tensor values, which leaves two
+//! requirements to the caller:
 //!
 //! - The environments belong to the chain: `left(i)` is the contraction
 //!   of the current sites `0..i` and `right(i + 2)` that of the current

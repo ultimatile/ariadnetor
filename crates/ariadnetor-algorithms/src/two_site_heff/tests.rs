@@ -16,6 +16,16 @@ mod dense;
 /// Left site of the block under test.
 const SITE: usize = 1;
 
+/// `ShapeMismatch` at `SITE`.
+fn shape(field: &'static str, expected: usize, actual: usize) -> TwoSiteHeffError {
+    TwoSiteHeffError::ShapeMismatch {
+        site: SITE,
+        field,
+        expected,
+        actual,
+    }
+}
+
 /// Check that a constructor rejects unequal lengths, sites without a
 /// right neighbor and missing environments. `mps` and `mpo` are a valid
 /// four-site chain, and `error_at` is the error the constructor returns.
