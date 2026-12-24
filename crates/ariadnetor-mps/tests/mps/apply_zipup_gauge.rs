@@ -18,7 +18,7 @@ use rand::rngs::StdRng;
 use super::helpers::{
     apply_ok, bsp_mps_contract_full, cap, cm_dense_tensor, make_2site_entangled_u1_mps,
     make_identity_mpo, make_identity_u1_mpo, make_total_n_dense_mpo, make_total_n_u1_mpo,
-    mps_to_dense, random_mps, random_tensor, relative_frobenius, target_only,
+    mps_to_dense, random_mps, random_tensor, relative_frobenius, target_only, with_site_scaled,
 };
 
 type U1Storage = BlockSparseStorage<f64>;
@@ -253,8 +253,8 @@ fn zero_mpo_sites_give_the_zero_state_block_sparse() {
 
 /// Entries of this size are finite, but the norm of a few of them is not.
 const HUGE: f64 = 1.7e308;
-/// For [`HUGE`] on MPO site 0 and on site 1, the factor on the state that keeps the
-/// matrix cut at the bond in the range where its SVD is accurate.
+/// For [`HUGE`] on MPO site 0 and on site 1, a factor on the state that keeps the
+/// product finite and the matrix cut at the bond where its SVD is accurate.
 const SHRINK: [f64; 2] = [1e-200, 1e-3];
 
 /// Checks zip-up of `huge_op` and `small_psi` against `op` and `psi`, of which they
@@ -284,8 +284,7 @@ fn an_mpo_whose_site_norm_overflows_is_applied() {
     let op = make_total_n_dense_mpo(2);
     let psi = random_mps(&[2; 2], &[1, 2, 1], 5);
     for (j, shrink) in SHRINK.into_iter().enumerate() {
-        let mut small_psi = psi.clone();
-        small_psi.site_mut(0).scale(shrink);
+        let small_psi = with_site_scaled(&psi, 0, shrink);
         let mut huge_op = op.clone();
         huge_op.site_mut(j).scale(HUGE);
         assert!(huge_op.site(j).norm().is_infinite());

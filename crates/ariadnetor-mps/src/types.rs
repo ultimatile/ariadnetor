@@ -238,7 +238,7 @@ pub enum ApplyMethod {
     /// how the caller spread the MPO's norm over its sites, because that sets the
     /// scale of the matrix truncated at each site; `chi_max` and a
     /// [`Relative`](crate::TruncErrTarget::Relative) target give the same result
-    /// for every such choice, up to roundoff.
+    /// for every such choice that leaves each site a finite norm, up to roundoff.
     ZipUp,
     /// Density-matrix compression: materialize the untruncated product
     /// `φ = Wψ`, accumulate the `⟨φ|φ⟩` right environment, then a single
