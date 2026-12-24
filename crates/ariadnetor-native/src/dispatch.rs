@@ -87,10 +87,10 @@ fn run_or_hand_over<R: Send>(
     {
         return kernel();
     }
-    // Bound to a name so that the turn is held until `kernel` returns. The lock
-    // guards no data, so one poisoned by a panicking kernel is as good as free.
-    let turn = turn.try_lock();
-    match turn {
+    // The guard lives until the end of the match, so the turn is held while
+    // `kernel` runs. The lock guards no data, so one poisoned by a panicking
+    // kernel is as good as free.
+    match turn.try_lock() {
         Err(TryLockError::WouldBlock) => kernel(),
         Ok(_) | Err(TryLockError::Poisoned(_)) => rayon::scope(|_| kernel()),
     }
