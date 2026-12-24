@@ -318,6 +318,8 @@ fn bsp_heff_step_asymmetric_length_mismatch() {
     );
 }
 
+// Three sites, because `right[2]` of a two-site chain is the boundary and
+// never goes stale.
 #[test]
 fn bsp_heff_step_stale_right_index_pinpoint() {
     let mps = make_n3_mps_f64();
@@ -340,6 +342,8 @@ fn bsp_heff_step_stale_right_index_pinpoint() {
     );
 }
 
+// The alternate left bond keeps the total dimension and the direction of
+// the original, so that only its sectors can fail a check.
 #[test]
 fn bsp_heff_step_qn_mismatch_contracted_axis_sectors() {
     let (_, mpo, envs) = n2_f64_chain();
