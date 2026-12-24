@@ -64,7 +64,7 @@ pub struct CgResult<T: Scalar> {
     /// can take below the true one; another call with [`Self::solution`] as
     /// the starting guess then continues from the true residual. And the
     /// iteration stops at `T::Real::epsilon()` even if the tolerance is
-    /// smaller; another call does not help there.
+    /// smaller.
     pub converged: bool,
 }
 
