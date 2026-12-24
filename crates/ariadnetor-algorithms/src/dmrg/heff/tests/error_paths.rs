@@ -2,21 +2,21 @@
 //! in its own module from `step.rs` to stay under the per-test-file
 //! line cap.
 
-use super::{identity_mpo, product_state_mps};
 use crate::dmrg::heff::dmrg_2site_step;
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::LanczosParams;
-use crate::test_fixtures::dense_fixtures::NO_TRUNC;
+use crate::test_fixtures::dense_fixtures::{NO_TRUNC, product_state_mps};
+use crate::test_fixtures::envs_at;
 use ariadnetor_linalg::{LinalgError, TruncSvdParams};
-use ariadnetor_mps::BraketEnvs;
+use ariadnetor_mps::{BraketEnvs, Mpo};
 
 #[test]
 fn heff_error_paths() {
     let n = 4;
     let d = 2;
     let mps = product_state_mps(n, d);
-    let mpo = identity_mpo(n, d);
-    let mut envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
+    let mpo = Mpo::identity(&vec![d; n]);
+    let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
     let eigensolver = LocalEigensolverParams::Lanczos(LanczosParams::default());
     let trunc = NO_TRUNC;
 
@@ -27,11 +27,8 @@ fn heff_error_paths() {
         if site == n - 1 && n_sites == n)
     );
 
-    // Stale right env: advance_left twice so right[2] is invalidated.
-    envs.advance_left(&mps, &mpo, &mps, 0)
-        .expect("advance_left(0)");
-    envs.advance_left(&mps, &mpo, &mps, 1)
-        .expect("advance_left(1)");
+    // Stale right env: advancing to site 2 invalidates right[2].
+    let envs = envs_at(&mps, &mpo, &mps, 2);
     let stale = dmrg_2site_step(&envs, &mps, &mpo, 0, &eigensolver, &trunc);
     assert!(
         matches!(
@@ -47,9 +44,9 @@ fn heff_error_paths() {
 
     // LengthMismatch.
     let mps_4 = product_state_mps(n, d);
-    let envs_4 = BraketEnvs::build(&mps_4, &identity_mpo(n, d), &mps_4).expect("build");
+    let envs_4 = BraketEnvs::build(&mps_4, &Mpo::identity(&vec![d; n]), &mps_4).expect("build");
     let mps_3 = product_state_mps(3, d);
-    let mpo_3 = identity_mpo(3, d);
+    let mpo_3 = Mpo::identity(&[d; 3]);
     let mismatch = dmrg_2site_step(&envs_4, &mps_3, &mpo_3, 0, &eigensolver, &trunc);
     assert!(
         matches!(
@@ -67,9 +64,9 @@ fn heff_error_paths() {
     // ShapeMismatch: feed in an MPO whose physical dim differs from
     // the MPS the envs were built against.
     let mps_d2 = product_state_mps(n, 2);
-    let mpo_d2 = identity_mpo(n, 2);
+    let mpo_d2 = Mpo::identity(&vec![2; n]);
     let envs_d2 = BraketEnvs::build(&mps_d2, &mpo_d2, &mps_d2).expect("build envs(d=2)");
-    let mpo_d3 = identity_mpo(n, 3);
+    let mpo_d3 = Mpo::identity(&vec![3; n]);
     let bad_shape = dmrg_2site_step(&envs_d2, &mps_d2, &mpo_d3, 0, &eigensolver, &trunc);
     assert!(
         matches!(bad_shape, Err(DmrgHeffError::ShapeMismatch { site: 0, .. })),
@@ -91,58 +88,28 @@ fn heff_error_paths() {
 
     // InvalidEigensolverParams: max_iter = 0 / NaN / negative tol all
     // assert inside lanczos_smallest. The standard path must catch
-    // them at entry instead of panicking.
-    let bad_iter = dmrg_2site_step(
-        &envs,
-        &mps,
-        &mpo,
-        0,
-        &LocalEigensolverParams::Lanczos(LanczosParams {
-            max_iter: 0,
-            ..LanczosParams::default()
-        }),
-        &trunc,
-    );
-    assert!(
-        matches!(
-            bad_iter,
-            Err(DmrgHeffError::InvalidEigensolverParams { .. })
-        ),
-        "got {:?}",
-        bad_iter
-    );
-    let bad_nan = dmrg_2site_step(
-        &envs,
-        &mps,
-        &mpo,
-        0,
-        &LocalEigensolverParams::Lanczos(LanczosParams {
-            tol: f64::NAN,
-            ..LanczosParams::default()
-        }),
-        &trunc,
-    );
-    assert!(
-        matches!(bad_nan, Err(DmrgHeffError::InvalidEigensolverParams { .. })),
-        "got {:?}",
-        bad_nan
-    );
-    let bad_neg = dmrg_2site_step(
-        &envs,
-        &mps,
-        &mpo,
-        0,
-        &LocalEigensolverParams::Lanczos(LanczosParams {
-            tol: -1.0,
-            ..LanczosParams::default()
-        }),
-        &trunc,
-    );
-    assert!(
-        matches!(bad_neg, Err(DmrgHeffError::InvalidEigensolverParams { .. })),
-        "got {:?}",
-        bad_neg
-    );
+    // them at entry instead of panicking, and before it looks at the
+    // operator's inputs: site n - 1 has no right neighbor.
+    for (max_iter, tol, site) in [
+        (0, 1e-10, 0),
+        (200, f64::NAN, 0),
+        (200, -1.0, 0),
+        (0, 1e-10, n - 1),
+    ] {
+        let params = LocalEigensolverParams::Lanczos(LanczosParams {
+            max_iter,
+            tol,
+            seed: None,
+        });
+        let bad_params = dmrg_2site_step(&envs, &mps, &mpo, site, &params, &trunc);
+        assert!(
+            matches!(
+                bad_params,
+                Err(DmrgHeffError::InvalidEigensolverParams { .. })
+            ),
+            "max_iter {max_iter}, tol {tol}, site {site}: got {bad_params:?}"
+        );
+    }
 
     // TruncSvd: trunc_svd rejects `chi_max = Some(0)`, and the step
     // forwards its error unchanged.

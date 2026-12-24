@@ -1,161 +1,105 @@
-//! Entry-point validation for the BlockSparse 2-site DMRG step, run
-//! before the effective Hamiltonian is built.
+//! Checks of the BlockSparse operands beyond their ranks, run before the
+//! operator is built.
 
 use ariadnetor_core::Scalar;
-use ariadnetor_mps::{Mpo, Mps, TensorChain};
-use ariadnetor_tensor::{
-    BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, QNIndex, Sector,
-};
+use ariadnetor_tensor::{BlockSparseLayout, BlockSparseStorage, QNIndex, Sector};
 
-use super::super::heff_error::DmrgHeffError;
-use super::super::solver::{LocalEigensolverParams, eigensolver_tol, validate_eigensolver_params};
-use ariadnetor_mps::BraketEnvs;
+use super::super::{TwoSiteHeffError, TwoSiteOperands, check_eq, check_nonempty};
 
-/// Validated input handles + derived dims, returned to the caller
-/// (the entry point in `mod.rs`) so it can build the Heff and drive
-/// the local eigensolver without re-deriving anything.
-pub(super) struct ValidatedInputs<'a, T: Scalar, S: Sector> {
-    pub left: &'a BlockSparseTensor<T, S>,
-    pub right: &'a BlockSparseTensor<T, S>,
-    pub w_i: &'a BlockSparseTensor<T, S>,
-    pub w_ip1: &'a BlockSparseTensor<T, S>,
-    pub mps_i: &'a BlockSparseTensor<T, S>,
-    pub mps_ip1: &'a BlockSparseTensor<T, S>,
-}
-
-pub(super) fn validate_inputs<'a, T, S>(
-    envs: &'a BraketEnvs<BlockSparseStorage<T>, BlockSparseLayout<S>>,
-    mps: &'a Mps<BlockSparseStorage<T>, BlockSparseLayout<S>>,
-    mpo: &'a Mpo<BlockSparseStorage<T>, BlockSparseLayout<S>>,
+/// Check that the contracted tensors' extents, sectors, directions and
+/// fluxes fit each other and the block's legs, so that the matvec
+/// contracts and returns a tensor with the block's legs and flux.
+pub(super) fn check_operands<T, S>(
+    operands: &TwoSiteOperands<'_, '_, BlockSparseStorage<T>, BlockSparseLayout<S>>,
     site: usize,
-    eigensolver: &LocalEigensolverParams,
-) -> Result<ValidatedInputs<'a, T, S>, DmrgHeffError>
+) -> Result<(), TwoSiteHeffError>
 where
     T: Scalar,
     S: Sector,
 {
-    let n_sites = envs.n_sites();
-    if mps.len() != n_sites || mpo.len() != n_sites {
-        return Err(DmrgHeffError::LengthMismatch {
-            mps: mps.len(),
-            mpo: mpo.len(),
-            envs: n_sites,
-        });
-    }
-    if site >= n_sites.saturating_sub(1) {
-        return Err(DmrgHeffError::InvalidSite { site, n_sites });
-    }
+    let &TwoSiteOperands {
+        left,
+        w_i,
+        w_ip1,
+        right,
+        mps_i,
+        mps_ip1,
+    } = operands;
 
-    validate_eigensolver_params(eigensolver)
-        .map_err(|detail| DmrgHeffError::InvalidEigensolverParams { detail })?;
-    if ariadnetor_core::try_real_from_f64::<T>(eigensolver_tol(eigensolver)).is_none() {
-        return Err(DmrgHeffError::InvalidEigensolverParams {
-            detail: "tol is not representable in T::Real",
-        });
-    }
-
-    let left = envs.left(site).ok_or(DmrgHeffError::StaleEnv {
-        side: "left",
-        index: site,
-    })?;
-    let right = envs.right(site + 2).ok_or(DmrgHeffError::StaleEnv {
-        side: "right",
-        index: site + 2,
-    })?;
-    let w_i = mpo.site(site);
-    let w_ip1 = mpo.site(site + 1);
-    let mps_i = mps.site(site);
-    let mps_ip1 = mps.site(site + 1);
-
-    let check_eq =
-        |expected: usize, actual: usize, field: &'static str| -> Result<(), DmrgHeffError> {
-            if expected == actual {
-                Ok(())
-            } else {
-                Err(DmrgHeffError::ShapeMismatch {
-                    site,
-                    field,
-                    expected,
-                    actual,
-                })
-            }
-        };
-    let check_at_least =
-        |min: usize, actual: usize, field: &'static str| -> Result<(), DmrgHeffError> {
-            if actual >= min {
-                Ok(())
-            } else {
-                Err(DmrgHeffError::ShapeMismatch {
-                    site,
-                    field,
-                    expected: min,
-                    actual,
-                })
-            }
-        };
-
-    check_eq(3, left.rank(), "left.rank")?;
-    check_eq(3, right.rank(), "right.rank")?;
-    check_eq(4, w_i.rank(), "W[i].rank")?;
-    check_eq(4, w_ip1.rank(), "W[i+1].rank")?;
-    check_eq(3, mps_i.rank(), "MPS[i].rank")?;
-    check_eq(3, mps_ip1.rank(), "MPS[i+1].rank")?;
-
-    check_at_least(1, left.shape()[0], "left.top_bra (chi_l) total_dim")?;
-    check_at_least(1, right.shape()[0], "right.top_bra (chi_r) total_dim")?;
-    check_at_least(1, mps_i.shape()[1], "MPS[i].physical total_dim")?;
-    check_at_least(1, mps_ip1.shape()[1], "MPS[i+1].physical total_dim")?;
-    check_at_least(1, w_i.shape()[0], "W[i].W_l total_dim")?;
-    check_at_least(1, w_i.shape()[3], "W[i].W_r total_dim")?;
-    check_at_least(1, w_ip1.shape()[3], "W[i+1].W_r total_dim")?;
+    check_nonempty(site, left.shape()[0], "left.top_bra (chi_l) total_dim")?;
+    check_nonempty(site, right.shape()[0], "right.top_bra (chi_r) total_dim")?;
+    check_nonempty(site, mps_i.shape()[1], "MPS[i].physical total_dim")?;
+    check_nonempty(site, mps_ip1.shape()[1], "MPS[i+1].physical total_dim")?;
+    check_nonempty(site, w_i.shape()[0], "W[i].W_l total_dim")?;
+    check_nonempty(site, w_i.shape()[3], "W[i].W_r total_dim")?;
+    check_nonempty(site, w_ip1.shape()[3], "W[i+1].W_r total_dim")?;
 
     let chi_l = left.shape()[0];
     let chi_r = right.shape()[0];
     let d_i = mps_i.shape()[1];
     let d_ip1 = mps_ip1.shape()[1];
     check_eq(
+        site,
         left.shape()[2],
         mps_i.shape()[0],
         "left.bot_ket vs MPS[i].left_bond total_dim",
     )?;
     check_eq(
+        site,
         left.shape()[2],
         chi_l,
         "left.bot_ket vs left.top_bra total_dim",
     )?;
     check_eq(
+        site,
         right.shape()[2],
         mps_ip1.shape()[2],
         "right.bot_ket vs MPS[i+1].right_bond total_dim",
     )?;
     check_eq(
+        site,
         right.shape()[2],
         chi_r,
         "right.bot_ket vs right.top_bra total_dim",
     )?;
     check_eq(
+        site,
         left.shape()[1],
         w_i.shape()[0],
         "left.W_bond vs W[i].W_l total_dim",
     )?;
     check_eq(
+        site,
         right.shape()[1],
         w_ip1.shape()[3],
         "right.W_bond vs W[i+1].W_r total_dim",
     )?;
     check_eq(
+        site,
         w_i.shape()[3],
         w_ip1.shape()[0],
         "W[i].W_r vs W[i+1].W_l total_dim",
     )?;
-    check_eq(w_i.shape()[1], d_i, "W[i].d_ket vs MPS[i] phys total_dim")?;
-    check_eq(w_i.shape()[2], d_i, "W[i].d_bra vs MPS[i] phys total_dim")?;
     check_eq(
+        site,
+        w_i.shape()[1],
+        d_i,
+        "W[i].d_ket vs MPS[i] phys total_dim",
+    )?;
+    check_eq(
+        site,
+        w_i.shape()[2],
+        d_i,
+        "W[i].d_bra vs MPS[i] phys total_dim",
+    )?;
+    check_eq(
+        site,
         w_ip1.shape()[1],
         d_ip1,
         "W[i+1].d_ket vs MPS[i+1] phys total_dim",
     )?;
     check_eq(
+        site,
         w_ip1.shape()[2],
         d_ip1,
         "W[i+1].d_bra vs MPS[i+1] phys total_dim",
@@ -248,7 +192,7 @@ where
         true,
     )?;
     if w_i.indices()[2].direction() != mps_i.indices()[1].direction() {
-        return Err(DmrgHeffError::QnMismatch {
+        return Err(TwoSiteHeffError::QnMismatch {
             site,
             field: "W[i].bra direction vs MPS[i] phys direction",
             detail: format!(
@@ -259,7 +203,7 @@ where
         });
     }
     if w_ip1.indices()[2].direction() != mps_ip1.indices()[1].direction() {
-        return Err(DmrgHeffError::QnMismatch {
+        return Err(TwoSiteHeffError::QnMismatch {
             site,
             field: "W[i+1].bra direction vs MPS[i+1] phys direction",
             detail: format!(
@@ -274,42 +218,35 @@ where
     // these the matvec output's flux drifts away from psi_flux and
     // the gather template flux check fails inside `apply`.
     if !is_identity_flux(left.flux()) {
-        return Err(DmrgHeffError::QnMismatch {
+        return Err(TwoSiteHeffError::QnMismatch {
             site,
             field: "left.flux",
             detail: format!("left.flux = {:?} (must be identity)", left.flux()),
         });
     }
     if !is_identity_flux(right.flux()) {
-        return Err(DmrgHeffError::QnMismatch {
+        return Err(TwoSiteHeffError::QnMismatch {
             site,
             field: "right.flux",
             detail: format!("right.flux = {:?} (must be identity)", right.flux()),
         });
     }
     if !is_identity_flux(w_i.flux()) {
-        return Err(DmrgHeffError::QnMismatch {
+        return Err(TwoSiteHeffError::QnMismatch {
             site,
             field: "W[i].flux",
             detail: format!("W[i].flux = {:?} (must be identity)", w_i.flux()),
         });
     }
     if !is_identity_flux(w_ip1.flux()) {
-        return Err(DmrgHeffError::QnMismatch {
+        return Err(TwoSiteHeffError::QnMismatch {
             site,
             field: "W[i+1].flux",
             detail: format!("W[i+1].flux = {:?} (must be identity)", w_ip1.flux()),
         });
     }
 
-    Ok(ValidatedInputs {
-        left,
-        right,
-        w_i,
-        w_ip1,
-        mps_i,
-        mps_ip1,
-    })
+    Ok(())
 }
 
 /// Verify that two QNIndices are compatible for a contracted-axis
@@ -324,14 +261,14 @@ fn check_qn_pair<S: Sector>(
     lhs: &QNIndex<S>,
     rhs: &QNIndex<S>,
     opposite_direction: bool,
-) -> Result<(), DmrgHeffError> {
+) -> Result<(), TwoSiteHeffError> {
     let dirs_ok = if opposite_direction {
         lhs.direction() != rhs.direction()
     } else {
         lhs.direction() == rhs.direction()
     };
     if !dirs_ok {
-        return Err(DmrgHeffError::QnMismatch {
+        return Err(TwoSiteHeffError::QnMismatch {
             site,
             field,
             detail: format!(
@@ -347,7 +284,7 @@ fn check_qn_pair<S: Sector>(
         });
     }
     if lhs.blocks() != rhs.blocks() {
-        return Err(DmrgHeffError::QnMismatch {
+        return Err(TwoSiteHeffError::QnMismatch {
             site,
             field,
             detail: format!(

@@ -2,15 +2,13 @@
 //!
 //! Lives in its own module rather than alongside `dmrg_2site_step`
 //! because the same error type is also produced by
-//! `dmrg_2site_step_block_sparse` (BlockSparse path) — splitting it
-//! out keeps the per-storage entry points decoupled and keeps the
-//! Dense `heff.rs` under the per-file size cap as the operator + the
-//! ARPACK arm grow.
+//! `dmrg_2site_step_block_sparse` (BlockSparse path).
 
 use ariadnetor_linalg::LinalgError;
 
 #[cfg(feature = "arpack")]
 use crate::krylov::ArpackError;
+use crate::two_site_heff::TwoSiteHeffError;
 
 /// Errors raised by the 2-site DMRG step entry points
 /// (`dmrg_2site_step` for the Dense path, and
@@ -64,21 +62,22 @@ pub enum DmrgHeffError {
         /// Human-readable description of the violated precondition.
         detail: &'static str,
     },
-    /// A bond / physical dimension on one of the inputs to the
-    /// 2-site step did not match the expectation derived from the
+    /// One of the inputs to the 2-site step has the wrong rank, or a
+    /// bond / physical dimension that is zero or does not match the
     /// surrounding tensors. Surfaced *before* the matvec runs so
     /// the operator's `.expect` calls can stay infallible. `field`
     /// names the constraint that failed (e.g.,
-    /// `"left.bot_ket vs mps[i].left_bond"`).
+    /// `"left.bot_ket vs MPS[i].left_bond"`).
     #[error("shape mismatch at site {site}, {field}: expected {expected}, got {actual}")]
     ShapeMismatch {
         /// Left site of the two-site block being stepped.
         site: usize,
-        /// Names the dimension constraint that failed.
+        /// Names the constraint that failed.
         field: &'static str,
-        /// Extent derived from the surrounding tensors.
+        /// Rank or extent the constraint asks for; for a dimension that
+        /// must not be zero, 1.
         expected: usize,
-        /// Extent actually found on the input.
+        /// Rank or extent actually found.
         actual: usize,
     },
     /// A QNIndex / Direction / sector / flux compatibility check on a
@@ -100,19 +99,17 @@ pub enum DmrgHeffError {
     },
     /// The layout `MemoryOrder` of one of the BlockSparse 2-site
     /// step's four contracted operands diverged from the host
-    /// substrate's `preferred_order()`. Surfaced by
-    /// `EffectiveHamiltonian2SiteBlockSparse::new`
-    /// before any contract runs so the `apply` body's `.expect`
-    /// calls cannot fire on a mixed-order operand set. `operand`
-    /// names which of the four contracted operands (`"left_env"`,
-    /// `"w_i"`, `"w_ip1"`, `"right_env"`) carried a non-matching
-    /// layout order, and `detail` carries a human-readable summary
-    /// of the offending vs expected layout order. The MPS sites
-    /// passed to `new` are template-derivation-only and not asserted
-    /// here; the psi template they derive is built in host order, so
-    /// the matvec stays self-consistent. `detail` holds a rendered
-    /// `MemoryOrder` to keep that layout type off the public error
-    /// surface (it is workspace-internal).
+    /// substrate's `preferred_order()`. Surfaced by the constructor of
+    /// the effective Hamiltonian, before any contraction runs, so the
+    /// matvec's `.expect` calls cannot fire on a mixed-order operand
+    /// set. `operand` names which of the four contracted operands
+    /// (`"left_env"`, `"w_i"`, `"w_ip1"`, `"right_env"`) carried a
+    /// non-matching layout order, and `detail` carries a human-readable
+    /// summary of the offending vs expected layout order. The MPS sites
+    /// only supply the legs and flux of the two-site tensor, which is
+    /// built in host order, so their own order is not checked. `detail`
+    /// holds a rendered `MemoryOrder` to keep that layout type off the
+    /// public error surface (it is workspace-internal).
     #[error("BlockSparse heff operand `{operand}` has layout order mismatch: {detail}")]
     OrderMismatch {
         /// Which of the four contracted operands (`"left_env"`, `"w_i"`,
@@ -139,6 +136,41 @@ pub enum DmrgHeffError {
     #[cfg(feature = "arpack")]
     #[error("ARPACK failure during two-site DMRG step")]
     Arpack(#[from] ArpackError),
+}
+
+impl From<TwoSiteHeffError> for DmrgHeffError {
+    fn from(err: TwoSiteHeffError) -> Self {
+        match err {
+            TwoSiteHeffError::LengthMismatch { mps, mpo, envs } => {
+                Self::LengthMismatch { mps, mpo, envs }
+            }
+            TwoSiteHeffError::InvalidSite { site, n_sites } => Self::InvalidSite { site, n_sites },
+            TwoSiteHeffError::StaleEnv { side, index } => Self::StaleEnv { side, index },
+            TwoSiteHeffError::ShapeMismatch {
+                site,
+                field,
+                expected,
+                actual,
+            } => Self::ShapeMismatch {
+                site,
+                field,
+                expected,
+                actual,
+            },
+            TwoSiteHeffError::QnMismatch {
+                site,
+                field,
+                detail,
+            } => Self::QnMismatch {
+                site,
+                field,
+                detail,
+            },
+            TwoSiteHeffError::OrderMismatch { operand, detail } => {
+                Self::OrderMismatch { operand, detail }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

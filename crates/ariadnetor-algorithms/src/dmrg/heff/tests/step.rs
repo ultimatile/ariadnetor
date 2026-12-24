@@ -12,18 +12,20 @@
 //! Hamiltonian construction (H_eff lives in the local projected
 //! subspace).
 
-use super::{identity_mpo, product_state_mps};
-use crate::dmrg::heff::{EffectiveHamiltonian2Site, dmrg_2site_step};
+use crate::dmrg::heff::dmrg_2site_step;
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::{LanczosError, LanczosParams, LinearOp};
 use crate::test_fixtures::dense_fixtures::{
-    NO_TRUNC, random_mps_unknown_c64, random_mps_unknown_f64, smallest_eigenvalue,
+    NO_TRUNC, product_state_mps, random_c64, random_mps_unknown_c64, random_mps_unknown_f64,
+    smallest_eigenvalue,
 };
+use crate::test_fixtures::envs_at;
+use crate::two_site_heff::EffectiveHamiltonian2Site;
 use approx::assert_abs_diff_eq;
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::{contract, diagonal_scale};
 use ariadnetor_mps::BraketEnvs;
-use ariadnetor_mps::{Mpo, Mps};
+use ariadnetor_mps::Mpo;
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::{ComputeBackendTensorExt, DenseLayout, DenseStorage, DenseTensor, Host};
 use num_complex::Complex;
@@ -32,8 +34,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 // ---------------------------------------------------------------------------
-// Fixtures (`product_state_mps` / `identity_mpo` are shared from the parent
-// `tests` module)
+// Fixtures
 // ---------------------------------------------------------------------------
 
 /// Hermitian "local-product" MPO: bond dim 1 at every site, each
@@ -116,35 +117,6 @@ where
     Host::shared().dense(data, vec![dim, dim])
 }
 
-/// Construct an `EffectiveHamiltonian2Site` borrowing a freshly built
-/// envs at the requested two-site index. The returned operator borrows
-/// the `envs` / `mps` / `mpo` arguments, which the caller keeps alive
-/// so the references stay valid.
-fn make_heff<'a, T>(
-    envs: &'a BraketEnvs<DenseStorage<T>, DenseLayout>,
-    mps: &'a Mps<DenseStorage<T>, DenseLayout>,
-    mpo: &'a Mpo<DenseStorage<T>, DenseLayout>,
-    site: usize,
-) -> EffectiveHamiltonian2Site<'a, T>
-where
-    T: Scalar,
-    T::Real: Scalar<Real = T::Real>,
-{
-    use ariadnetor_mps::TensorChain;
-    let left = envs.left(site).expect("left(site)");
-    let right = envs.right(site + 2).expect("right(site+2)");
-    let w_i = mpo.site(site);
-    let w_ip1 = mpo.site(site + 1);
-    let mps_i = mps.site(site);
-    let mps_ip1 = mps.site(site + 1);
-    let chi_l = left.shape()[0];
-    let chi_r = right.shape()[0];
-    let d_i = mps_i.shape()[1];
-    let d_ip1 = mps_ip1.shape()[1];
-
-    EffectiveHamiltonian2Site::new(left, w_i, w_ip1, right, chi_l, d_i, d_ip1, chi_r)
-}
-
 // ---------------------------------------------------------------------------
 // T1 — identity MPO + product state: matvec is identity, eigvalue = 1
 // ---------------------------------------------------------------------------
@@ -153,11 +125,8 @@ where
 fn heff_identity_smoke() {
     let n = 4;
     let mps = product_state_mps(n, 2);
-    let mpo = identity_mpo(n, 2);
-    let mut envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
-    // Walk left envs up to site=1 so left(1) exists.
-    envs.advance_left(&mps, &mpo, &mps, 0)
-        .expect("advance_left(0)");
+    let mpo = Mpo::identity(&vec![2; n]);
+    let envs = envs_at(&mps, &mpo, &mps, 1);
 
     let result = dmrg_2site_step(
         &envs,
@@ -186,12 +155,10 @@ fn heff_matvec_matches_dense_apply() {
     let chi = 2;
     let mps = random_mps_unknown_f64(n, d, chi, 0xCAFE_F00D);
     let mpo = hermitian_local_mpo_f64(n, d, 0xBEEF_DEAD);
-    let mut envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
-    envs.advance_left(&mps, &mpo, &mps, 0)
-        .expect("advance_left(0)");
+    let envs = envs_at(&mps, &mpo, &mps, 1);
 
     let site = 1;
-    let heff = make_heff(&envs, &mps, &mpo, site);
+    let heff = EffectiveHamiltonian2Site::new(&envs, &mps, &mpo, site).expect("heff");
     let h_dense = build_heff_dense(&heff);
     let dim = heff.dim();
 
@@ -235,12 +202,10 @@ fn heff_lanczos_eigvalue_matches_eigh() {
     let chi = 2;
     let mps = random_mps_unknown_f64(n, d, chi, 0xCAFE_F00D);
     let mpo = hermitian_local_mpo_f64(n, d, 0xBEEF_DEAD);
-    let mut envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
-    envs.advance_left(&mps, &mpo, &mps, 0)
-        .expect("advance_left(0)");
+    let envs = envs_at(&mps, &mpo, &mps, 1);
 
     let site = 1;
-    let heff = make_heff(&envs, &mps, &mpo, site);
+    let heff = EffectiveHamiltonian2Site::new(&envs, &mps, &mpo, site).expect("heff");
     let h_dense = build_heff_dense(&heff);
     let reference = smallest_eigenvalue(&h_dense);
 
@@ -273,9 +238,7 @@ fn heff_svd_split_is_canonical() {
     let chi = 2;
     let mps = random_mps_unknown_f64(n, d, chi, 0xCAFE_F00D);
     let mpo = hermitian_local_mpo_f64(n, d, 0xBEEF_DEAD);
-    let mut envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
-    envs.advance_left(&mps, &mpo, &mps, 0)
-        .expect("advance_left(0)");
+    let envs = envs_at(&mps, &mpo, &mps, 1);
 
     let result = dmrg_2site_step(
         &envs,
@@ -328,9 +291,7 @@ fn heff_svd_reconstruction_round_trips() {
     let chi = 2;
     let mps = random_mps_unknown_f64(n, d, chi, 0xCAFE_F00D);
     let mpo = hermitian_local_mpo_f64(n, d, 0xBEEF_DEAD);
-    let mut envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
-    envs.advance_left(&mps, &mpo, &mps, 0)
-        .expect("advance_left(0)");
+    let envs = envs_at(&mps, &mpo, &mps, 1);
 
     let site = 1;
     let lan_params = LanczosParams {
@@ -361,12 +322,10 @@ fn heff_svd_reconstruction_round_trips() {
         .expect("U·diag(S)");
     let recon = contract(&NativeBackend::new(), &us, &result.vt, "aik,kjb->aijb").expect("U·S·Vt");
 
-    let heff = make_heff(&envs, &mps, &mpo, site);
+    let heff = EffectiveHamiltonian2Site::new(&envs, &mps, &mpo, site).expect("heff");
     let dim = heff.dim();
     let lan = crate::krylov::lanczos_smallest::<f64, _>(&heff, dim, &lan_params).unwrap();
-    let psi_4d = lan
-        .eigenvector
-        .reshape(vec![heff.chi_l, heff.d_i, heff.d_ip1, heff.chi_r]);
+    let psi_4d = heff.two_site_tensor(&lan.eigenvector);
 
     let psi_data = psi_4d.data_slice();
     let recon_data = recon.data_slice();
@@ -427,13 +386,7 @@ fn heff_edge_sites_succeed() {
     assert_eq!(r0.u.shape()[0], 1);
 
     // site = n - 2 → right(n) trivial boundary, chi_r = 1.
-    // Need left(n-2) populated, so walk advance_left up to n-3.
-    let mut envs1 = BraketEnvs::build(&mps, &mpo, &mps).expect("build site=n-2");
-    for k in 0..(n - 2) {
-        envs1
-            .advance_left(&mps, &mpo, &mps, k)
-            .expect("advance_left");
-    }
+    let envs1 = envs_at(&mps, &mpo, &mps, n - 2);
     let r1 = dmrg_2site_step(
         &envs1,
         &mps,
@@ -464,7 +417,7 @@ fn heff_matvec_matches_dense_apply_complex() {
     let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
 
     let site = 0;
-    let heff = make_heff(&envs, &mps, &mpo, site);
+    let heff = EffectiveHamiltonian2Site::new(&envs, &mps, &mpo, site).expect("heff");
     let h_dense = build_heff_dense(&heff);
     let dim = heff.dim();
     let h_data = h_dense.data_slice();
@@ -481,13 +434,7 @@ fn heff_matvec_matches_dense_apply_complex() {
 
     // Apply contract pin.
     let mut rng = StdRng::seed_from_u64(0xFADE_D00D);
-    let v_data: Vec<Complex<f64>> = (0..dim)
-        .map(|_| {
-            let re = rng.random_range(-0.5_f64..0.5);
-            let im = rng.random_range(-0.5_f64..0.5);
-            Complex::new(re, im)
-        })
-        .collect();
+    let v_data: Vec<Complex<f64>> = (0..dim).map(|_| random_c64(&mut rng)).collect();
     let v = Host::shared().dense(v_data.clone(), vec![dim]);
     let apply_out = heff.apply(&v);
     let apply_data = apply_out.data_slice();
@@ -509,10 +456,9 @@ fn heff_matvec_matches_dense_apply_complex() {
 
 /// Identity-diagonal local MPO with a single NaN entry on `poison_site`,
 /// so the 2-site step covering that site builds a non-finite `H_eff`.
-/// Shapes / order stay valid (same `[1, d, d, 1]` blocks as
-/// [`identity_mpo`]), so the step's pre-validation passes — it checks
-/// shape / order, not value finiteness — and the NaN reaches the Lanczos
-/// matvec.
+/// The shapes stay valid (same `[1, d, d, 1]` blocks as
+/// [`Mpo::identity`]), and the constructor looks at no tensor values, so
+/// the NaN reaches the Lanczos matvec.
 fn nan_poisoned_mpo_f64(
     n: usize,
     d: usize,
@@ -539,9 +485,7 @@ fn dmrg_step_surfaces_nonfinite_lanczos_as_error() {
     let mps = product_state_mps(n, d);
     // Poison site 1, which the step at site 1 contracts into H_eff.
     let mpo = nan_poisoned_mpo_f64(n, d, 1);
-    let mut envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
-    envs.advance_left(&mps, &mpo, &mps, 0)
-        .expect("advance_left(0)");
+    let envs = envs_at(&mps, &mpo, &mps, 1);
 
     // The non-finite H_eff drives the Lanczos local solve non-finite. The
     // step must surface it as `DmrgHeffError::Lanczos(LanczosError::NonFinite)`

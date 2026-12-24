@@ -1,16 +1,15 @@
-//! Tests targeting the validation prelude of the crate-internal
+//! Tests targeting the input checks of the crate-internal
 //! `dmrg_2site_step`.
 //!
 //! Kept in its own module from `step.rs` to stay under the project's
 //! per-test-file line cap. The fixtures are the minimum needed to drive
 //! the predicate paths — no oracles or cross-checks.
 
-use super::{identity_mpo, product_state_mps};
 use crate::dmrg::heff::dmrg_2site_step;
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::LanczosParams;
-use crate::test_fixtures::dense_fixtures::NO_TRUNC;
-use ariadnetor_mps::BraketEnvs;
+use crate::test_fixtures::dense_fixtures::{NO_TRUNC, product_state_mps};
+use ariadnetor_mps::{BraketEnvs, Mpo};
 use ariadnetor_tensor::{DenseLayout, DenseStorage};
 
 #[test]
@@ -18,12 +17,12 @@ fn heff_2site_step_asymmetric_length_and_zero_tol() {
     let n = 4;
     let d = 2;
     let mps_4 = product_state_mps(n, d);
-    let mpo_4 = identity_mpo(n, d);
+    let mpo_4 = Mpo::identity(&vec![d; n]);
     let envs_4 = BraketEnvs::<DenseStorage<f64>, DenseLayout>::build::<f64>(&mps_4, &mpo_4, &mps_4)
         .expect("build envs n=4");
 
     let mps_3 = product_state_mps(3, d);
-    let mpo_3 = identity_mpo(3, d);
+    let mpo_3 = Mpo::identity(&[d; 3]);
 
     let lan_default = LocalEigensolverParams::Lanczos(LanczosParams::default());
     let trunc = NO_TRUNC;

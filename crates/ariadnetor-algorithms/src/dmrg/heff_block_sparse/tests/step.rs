@@ -1,145 +1,35 @@
-//! Matvec / step / canonical-form / flux-propagation tests on the
+//! Step / canonical-form / flux-propagation tests on the
 //! n=2 fixture (boundary envs) and the n=3 fixture (one extended
 //! env via `extend_right_step`).
 
 use crate::dmrg::LocalEigensolverParams;
-use crate::dmrg::heff::EffectiveHamiltonian2Site;
-use crate::dmrg::heff_block_sparse::{
-    EffectiveHamiltonian2SiteBlockSparse, dmrg_2site_step_block_sparse,
-};
+use crate::dmrg::heff_block_sparse::dmrg_2site_step_block_sparse;
 use crate::krylov::{LanczosParams, LinearOp};
 use crate::test_fixtures::dense_fixtures::{NO_TRUNC, smallest_eigenvalue};
+use crate::test_fixtures::fixtures::{make_n3_mpo_f64, make_n3_mps_f64, n2_f64_chain};
+use crate::two_site_heff::EffectiveHamiltonian2SiteBlockSparse;
 use ariadnetor_mps::BraketEnvs;
 use ariadnetor_mps::TensorChain;
 use ariadnetor_tensor::MemoryOrder;
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 use ariadnetor_tensor::{Sector, U1Sector};
 
-use super::fixtures::{make_n3_mpo_f64, make_n3_mps_f64};
-use super::n2_f64_chain;
-use ariadnetor_tensor::test_fixtures::{
-    build_dense_psi_from_flat, dense_to_template_flat, densify_bsp_f64, template_block_offsets,
-    template_from_mps_pair,
-};
+use ariadnetor_tensor::test_fixtures::densify_bsp_f64;
 
 #[test]
-fn bsp_heff_matvec_matches_dense_oracle() {
-    let (mps, mpo, envs) = n2_f64_chain();
-
-    let bsp_heff = EffectiveHamiltonian2SiteBlockSparse::new(
-        envs.left(0).expect("left env"),
-        mpo.site(0),
-        mpo.site(1),
-        envs.right(2).expect("right env"),
-        mps.site(0),
-        mps.site(1),
-    )
-    .expect("operands share backend preferred_order by construction");
-
-    let left_d = densify_bsp_f64(envs.left(0).expect("left"));
-    let right_d = densify_bsp_f64(envs.right(2).expect("right"));
-    let w0_d = densify_bsp_f64(mpo.site(0));
-    let w1_d = densify_bsp_f64(mpo.site(1));
-    let chi_l = left_d.shape()[0];
-    let d0 = mps.site(0).shape()[1];
-    let d1 = mps.site(1).shape()[1];
-    let chi_r = right_d.shape()[0];
-    let dense_heff =
-        EffectiveHamiltonian2Site::new(&left_d, &w0_d, &w1_d, &right_d, chi_l, d0, d1, chi_r);
-
-    let dim = bsp_heff.dim();
-    let test_inputs: Vec<Vec<f64>> = vec![
-        (0..dim).map(|i| (i + 1) as f64 * 0.13).collect(),
-        (0..dim).map(|i| ((i as i32 - 2) as f64) * 0.7).collect(),
-        vec![1.0; dim],
-    ];
-    let template = template_from_mps_pair(mps.site(0), mps.site(1));
-    for (case, v) in test_inputs.iter().enumerate() {
-        let v_dense_flat = Host::shared().dense(v.clone(), vec![dim]);
-        let bsp_out = bsp_heff.apply(&v_dense_flat);
-        assert_eq!(bsp_out.shape(), &[dim], "BSP output shape");
-
-        let psi_dense = build_dense_psi_from_flat(v, &template);
-        let dense_out = dense_heff.apply(&psi_dense.reshape(vec![chi_l * d0 * d1 * chi_r]));
-        let dense_out_4d = dense_out.reshape(vec![chi_l, d0, d1, chi_r]);
-        let expected = dense_to_template_flat(&dense_out_4d, &template);
-
-        for (i, (bsp_val, exp_val)) in bsp_out.data_slice().iter().zip(expected.iter()).enumerate()
-        {
-            let diff = (bsp_val - exp_val).abs();
-            assert!(
-                diff <= 1e-10,
-                "case {case} idx {i}: bsp={bsp_val}, dense={exp_val}, |diff|={diff}"
-            );
-        }
-    }
-}
-
-#[test]
-fn bsp_heff_matvec_matches_dense_oracle_n3_bulk() {
+fn bsp_heff_step_converges_with_an_extended_right_env() {
     let mps = make_n3_mps_f64();
     let mpo = make_n3_mpo_f64(1.5);
     let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("envs build");
 
-    // `BraketEnvs::build` populates `left[0]` (boundary) and
-    // `right[1..=n_sites]` (extended down from the right edge).
-    // Pick site=0 so we use envs.left(0) (boundary) AND
-    // envs.right(2) (extended through MPS[2] + W[2]) — the latter
-    // is the "bulk env" path the n=2 fixture cannot reach.
-    let site = 0;
-    let bsp_heff = EffectiveHamiltonian2SiteBlockSparse::new(
-        envs.left(site).expect("left boundary"),
-        mpo.site(site),
-        mpo.site(site + 1),
-        envs.right(site + 2).expect("right ext"),
-        mps.site(site),
-        mps.site(site + 1),
-    )
-    .expect("operands share backend preferred_order by construction");
-
-    let right_total_dim = envs.right(site + 2).expect("right").shape()[0];
+    // At site 0 of three, `right(2)` is contracted through MPS[2] and
+    // W[2], a path the n=2 fixture cannot reach.
+    let right_total_dim = envs.right(2).expect("right").shape()[0];
     assert!(
         right_total_dim > 1,
         "n=3 site=0 must exercise an extended right env; \
          got total_dim={right_total_dim} (single-sector dim-1 = boundary path, not bulk)"
     );
-
-    let left_d = densify_bsp_f64(envs.left(site).expect("left"));
-    let right_d = densify_bsp_f64(envs.right(site + 2).expect("right"));
-    let w_i_d = densify_bsp_f64(mpo.site(site));
-    let w_ip1_d = densify_bsp_f64(mpo.site(site + 1));
-    let chi_l = left_d.shape()[0];
-    let d_i = mps.site(site).shape()[1];
-    let d_ip1 = mps.site(site + 1).shape()[1];
-    let chi_r = right_d.shape()[0];
-    let dense_heff = EffectiveHamiltonian2Site::new(
-        &left_d, &w_i_d, &w_ip1_d, &right_d, chi_l, d_i, d_ip1, chi_r,
-    );
-
-    let template = template_from_mps_pair(mps.site(site), mps.site(site + 1));
-    let dim = bsp_heff.dim();
-    assert_eq!(dim, *template_block_offsets(&template).last().unwrap());
-
-    let test_inputs: Vec<Vec<f64>> = vec![
-        (0..dim).map(|i| (i + 1) as f64 * 0.21).collect(),
-        (0..dim).map(|i| ((i as i32 - 1) as f64) * 0.3).collect(),
-    ];
-    for (case, v) in test_inputs.iter().enumerate() {
-        let bsp_out = bsp_heff.apply(&Host::shared().dense(v.clone(), vec![dim]));
-        let psi_dense = build_dense_psi_from_flat(v, &template);
-        let dense_out = dense_heff.apply(&psi_dense.reshape(vec![chi_l * d_i * d_ip1 * chi_r]));
-        let dense_out_4d = dense_out.reshape(vec![chi_l, d_i, d_ip1, chi_r]);
-        let expected = dense_to_template_flat(&dense_out_4d, &template);
-
-        for (i, (bsp_val, exp_val)) in bsp_out.data_slice().iter().zip(expected.iter()).enumerate()
-        {
-            let diff = (bsp_val - exp_val).abs();
-            assert!(
-                diff <= 1e-10,
-                "n=3 bulk case {case} idx {i}: bsp={bsp_val}, dense={exp_val}, |diff|={diff}"
-            );
-        }
-    }
 
     let params = LocalEigensolverParams::Lanczos(LanczosParams {
         max_iter: 200,
@@ -147,7 +37,7 @@ fn bsp_heff_matvec_matches_dense_oracle_n3_bulk() {
         seed: Some(7),
     });
     let trunc = NO_TRUNC;
-    let result = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, site, &params, &trunc)
+    let result = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &params, &trunc)
         .expect("step at site=0");
     assert!(result.converged);
     assert!(result.eigenvalue.is_finite());
@@ -156,15 +46,8 @@ fn bsp_heff_matvec_matches_dense_oracle_n3_bulk() {
 #[test]
 fn bsp_heff_step_eigenvalue_matches_eigh_on_bsp_flat() {
     let (mps, mpo, envs) = n2_f64_chain();
-    let bsp_heff = EffectiveHamiltonian2SiteBlockSparse::new(
-        envs.left(0).expect("left"),
-        mpo.site(0),
-        mpo.site(1),
-        envs.right(2).expect("right"),
-        mps.site(0),
-        mps.site(1),
-    )
-    .expect("operands share backend preferred_order by construction");
+    let bsp_heff =
+        EffectiveHamiltonian2SiteBlockSparse::new(&envs, &mps, &mpo, 0).expect("bsp heff");
     let dim = bsp_heff.dim();
     assert!(
         dim >= 2,

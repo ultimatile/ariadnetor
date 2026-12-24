@@ -6,15 +6,22 @@
 //! chain charge in `MPS[2].right_bond = U1(1)` (per-site fluxes
 //! identity) so an extended-env path runs without the flux check
 //! overlapping. A complex variant of the n=2 fixture exercises the
-//! `Scalar = Complex<f64>` matvec path.
+//! `Scalar = Complex<f64>` matvec path. `densify_chain_f64`
+//! turns a U(1) chain into the Dense chain it stands for.
 
-use ariadnetor_mps::{Mpo, Mps};
-use ariadnetor_tensor::test_fixtures::legs;
+use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain};
+use ariadnetor_tensor::test_fixtures::{densify_bsp_f64, legs};
 use ariadnetor_tensor::{
-    BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, Direction, Sector,
-    U1Sector,
+    BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseLayout,
+    DenseStorage, Direction, Sector, U1Sector,
 };
 use num_complex::Complex;
+
+use super::envs_at;
+
+type F64Storage = BlockSparseStorage<f64>;
+type U1Layout = BlockSparseLayout<U1Sector>;
+type DenseF64Storage = DenseStorage<f64>;
 
 // ---------------------------------------------------------------------------
 // n=2 f64
@@ -95,6 +102,19 @@ pub fn make_n2_mpo_f64(j: f64) -> Mpo<BlockSparseStorage<f64>, BlockSparseLayout
         .expect("S-")[0] = 1.0;
 
     Mpo::from_sites(vec![w0, w1])
+}
+
+/// The `n = 2` f64 chain (`make_n2_mps_f64`, `make_n2_mpo_f64(1.5)`) with
+/// its environments built.
+pub fn n2_f64_chain() -> (
+    Mps<F64Storage, U1Layout>,
+    Mpo<F64Storage, U1Layout>,
+    BraketEnvs<F64Storage, U1Layout>,
+) {
+    let mps = make_n2_mps_f64();
+    let mpo = make_n2_mpo_f64(1.5);
+    let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("envs build");
+    (mps, mpo, envs)
 }
 
 // ---------------------------------------------------------------------------
@@ -272,4 +292,25 @@ pub fn make_n2_mpo_c64(
     w1.block_data_mut(&BlockCoord(vec![1, 1, 0, 0])).expect("d")[0] = one;
 
     Mpo::from_sites(vec![w0, w1])
+}
+
+// ---------------------------------------------------------------------------
+// Dense counterparts
+// ---------------------------------------------------------------------------
+
+/// The Dense chain a U(1) `f64` chain stands for, with the environments
+/// of the block at `site` built from it.
+pub fn densify_chain_f64(
+    mps: &Mps<F64Storage, U1Layout>,
+    mpo: &Mpo<F64Storage, U1Layout>,
+    site: usize,
+) -> (
+    Mps<DenseF64Storage, DenseLayout>,
+    Mpo<DenseF64Storage, DenseLayout>,
+    BraketEnvs<DenseF64Storage, DenseLayout>,
+) {
+    let mps = Mps::from_sites(mps.sites().iter().map(densify_bsp_f64).collect());
+    let mpo = Mpo::from_sites(mpo.sites().iter().map(densify_bsp_f64).collect());
+    let envs = envs_at(&mps, &mpo, &mps, site);
+    (mps, mpo, envs)
 }

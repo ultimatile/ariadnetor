@@ -1,8 +1,9 @@
 //! Dense test fixtures (no U(1) block structure) shared across the algorithms
 //! crate's tests, examples, and benchmarks: a minimal spin-1/2 Heisenberg
-//! MPO builder, random Dense MPS generators, random Hermitian matrices and
-//! bond terms, a bond term embedded into the full space and the dense
-//! Hamiltonian of a list of bond terms, a diagonal matrix, the dense
+//! MPO builder, a product-state MPS, random Dense MPS generators, a random
+//! complex number, random Hermitian matrices and bond terms, a bond term
+//! embedded into the full space and the dense Hamiltonian of a list of
+//! bond terms, a diagonal matrix, the dense
 //! matrix-vector and matrix-matrix products, the distance between two
 //! vectors, the smallest eigenvalue of a dense Hermitian matrix, and
 //! truncation parameters that keep every singular value. `counted` wraps a
@@ -291,12 +292,15 @@ pub fn random_mps_c64(
     bonds: &[usize],
     seed: u64,
 ) -> Mps<DenseStorage<Complex<f64>>, DenseLayout> {
-    random_mps(phys, bonds, seed, |rng| {
-        Complex::new(
-            rng.random_range(-0.5_f64..0.5),
-            rng.random_range(-0.5_f64..0.5),
-        )
-    })
+    random_mps(phys, bonds, seed, random_c64)
+}
+
+/// Complex number with both parts drawn uniformly from `-0.5..0.5`.
+pub fn random_c64(rng: &mut StdRng) -> Complex<f64> {
+    Complex::new(
+        rng.random_range(-0.5_f64..0.5),
+        rng.random_range(-0.5_f64..0.5),
+    )
 }
 
 /// One random complex Hermitian bond term per neighboring pair of `phys`,
@@ -407,6 +411,18 @@ pub fn random_mps_unknown_f64(
     random_mps(&vec![d; n], &uniform_bonds(n, chi), seed, |rng| {
         rng.random_range(-0.5_f64..0.5)
     })
+}
+
+/// Product state |0...0⟩ with bond dim 1 at every internal bond.
+pub fn product_state_mps(n: usize, d: usize) -> Mps<DenseStorage<f64>, DenseLayout> {
+    let sites: Vec<DenseTensor<f64>> = (0..n)
+        .map(|_| {
+            let mut data = vec![0.0_f64; d];
+            data[0] = 1.0;
+            Host::shared().dense(data, vec![1, d, 1])
+        })
+        .collect();
+    Mps::from_sites(sites)
 }
 
 #[cfg(test)]

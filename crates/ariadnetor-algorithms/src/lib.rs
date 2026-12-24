@@ -10,6 +10,7 @@ pub mod dmrg;
 pub mod krylov;
 pub mod tebd;
 mod trunc_params;
+mod two_site_heff;
 
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod test_fixtures;
