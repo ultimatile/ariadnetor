@@ -48,9 +48,9 @@ fn assert_unchanged<T: Scalar + PartialEq>(out: &DenseMps<T>, psi: &DenseMps<T>)
     }
 }
 
-/// Run `tebd` and build a `TebdStepper` on copies of `psi`, expecting the
-/// same error from both, and check that the copies are left exactly as they
-/// were.
+/// Run `tebd` and then build a `TebdStepper` on one copy of `psi`, expecting
+/// the same error from both, and check after each that the copy is left
+/// exactly as it was.
 fn rejected<T: Scalar + PartialEq>(
     psi: &DenseMps<T>,
     terms: &[DenseTensor<T>],

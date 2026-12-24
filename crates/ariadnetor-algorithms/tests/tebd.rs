@@ -467,22 +467,28 @@ fn each_record_covers_its_own_step() {
     );
 }
 
-/// A 2-site `f32` chain with every dimension 1 and bond term `h = -c`:
-/// every tensor is a scalar, so each imaginary-time step multiplies the norm
-/// by `exp(c tau)` up to rounding. A step whose factor underflows `f32` leaves a
-/// zero state.
+/// A 2-site `f32` chain with every dimension 1, amplitude 1 and bond term `h`,
+/// with that term: every tensor is a scalar, so each imaginary-time step
+/// multiplies the state by `exp(-h tau)` up to rounding.
+fn scalar_chain(h: f32) -> (DenseMps<f32>, [DenseTensor<f32>; 1]) {
+    let mut term = DenseTensor::<f32>::zeros(vec![1, 1, 1, 1]);
+    term.set([0, 0, 0, 0], h);
+    let psi = Mps::from_sites(vec![DenseTensor::ones(vec![1, 1, 1]); 2]);
+    (psi, [term])
+}
+
+/// On [`scalar_chain`] with `h = -c`, the norm of each step is `exp(c tau)`. A
+/// step whose factor underflows `f32` leaves a zero state.
 #[test]
 fn f32_imaginary_time_tracks_scalar_growth_until_it_underflows() {
     let scalar_run = |c: f32, tau: f64| {
-        let mut psi: DenseMps<f32> = Mps::from_sites(vec![DenseTensor::ones(vec![1, 1, 1]); 2]);
-        let mut h = DenseTensor::<f32>::zeros(vec![1, 1, 1, 1]);
-        h.set([0, 0, 0, 0], -c);
+        let (mut psi, terms) = scalar_chain(-c);
         let params = TebdParams {
             time_step: TimeStep::Imaginary(tau),
             n_steps: 2,
             trunc: NO_TRUNC,
         };
-        tebd(&mut psi, &[h], &params)
+        tebd(&mut psi, &terms, &params)
     };
 
     let records = scalar_run(1.0, 0.5).expect("finite growth");
@@ -501,17 +507,15 @@ fn f32_imaginary_time_tracks_scalar_growth_until_it_underflows() {
     );
 }
 
-/// On a chain of scalars with bond term `h = 40`, each imaginary-time step of
-/// length 1 multiplies the state by `exp(-40)`. Every step is renormalized,
+/// On [`scalar_chain`] with `h = 40`, each imaginary-time step of length 1
+/// multiplies the state by `exp(-40)`. Every step is renormalized,
 /// so the state stays at unit norm while the norm product underflows `f32` to
 /// zero at the third step.
 #[test]
 fn norm_product_can_underflow_while_the_state_stays_normalized() {
-    let mut psi: DenseMps<f32> = Mps::from_sites(vec![DenseTensor::ones(vec![1, 1, 1]); 2]);
-    let mut h = DenseTensor::<f32>::zeros(vec![1, 1, 1, 1]);
-    h.set([0, 0, 0, 0], 40.0);
+    let (mut psi, terms) = scalar_chain(40.0);
     let mut stepper =
-        TebdStepper::new(&mut psi, &[h], TimeStep::Imaginary(1.0), NO_TRUNC).expect("stepper");
+        TebdStepper::new(&mut psi, &terms, TimeStep::Imaginary(1.0), NO_TRUNC).expect("stepper");
     for _ in 0..3 {
         stepper.step().expect("each step starts from unit norm");
         assert!((stepper.state().site(0).norm() - 1.0).abs() < 1e-6);
@@ -519,21 +523,17 @@ fn norm_product_can_underflow_while_the_state_stays_normalized() {
     assert_eq!(stepper.norm_product(), 0.0);
 }
 
-/// A chain of scalars of norm `1e30`, multiplied by `exp(-110) = 1.7e-48` per
+/// [`scalar_chain`] of norm `1e30`, multiplied by `exp(-110) = 1.7e-48` per
 /// step. The first step leaves the norm at `1.7e-18`; the second starts from
 /// unit norm and underflows `f32` to zero. The error names the second step,
-/// and the totals keep the first step's values.
+/// and the norm product keeps the first step's value.
 #[test]
-fn breakdown_after_a_completed_step_leaves_the_totals() {
-    let mut psi: DenseMps<f32> = Mps::from_sites(vec![DenseTensor::ones(vec![1, 1, 1]); 2]);
+fn breakdown_after_a_completed_step_leaves_the_norm_product() {
+    let (mut psi, terms) = scalar_chain(110.0);
     psi.site_mut(0).scale(1e30);
-    let mut h = DenseTensor::<f32>::zeros(vec![1, 1, 1, 1]);
-    h.set([0, 0, 0, 0], 110.0);
     let mut stepper =
-        TebdStepper::new(&mut psi, &[h], TimeStep::Imaginary(1.0), NO_TRUNC).expect("stepper");
-    let first = stepper
-        .step()
-        .expect("the large initial norm keeps it finite");
+        TebdStepper::new(&mut psi, &terms, TimeStep::Imaginary(1.0), NO_TRUNC).expect("stepper");
+    let first = stepper.step().expect("the initial norm offsets the decay");
     let expected = (1e30_f64 * (-110.0_f64).exp()) as f32;
     assert!((first.norm - expected).abs() < 1e-4 * expected, "{first:?}");
 
@@ -543,7 +543,44 @@ fn breakdown_after_a_completed_step_leaves_the_totals() {
         "{err:?}"
     );
     assert_eq!(stepper.norm_product(), first.norm);
-    assert_eq!(stepper.total_trunc_err(), first.trunc_err_sum);
+}
+
+/// The first gate, `exp(-X⊗X / 2)` on `|000⟩`, entangles sites 0 and 1, and
+/// `chi_max = 1` truncates it. The gates of the second bond multiply the
+/// state by `exp(-shift)` in total. With `shift = 0` the step returns `Ok` and
+/// its truncation error counts; with `shift = 110` the state underflows `f32`
+/// after the same truncation, and the failed step's error must not count.
+#[test]
+fn breakdown_leaves_out_the_truncation_error_of_the_failing_step() {
+    let step = |shift: f32| {
+        let mut up = DenseTensor::<f32>::zeros(vec![1, 2, 1]);
+        up.set([0, 0, 0], 1.0);
+        let mut psi: DenseMps<f32> = Mps::from_sites(vec![up; 3]);
+        let mut flip = DenseTensor::<f32>::zeros(vec![2, 2, 2, 2]);
+        let mut shifted = flip.clone();
+        for i in 0..2 {
+            for j in 0..2 {
+                flip.set([i, j, 1 - i, 1 - j], 1.0);
+                shifted.set([i, j, i, j], shift);
+            }
+        }
+        let terms = [flip, shifted];
+        let mut stepper =
+            TebdStepper::new(&mut psi, &terms, TimeStep::Imaginary(1.0), cap(1)).expect("stepper");
+        let result = stepper.step();
+        (result, stepper.total_trunc_err())
+    };
+
+    let (completed, total) = step(0.0);
+    completed.expect("no shift, no underflow");
+    assert!(total > 0.1, "the step must truncate, got {total}");
+
+    let (failed, total) = step(110.0);
+    assert!(
+        matches!(failed, Err(TebdError::NormBreakdown { step: 0 })),
+        "{failed:?}"
+    );
+    assert_eq!(total, 0.0);
 }
 
 /// `S_i · S_{i+1} = Sz Sz + (S+ S- + S- S+) / 2` with legs

@@ -141,8 +141,8 @@ fn panics_on_an_operator_that_does_not_fit_every_site() {
     braket_each_site(&NativeBackend::new(), &psi, &SpinHalf.sz(), &psi);
 }
 
-/// ψ has physical dimension 2 and φ has 3, so a `2 × 3` operator fits every
-/// contraction, but it is not an operator on either chain.
+/// ψ has physical dimension 2 and φ has 3. A `2 × 3` operator matches the
+/// legs it would be contracted with, but it is not square.
 #[test]
 #[should_panic(expected = "operator shape must be [d, d]")]
 fn panics_on_states_of_different_physical_dimension() {
