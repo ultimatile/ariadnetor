@@ -146,7 +146,8 @@ pub enum TebdError {
 /// [module docs](self), up to truncation, is
 /// [`norm_product`](Self::norm_product) times [`state`](Self::state): an
 /// overlap `⟨φ|S^k|ψ₀⟩` is `norm_product` times the overlap of `φ` with
-/// `state`.
+/// `state`. This holds while `norm_product` stays within the range of the
+/// real scalar type, which a long imaginary-time run can leave.
 ///
 /// The state may start in any canonical form. The form is trusted, not
 /// checked: the sites it marks isometric must be, or the truncation errors

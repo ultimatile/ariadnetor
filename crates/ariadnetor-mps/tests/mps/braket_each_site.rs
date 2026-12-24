@@ -7,7 +7,7 @@ use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
-use super::helpers::{random_mps, random_tensor};
+use super::helpers::{cm_dense_tensor, random_mps, random_tensor};
 
 type C64 = Complex<f64>;
 type DenseMps<T> = Mps<DenseStorage<T>, DenseLayout>;
@@ -78,12 +78,7 @@ fn matches_one_braket_per_site_for_a_real_scalar() {
 fn product_state(amps: &[[C64; 2]]) -> DenseMps<C64> {
     let sites = amps
         .iter()
-        .map(|a| {
-            let mut site = DenseTensor::zeros(vec![1, 2, 1]);
-            site.set([0, 0, 0], a[0]);
-            site.set([0, 1, 0], a[1]);
-            site
-        })
+        .map(|a| cm_dense_tensor(a.to_vec(), vec![1, 2, 1]))
         .collect();
     Mps::from_sites(sites)
 }

@@ -507,20 +507,31 @@ fn f32_imaginary_time_tracks_scalar_growth_until_it_underflows() {
     );
 }
 
-/// On [`scalar_chain`] with `h = 40`, each imaginary-time step of length 1
-/// multiplies the state by `exp(-40)`. Every step is renormalized,
-/// so the state stays at unit norm while the norm product underflows `f32` to
-/// zero at the third step.
+/// On [`scalar_chain`] with `h = ±40`, each imaginary-time step of length 1
+/// multiplies the state by `exp(∓40)`. Every step is renormalized, so the
+/// state stays at unit norm while the norm product leaves the `f32` range at
+/// the third step, at zero for `h = 40` and at infinity for `h = -40`. The
+/// steps truncate nothing, so the total error is zero until a step starts
+/// from an infinite norm product.
 #[test]
-fn norm_product_can_underflow_while_the_state_stays_normalized() {
-    let (mut psi, terms) = scalar_chain(40.0);
-    let mut stepper =
-        TebdStepper::new(&mut psi, &terms, TimeStep::Imaginary(1.0), NO_TRUNC).expect("stepper");
-    for _ in 0..3 {
+fn norm_product_can_leave_the_range_while_the_state_stays_normalized() {
+    for (h, limit) in [(40.0, 0.0), (-40.0, f32::INFINITY)] {
+        let (mut psi, terms) = scalar_chain(h);
+        let mut stepper = TebdStepper::new(&mut psi, &terms, TimeStep::Imaginary(1.0), NO_TRUNC)
+            .expect("stepper");
+        for _ in 0..3 {
+            stepper.step().expect("each step starts from unit norm");
+            assert!((stepper.state().site(0).norm() - 1.0).abs() < 1e-6);
+            assert_eq!(stepper.total_trunc_err(), 0.0, "h = {h}");
+        }
+        assert_eq!(stepper.norm_product(), limit, "h = {h}");
         stepper.step().expect("each step starts from unit norm");
-        assert!((stepper.state().site(0).norm() - 1.0).abs() < 1e-6);
+        assert_eq!(
+            stepper.total_trunc_err().is_finite(),
+            limit == 0.0,
+            "h = {h}"
+        );
     }
-    assert_eq!(stepper.norm_product(), 0.0);
 }
 
 /// [`scalar_chain`] of norm `1e30`, multiplied by `exp(-110) = 1.7e-48` per
