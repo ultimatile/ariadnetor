@@ -199,15 +199,15 @@ fn finish_dense<T, B>(
 /// Apply a Dense MPO to a Dense MPS via the Stoudenmire-White zip-up
 /// algorithm.
 ///
-/// Right-canonicalizes `psi` (orthogonality center at site 0), then runs a
-/// single left-to-right sweep. For each non-final site `j`, contracts the
-/// MPO tensor with the MPS tensor over the physical index, fuses the
-/// boundary bonds, absorbs the carry from site `j-1`, and emits the left
-/// factor via a truncated SVD capped directly at `chi_max` (from
-/// `params.svd`). The `S·Vt` factor carries to site `j+1`. Because `psi` is
-/// right-canonical, each per-site truncation is near-optimal — heuristic
-/// rather than variationally optimal, since applying the MPO breaks exact
-/// right-isometry; there is no separate backward pass.
+/// Right-canonicalizes copies of `op` (as an MPS whose physical index is the
+/// pair of physical legs) and `psi`, then runs a single left-to-right sweep.
+/// For each non-final site `j`, contracts the MPO tensor with the MPS tensor
+/// over the physical index, fuses the boundary bonds, absorbs the carry from
+/// site `j-1`, and emits the left factor via a truncated SVD capped directly at
+/// `chi_max` (from `params.svd`). The `S·Vt` factor carries to site `j+1`. Each
+/// truncation treats the sites to its right as orthonormal, which is only
+/// approximate: both chains are right-canonical, but their product is not.
+/// There is no separate backward pass.
 ///
 /// `params = None` (or both `chi_max` and `target_trunc_err` set to `None`)
 /// keeps the full SVD rank at every bond, making the sweep lossless: the
@@ -234,10 +234,10 @@ where
     assert_eq!(n, op.len(), "MPO and MPS lengths must match");
     assert!(n > 0, "must have at least one site");
 
-    // Zip-up requires psi right-canonical so each forward-sweep truncation
-    // is near-optimal against the right-canonical remainder.
     let mut psi_rc = psi.clone();
     super::canonicalize::canonicalize_dense(backend, &mut psi_rc, 0);
+    let mut op_rc = op.clone();
+    super::canonicalize::right_canonicalize_scaled_dense(backend, &mut op_rc);
 
     let svd_params = TruncSvdParams {
         chi_max: params.and_then(|p| p.svd.chi_max),
@@ -248,7 +248,7 @@ where
     let mut carry: Option<DenseTensor<T>> = None;
 
     for j in 0..n {
-        let mut p = local_product_dense(op.site(j), psi_rc.site(j), backend);
+        let mut p = local_product_dense(op_rc.site(j), psi_rc.site(j), backend);
 
         if let Some(c) = carry.as_ref() {
             p = contract(backend, c, &p, "ab,bcd->acd")
@@ -403,9 +403,7 @@ where
 /// Apply a BlockSparse MPO to a BlockSparse MPS via the Stoudenmire-White
 /// zip-up algorithm.
 ///
-/// See [`apply_zipup_dense`] for the algorithm description; the BlockSparse
-/// variant mirrors it via [`local_product_bsp`], `canonicalize_bsp`,
-/// `trunc_svd`, and `diagonal_scale`.
+/// See [`apply_zipup_dense`] for the algorithm description.
 pub(super) fn apply_zipup_bsp<T, S, B>(
     backend: &B,
     op: &Mpo<BlockSparseStorage<T>, BlockSparseLayout<S>>,
@@ -423,6 +421,8 @@ where
 
     let mut psi_rc = psi.clone();
     super::canonicalize::canonicalize_bsp(backend, &mut psi_rc, 0);
+    let mut op_rc = op.clone();
+    super::canonicalize::right_canonicalize_scaled_bsp(backend, &mut op_rc);
 
     let svd_params = TruncSvdParams {
         chi_max: params.and_then(|p| p.svd.chi_max),
@@ -433,7 +433,7 @@ where
     let mut carry: Option<BlockSparseTensor<T, S>> = None;
 
     for j in 0..n {
-        let mut p = local_product_bsp(op.site(j), psi_rc.site(j), backend);
+        let mut p = local_product_bsp(op_rc.site(j), psi_rc.site(j), backend);
 
         if let Some(c) = carry.as_ref() {
             p = tensordot(backend, c, &p, &[1], &[0])

@@ -19,6 +19,8 @@ mod apply_successive_randomized;
 mod apply_variational;
 #[path = "mps/apply_variational_block_sparse.rs"]
 mod apply_variational_block_sparse;
+#[path = "mps/apply_zipup_gauge.rs"]
+mod apply_zipup_gauge;
 #[path = "mps/basic.rs"]
 mod basic;
 #[path = "mps/braket_each_site.rs"]

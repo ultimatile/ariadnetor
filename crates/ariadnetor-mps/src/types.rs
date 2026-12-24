@@ -221,7 +221,7 @@ pub enum ApplyMethod {
         forward_cap: Option<std::num::NonZeroUsize>,
     },
     /// Stoudenmire-White single-pass zip-up algorithm: right-canonicalize
-    /// the input, then a forward sweep where each site's SVD bond is
+    /// the MPO and the MPS, then a forward sweep where each site's SVD bond is
     /// truncated directly to `chi_max`, with no separate backward
     /// truncation pass. Consumes `params.svd` (`chi_max`,
     /// `target_trunc_err`); `params = None` keeps full SVD rank at every
@@ -231,6 +231,13 @@ pub enum ApplyMethod {
     /// Distinct from
     /// [`StreamingNaive`](ApplyMethod::StreamingNaive), which keeps a full
     /// `chi_max` backward sweep.
+    ///
+    /// `target_trunc_err` limits what the SVD at each site may discard, not the
+    /// error of the result. An [`Absolute`](crate::TruncErrTarget::Absolute)
+    /// target is compared with singular values whose scale depends on how the
+    /// caller spread the MPO's norm over its sites; `chi_max` and a
+    /// [`Relative`](crate::TruncErrTarget::Relative) target give the same result
+    /// for every such choice.
     ZipUp,
     /// Density-matrix compression: materialize the untruncated product
     /// `φ = Wψ`, accumulate the `⟨φ|φ⟩` right environment, then a single
