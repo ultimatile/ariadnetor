@@ -22,8 +22,8 @@
 //! `lhs.flux().fuse(rhs.flux())`. The constructor requires identity flux
 //! of the env and MPO tensors, so the output's flux equals the block's.
 //!
-//! The template is owned by the operator, so an `apply` allocates one
-//! clone of it, the contraction intermediates, and the flat output.
+//! The operator owns the template, so an `apply` clones it instead of
+//! building it anew.
 
 use std::sync::Arc;
 

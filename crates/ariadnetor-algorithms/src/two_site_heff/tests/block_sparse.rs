@@ -17,7 +17,7 @@ use ariadnetor_tensor::test_fixtures::{
 };
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, BlockSparseTensorData,
-    ComputeBackendTensorExt, DenseTensor, Direction, Host, Sector, U1Sector,
+    ComputeBackendTensorExt, DenseTensor, Direction, Host, QNIndex, Sector, U1Sector,
 };
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -72,12 +72,16 @@ fn u1(sectors: Sectors) -> Vec<(U1Sector, usize)> {
     sectors.iter().map(|&(q, d)| (U1Sector(q), d)).collect()
 }
 
+fn u1_legs(specs: &[Leg]) -> Vec<QNIndex<U1Sector>> {
+    legs(specs.iter().map(|&(s, d)| (u1(s), d)))
+}
+
 fn random_site(specs: &[Leg], flux: U1Sector, rng: &mut StdRng) -> Site {
-    BlockSparseTensor::random(legs(specs.iter().map(|&(s, d)| (u1(s), d))), flux, rng)
+    BlockSparseTensor::random(u1_legs(specs), flux, rng)
 }
 
 fn zero_site(specs: &[Leg], flux: U1Sector) -> Site {
-    BlockSparseTensor::zeros(legs(specs.iter().map(|&(s, d)| (u1(s), d))), flux)
+    BlockSparseTensor::zeros(u1_legs(specs), flux)
 }
 
 fn chain() -> (U1Mps, U1Mpo, U1Envs) {
@@ -431,7 +435,7 @@ fn new_rejects_mpo_sites_in_the_other_layout_order() {
     for (i, operand) in [(1, "w_i"), (2, "w_ip1")] {
         let mut mpo = good_mpo.clone();
         *mpo.site_mut(i) = BlockSparseTensor::from_data(BlockSparseTensorData::zeros(
-            legs(mpo_legs(i).map(|(s, d)| (u1(s), d))),
+            u1_legs(&mpo_legs(i)),
             U1Sector::identity(),
             other,
         ));
