@@ -21,7 +21,7 @@ use num_complex::Complex;
 
 use ariadnetor_mps::Mps;
 
-use ariadnetor_tensor::test_fixtures::densify_bsp_c64;
+use ariadnetor_tensor::test_fixtures::densify_bsp;
 
 #[test]
 fn bsp_heff_step_error_paths_invalid_site() {
@@ -272,7 +272,7 @@ fn bsp_heff_complex_path() {
     let result = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &params, &trunc).expect("step");
     assert!(result.eigenvalue.is_finite());
     assert!(result.converged);
-    let _ = densify_bsp_c64(&result.u);
+    let _ = densify_bsp(&result.u);
 }
 
 // Asymmetric length mismatch: exactly one of `mps.len()` and

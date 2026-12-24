@@ -9,10 +9,10 @@
 
 use ariadnetor_mps::{BraketEnvError, BraketEnvs};
 use ariadnetor_mps::{Mpo, Mps, TensorChain, braket};
-use ariadnetor_tensor::test_fixtures::legs;
+use ariadnetor_tensor::test_fixtures::{densify_bsp, legs};
 use ariadnetor_tensor::{
-    BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, ComputeBackendTensorExt,
-    DenseLayout, DenseStorage, DenseTensor, Direction, Host, Sector, U1Sector,
+    BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseLayout,
+    DenseStorage, DenseTensor, Direction, Host, Sector, U1Sector,
 };
 
 /// Run `BraketEnvs::build` and assert it returns an error. Equivalent to
@@ -26,78 +26,6 @@ fn expect_build_err(
         Ok(_) => panic!("expected BraketEnvs::build to error"),
         Err(e) => e,
     }
-}
-
-// ---------------------------------------------------------------------------
-// Densify helper — convert a BlockSparseTensor<f64, U1Sector> into a row-major
-// DenseTensor<f64> by scattering each allowed block into its global offset.
-// ---------------------------------------------------------------------------
-
-fn densify_bsp(bsp: &BlockSparseTensor<f64, U1Sector>) -> DenseTensor<f64> {
-    let global_dims: Vec<usize> = bsp.shape().to_vec();
-    let total: usize = global_dims.iter().product();
-    let mut out = vec![0.0_f64; total];
-
-    let rank = global_dims.len();
-    // Per-axis prefix offsets so block (b0,b1,..) lands at the right
-    // sub-tensor inside the dense buffer.
-    let prefix_offsets: Vec<Vec<usize>> = bsp
-        .indices()
-        .iter()
-        .map(|idx| {
-            let mut acc = 0usize;
-            (0..idx.num_blocks())
-                .map(|b| {
-                    let cur = acc;
-                    acc += idx.block_dim(b);
-                    cur
-                })
-                .collect()
-        })
-        .collect();
-
-    for meta in bsp.block_metas() {
-        let coord = &meta.coord;
-        let block_shape = bsp.block_shape(coord).expect("allowed block");
-        let block_data = bsp.block_data(coord).expect("allowed block");
-        let offsets: Vec<usize> = (0..rank)
-            .map(|axis| prefix_offsets[axis][coord.0[axis]])
-            .collect();
-
-        // Per-block data is stored in CM (NativeBackend's preferred order),
-        // so iterate logical block coordinates while reading block_data via
-        // a CM flat index, and scatter into `out` via the matching global CM
-        // flat index so the buffer is preferred-order from the start.
-        let block_total: usize = block_shape.iter().product();
-        let mut local = vec![0_usize; rank];
-        for _ in 0..block_total {
-            let mut cm_flat = 0_usize;
-            let mut stride = 1_usize;
-            for axis in 0..rank {
-                cm_flat += local[axis] * stride;
-                stride *= block_shape[axis];
-            }
-            let mut g = 0_usize;
-            let mut g_stride = 1_usize;
-            for axis in 0..rank {
-                g += (offsets[axis] + local[axis]) * g_stride;
-                g_stride *= global_dims[axis];
-            }
-            out[g] = block_data[cm_flat];
-            for axis in (0..rank).rev() {
-                local[axis] += 1;
-                if local[axis] < block_shape[axis] {
-                    break;
-                }
-                local[axis] = 0;
-            }
-        }
-    }
-
-    // The scatter loop above writes `out` directly in column-major order
-    // (NativeBackend's preferred order), so the buffer is already in the
-    // order every Dense tensor flowing through `contract` must carry.
-    Host::shared().dense(out, global_dims)
 }
 
 // ---------------------------------------------------------------------------

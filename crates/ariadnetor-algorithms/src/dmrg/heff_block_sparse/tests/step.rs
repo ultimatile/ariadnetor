@@ -14,7 +14,7 @@ use ariadnetor_tensor::MemoryOrder;
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 use ariadnetor_tensor::{Sector, U1Sector};
 
-use ariadnetor_tensor::test_fixtures::densify_bsp_f64;
+use ariadnetor_tensor::test_fixtures::densify_bsp;
 
 #[test]
 fn bsp_heff_step_converges_with_an_extended_right_env() {
@@ -111,7 +111,7 @@ fn bsp_heff_step_uvt_canonical_form() {
     let trunc = NO_TRUNC;
     let result = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &params, &trunc).expect("step");
 
-    let u_d = densify_bsp_f64(&result.u);
+    let u_d = densify_bsp(&result.u);
     let u_shape = u_d.shape().to_vec();
     let m: usize = u_shape[0] * u_shape[1];
     let n: usize = u_shape[2];
@@ -133,7 +133,7 @@ fn bsp_heff_step_uvt_canonical_form() {
         }
     }
 
-    let vt_d = densify_bsp_f64(&result.vt);
+    let vt_d = densify_bsp(&result.vt);
     let vt_shape = vt_d.shape().to_vec();
     let p: usize = vt_shape[0];
     let q: usize = vt_shape[1] * vt_shape[2];

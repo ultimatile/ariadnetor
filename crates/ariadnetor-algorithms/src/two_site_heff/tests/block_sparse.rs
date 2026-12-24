@@ -12,8 +12,7 @@ use crate::two_site_heff::{
 use ariadnetor_core::ComputeBackend;
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain};
 use ariadnetor_tensor::test_fixtures::{
-    build_dense_psi_from_flat, dense_to_template_flat, densify_bsp_f64, legs,
-    template_from_mps_pair,
+    build_dense_psi_from_flat, dense_to_template_flat, densify_bsp, legs, template_from_mps_pair,
 };
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, BlockSparseTensorData,
@@ -121,7 +120,7 @@ fn assert_matches_the_dense_operator(mps: &U1Mps, mpo: &U1Mpo, site: usize) {
 
     let psi = heff.two_site_tensor(&v);
     assert_eq!(psi.flux(), template.flux());
-    assert_eq!(densify_bsp_f64(&psi).data_slice(), psi_d.data_slice());
+    assert_eq!(densify_bsp(&psi).data_slice(), psi_d.data_slice());
 
     let out = heff.apply(&v);
     let out_d = heff_d
