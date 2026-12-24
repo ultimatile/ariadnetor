@@ -16,9 +16,12 @@ use crate::{eig, eigh, gemm, lq, qr, solve, svd, transpose, tridiag_eigh};
 
 /// The smallest size [`run_or_hand_over`] hands over.
 ///
-/// Handing an op over costs tens of microseconds, which the op can win back only
-/// if faer splits it, and faer does not split small ops. This is the smallest
-/// built-in threshold of a faer op in [`ThresholdTable`](crate::ThresholdTable).
+/// This is the smallest built-in threshold of a faer op in
+/// [`ThresholdTable`](crate::ThresholdTable), so the automatic policy runs no
+/// smaller op in parallel with those tables. Of the smaller ops that a caller
+/// runs in parallel itself, faer splits some and not others. Handing over one
+/// that it does not split takes time and gains nothing, so all of them stay on
+/// the calling thread.
 const MIN_JOB_SIZE: usize = 192;
 
 /// Held by a caller off the Rayon workers while its op runs as one job.
