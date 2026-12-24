@@ -237,7 +237,7 @@ pub enum ApplyMethod {
     /// target is compared with singular values whose scale depends on how the
     /// caller spread the MPO's norm over its sites; `chi_max` and a
     /// [`Relative`](crate::TruncErrTarget::Relative) target give the same result
-    /// for every such choice.
+    /// for every such choice, up to roundoff.
     ZipUp,
     /// Density-matrix compression: materialize the untruncated product
     /// `φ = Wψ`, accumulate the `⟨φ|φ⟩` right environment, then a single

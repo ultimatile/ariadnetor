@@ -1,6 +1,5 @@
 //! Zip-up apply against the gauge of the MPO and the spread of its norm.
 
-use ariadnetor_core::backend::MemoryOrder;
 use ariadnetor_linalg::{contract, tensordot};
 use ariadnetor_mps::{
     ApplyMethod, Mpo, Mps, MpsOps, TensorChain, TruncErrTarget, TruncateParams, inner,
@@ -16,12 +15,10 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use super::helpers::{
-    apply_ok, bsp_mps_contract_full, cap, make_identity_mpo, make_identity_u1_mpo, mps_to_dense,
-    random_mps, random_tensor, relative_frobenius, rm_dense_tensor, target_only,
+    apply_ok, bsp_mps_contract_full, cap, cm_dense_tensor, make_identity_mpo, make_identity_u1_mpo,
+    mps_to_dense, random_mps, random_tensor, relative_frobenius, target_only,
 };
 
-type DenseMps = Mps<DenseStorage<f64>, DenseLayout>;
-type DenseMpo = Mpo<DenseStorage<f64>, DenseLayout>;
 type U1Mps = Mps<BlockSparseStorage<f64>, BlockSparseLayout<U1Sector>>;
 type U1Mpo = Mpo<BlockSparseStorage<f64>, BlockSparseLayout<U1Sector>>;
 
@@ -29,13 +26,17 @@ fn u1_mps_to_dense(psi: &U1Mps) -> DenseTensor<f64> {
     densify_bsp_f64(&bsp_mps_contract_full(psi))
 }
 
-/// Row-major entries of a matrix far from unitary, and of its inverse.
-const X: [f64; 4] = [20.0, 10.0, 0.0, 0.1];
-const X_INV: [f64; 4] = [0.05, -5.0, 0.0, 10.0];
+/// A matrix far from unitary, and its inverse. Both are symmetric, so the
+/// entries read the same in either memory order.
+const X: [f64; 4] = [10.0, 3.0, 3.0, 1.0];
+const X_INV: [f64; 4] = [1.0, -3.0, -3.0, 10.0];
 
 const MPO_BONDS: [usize; 7] = [1, 2, 2, 2, 2, 2, 1];
 
-fn random_problem() -> (DenseMpo, DenseMps) {
+fn random_problem() -> (
+    Mpo<DenseStorage<f64>, DenseLayout>,
+    Mps<DenseStorage<f64>, DenseLayout>,
+) {
     let psi = random_mps(&[2; 6], &[1, 2, 4, 8, 4, 2, 1], 1);
     let mut rng = StdRng::seed_from_u64(101);
     let op = Mpo::from_sites(
@@ -48,10 +49,9 @@ fn random_problem() -> (DenseMpo, DenseMps) {
 }
 
 /// `op` with `X X⁻¹` inserted on every bond.
-fn regauged(op: &DenseMpo) -> DenseMpo {
+fn regauged(op: &Mpo<DenseStorage<f64>, DenseLayout>) -> Mpo<DenseStorage<f64>, DenseLayout> {
     let backend = NativeBackend::new();
-    let x = rm_dense_tensor(X.to_vec(), vec![2, 2]);
-    let x_inv = rm_dense_tensor(X_INV.to_vec(), vec![2, 2]);
+    let [x, x_inv] = [X, X_INV].map(|m| cm_dense_tensor(m.to_vec(), vec![2, 2]));
     let mut op = op.clone();
     for j in 0..op.len() - 1 {
         *op.site_mut(j) = contract(&backend, op.site(j), &x, "abcd,de->abce").expect("X");
@@ -104,23 +104,14 @@ fn random_u1_problem() -> (U1Mpo, U1Mps) {
     (Mpo::from_sites(op), Mps::from_sites(psi))
 }
 
-fn charge_zero_matrix([a, b, c, d]: [f64; 4]) -> BlockSparseTensor<f64, U1Sector> {
-    let bond = sectors(&[(0, 2)]);
-    let mut m = BlockSparseTensor::zeros(out_in_legs(bond.clone(), bond), U1Sector(0));
-    let data = match m.order() {
-        MemoryOrder::RowMajor => [a, b, c, d],
-        MemoryOrder::ColumnMajor => [a, c, b, d],
-    };
-    m.block_data_mut(&BlockCoord(vec![0, 0]))
-        .expect("the single charge-0 block")
-        .copy_from_slice(&data);
-    m
-}
-
 /// BlockSparse counterpart of [`regauged`].
 fn regauged_u1(op: &U1Mpo) -> U1Mpo {
     let backend = NativeBackend::new();
-    let (x, x_inv) = (charge_zero_matrix(X), charge_zero_matrix(X_INV));
+    let bond = sectors(&[(0, 2)]);
+    let [x, x_inv] = [X, X_INV].map(|m| {
+        let legs = out_in_legs(bond.clone(), bond.clone());
+        BlockSparseTensor::from_block_fn(legs, U1Sector(0), |_, _| m.to_vec())
+    });
     let mut op = op.clone();
     for j in 0..op.len() - 1 {
         *op.site_mut(j) = tensordot(&backend, op.site(j), &x, &[3], &[0]).expect("X");
@@ -171,9 +162,6 @@ fn truncated_zip_up_does_not_depend_on_the_mpo_gauge_block_sparse() {
 }
 
 /// Ratio of the zip-up error to the density-matrix error at the same bond cap.
-///
-/// Sweeping over the MPO in the gauge [`regauged`] leaves it in gives 8.1, and
-/// 1.8 for its BlockSparse counterpart.
 fn error_ratio_to_density_matrix<St, L>(
     op: &Mpo<St, L>,
     psi: &Mps<St, L>,
@@ -206,7 +194,7 @@ fn zip_up_error_on_a_badly_gauged_mpo_is_near_the_density_matrix_error() {
 fn zip_up_error_on_a_badly_gauged_mpo_is_near_the_density_matrix_error_block_sparse() {
     let (op, psi) = random_u1_problem();
     let ratio = error_ratio_to_density_matrix(&regauged_u1(&op), &psi, u1_mps_to_dense);
-    assert!(ratio < 1.4, "{ratio}");
+    assert!(ratio < 1.2, "{ratio}");
 }
 
 /// The Frobenius norm of this MPO is `2^128`, beyond the range of `f32`.

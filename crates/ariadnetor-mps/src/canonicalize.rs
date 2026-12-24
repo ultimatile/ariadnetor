@@ -6,7 +6,7 @@ use ariadnetor_linalg::{lq, qr};
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, DenseLayout, DenseStorage, OpsFor, Sector,
 };
-use num_traits::{Float, Zero};
+use num_traits::Zero;
 
 use super::absorb::{
     absorb_from_left, absorb_from_left_bsp, absorb_from_right, absorb_from_right_bsp,
@@ -54,8 +54,8 @@ where
 /// site 0: every other site ends up as a right isometry times a positive factor.
 ///
 /// [`canonicalize_dense`] at center 0 puts the Frobenius norm of the whole chain
-/// on site 0. For an MPO that norm grows exponentially with the length (`2^(N/2)`
-/// for a spin-1/2 identity) and overflows the scalar on a long chain.
+/// on site 0. For an MPO that norm can grow exponentially with the length
+/// (`2^(N/2)` for a spin-1/2 identity) and overflow the scalar on a long chain.
 pub(super) fn right_canonicalize_scaled_dense<T, B, C>(backend: &B, chain: &mut C)
 where
     T: Scalar,
@@ -64,13 +64,13 @@ where
 {
     for j in (1..chain.len()).rev() {
         let norm = chain.site(j).norm();
-        // Dividing by a zero norm panics; dividing by an infinite one zeroes the site.
-        let rescale = norm > T::Real::zero() && norm.is_finite();
-        if rescale {
+        // `normalize` panics on a zero norm.
+        let nonzero = norm > T::Real::zero();
+        if nonzero {
             chain.site_mut(j).normalize();
         }
         right_lq_step(chain, j, backend);
-        if rescale {
+        if nonzero {
             chain.site_mut(j).scale(norm);
         }
     }
@@ -203,13 +203,13 @@ where
 {
     for j in (1..chain.len()).rev() {
         let norm = chain.site(j).norm();
-        // Dividing by a zero norm panics; dividing by an infinite one zeroes the site.
-        let rescale = norm > T::Real::zero() && norm.is_finite();
-        if rescale {
+        // `normalize` panics on a zero norm.
+        let nonzero = norm > T::Real::zero();
+        if nonzero {
             chain.site_mut(j).data_mut().normalize();
         }
         right_lq_step_bsp(chain, j, backend);
-        if rescale {
+        if nonzero {
             chain.site_mut(j).scale(norm);
         }
     }

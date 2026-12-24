@@ -200,14 +200,15 @@ fn finish_dense<T, B>(
 /// algorithm.
 ///
 /// Right-canonicalizes copies of `op` (as an MPS whose physical index is the
-/// pair of physical legs) and `psi`, then runs a single left-to-right sweep.
-/// For each non-final site `j`, contracts the MPO tensor with the MPS tensor
-/// over the physical index, fuses the boundary bonds, absorbs the carry from
-/// site `j-1`, and emits the left factor via a truncated SVD capped directly at
-/// `chi_max` (from `params.svd`). The `S·Vt` factor carries to site `j+1`. Each
-/// truncation treats the sites to its right as orthonormal, which is only
-/// approximate: both chains are right-canonical, but their product is not.
-/// There is no separate backward pass.
+/// pair of physical legs, with its norm left spread over the sites) and `psi`,
+/// then runs a single left-to-right sweep. For each non-final site `j`,
+/// contracts the MPO tensor with the MPS tensor over the physical index, fuses
+/// the boundary bonds, absorbs the carry from site `j-1`, and emits the left
+/// factor via a truncated SVD capped directly at `chi_max` (from `params.svd`).
+/// The `S·Vt` factor carries to site `j+1`. Each truncation treats the sites to
+/// its right as orthonormal, which is only approximate: the product of two
+/// right-canonical chains is not right-canonical in general. There is no
+/// separate backward pass.
 ///
 /// `params = None` (or both `chi_max` and `target_trunc_err` set to `None`)
 /// keeps the full SVD rank at every bond, making the sweep lossless: the
