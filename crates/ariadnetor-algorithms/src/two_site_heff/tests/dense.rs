@@ -3,7 +3,7 @@
 
 use super::SITE;
 use crate::krylov::LinearOp;
-use crate::test_fixtures::dense_fixtures::{identity_mpo, product_state_mps, random_mps_c64};
+use crate::test_fixtures::dense_fixtures::{product_state_mps, random_mps_c64};
 use crate::test_fixtures::{envs_at, panic_message};
 use crate::two_site_heff::{EffectiveHamiltonian2Site, TwoSiteHeffError};
 use approx::assert_abs_diff_eq;
@@ -180,7 +180,7 @@ fn new_rejects_sites_without_a_right_neighbor() {
         );
     }
 
-    let (mps, mpo) = (product_state_mps(1, 2), identity_mpo(1, 2));
+    let (mps, mpo) = (product_state_mps(1, 2), Mpo::identity(&[2]));
     let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
     assert_eq!(
         EffectiveHamiltonian2Site::new(&envs, &mps, &mpo, 0).err(),

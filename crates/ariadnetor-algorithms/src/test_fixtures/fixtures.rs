@@ -6,8 +6,8 @@
 //! chain charge in `MPS[2].right_bond = U1(1)` (per-site fluxes
 //! identity) so an extended-env path runs without the flux check
 //! overlapping. A complex variant of the n=2 fixture exercises the
-//! `Scalar = Complex<f64>` matvec path. `densify_mps_f64` and
-//! `densify_mpo_f64` turn a U(1) chain into the Dense chain it stands for.
+//! `Scalar = Complex<f64>` matvec path. `densify_chain_f64`
+//! turns a U(1) chain into the Dense chain it stands for.
 
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain};
 use ariadnetor_tensor::test_fixtures::{densify_bsp_f64, legs};
@@ -17,8 +17,11 @@ use ariadnetor_tensor::{
 };
 use num_complex::Complex;
 
+use super::envs_at;
+
 type F64Storage = BlockSparseStorage<f64>;
 type U1Layout = BlockSparseLayout<U1Sector>;
+type DenseF64Storage = DenseStorage<f64>;
 
 // ---------------------------------------------------------------------------
 // n=2 f64
@@ -295,16 +298,19 @@ pub fn make_n2_mpo_c64(
 // Dense counterparts
 // ---------------------------------------------------------------------------
 
-/// The Dense MPS a U(1) `f64` MPS stands for, site by site.
-pub fn densify_mps_f64(
-    mps: &Mps<BlockSparseStorage<f64>, BlockSparseLayout<U1Sector>>,
-) -> Mps<DenseStorage<f64>, DenseLayout> {
-    Mps::from_sites(mps.sites().iter().map(densify_bsp_f64).collect())
-}
-
-/// The Dense MPO a U(1) `f64` MPO stands for, site by site.
-pub fn densify_mpo_f64(
-    mpo: &Mpo<BlockSparseStorage<f64>, BlockSparseLayout<U1Sector>>,
-) -> Mpo<DenseStorage<f64>, DenseLayout> {
-    Mpo::from_sites(mpo.sites().iter().map(densify_bsp_f64).collect())
+/// The Dense chain a U(1) `f64` chain stands for, with the environments
+/// of the block at `site` built from it.
+pub fn densify_chain_f64(
+    mps: &Mps<F64Storage, U1Layout>,
+    mpo: &Mpo<F64Storage, U1Layout>,
+    site: usize,
+) -> (
+    Mps<DenseF64Storage, DenseLayout>,
+    Mpo<DenseF64Storage, DenseLayout>,
+    BraketEnvs<DenseF64Storage, DenseLayout>,
+) {
+    let mps = Mps::from_sites(mps.sites().iter().map(densify_bsp_f64).collect());
+    let mpo = Mpo::from_sites(mpo.sites().iter().map(densify_bsp_f64).collect());
+    let envs = envs_at(&mps, &mpo, &mps, site);
+    (mps, mpo, envs)
 }

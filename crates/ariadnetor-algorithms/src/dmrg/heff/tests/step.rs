@@ -16,7 +16,7 @@ use crate::dmrg::heff::dmrg_2site_step;
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::{LanczosError, LanczosParams, LinearOp};
 use crate::test_fixtures::dense_fixtures::{
-    NO_TRUNC, identity_mpo, product_state_mps, random_mps_unknown_c64, random_mps_unknown_f64,
+    NO_TRUNC, product_state_mps, random_mps_unknown_c64, random_mps_unknown_f64,
     smallest_eigenvalue,
 };
 use crate::test_fixtures::envs_at;
@@ -125,7 +125,7 @@ where
 fn heff_identity_smoke() {
     let n = 4;
     let mps = product_state_mps(n, 2);
-    let mpo = identity_mpo(n, 2);
+    let mpo = Mpo::identity(&vec![2; n]);
     let envs = envs_at(&mps, &mpo, &mps, 1);
 
     let result = dmrg_2site_step(
@@ -463,7 +463,7 @@ fn heff_matvec_matches_dense_apply_complex() {
 /// Identity-diagonal local MPO with a single NaN entry on `poison_site`,
 /// so the 2-site step covering that site builds a non-finite `H_eff`.
 /// Shapes / order stay valid (same `[1, d, d, 1]` blocks as
-/// [`identity_mpo`]), so the step's pre-validation passes — it checks
+/// [`Mpo::identity`]), so the step's pre-validation passes — it checks
 /// shape / order, not value finiteness — and the NaN reaches the Lanczos
 /// matvec.
 fn nan_poisoned_mpo_f64(

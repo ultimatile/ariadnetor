@@ -32,8 +32,9 @@ pub fn other_order(order: MemoryOrder) -> MemoryOrder {
     }
 }
 
-/// The environments of `⟨bra|mpo|ket⟩` advanced to `site`, so that
-/// `left(site)` and `right(site + 2)` are present.
+/// The environments of `⟨bra|mpo|ket⟩` with the left ones advanced to
+/// `site`: `left(site)` is present, and so is `right(site + 2)` where the
+/// chain has a site `site + 1`.
 ///
 /// # Panics
 ///

@@ -7,7 +7,7 @@ use crate::dmrg::heff_block_sparse::dmrg_2site_step_block_sparse;
 use crate::krylov::{LanczosParams, LinearOp};
 use crate::test_fixtures::dense_fixtures::{NO_TRUNC, smallest_eigenvalue};
 use crate::test_fixtures::fixtures::{
-    densify_mpo_f64, densify_mps_f64, make_n3_mpo_f64, make_n3_mps_f64, n2_f64_chain,
+    densify_chain_f64, make_n3_mpo_f64, make_n3_mps_f64, n2_f64_chain,
 };
 use crate::two_site_heff::{EffectiveHamiltonian2Site, EffectiveHamiltonian2SiteBlockSparse};
 use ariadnetor_mps::BraketEnvs;
@@ -28,8 +28,7 @@ fn bsp_heff_matvec_matches_dense_oracle() {
     let bsp_heff =
         EffectiveHamiltonian2SiteBlockSparse::new(&envs, &mps, &mpo, 0).expect("bsp heff");
 
-    let (mps_d, mpo_d) = (densify_mps_f64(&mps), densify_mpo_f64(&mpo));
-    let envs_d = BraketEnvs::build(&mps_d, &mpo_d, &mps_d).expect("dense envs");
+    let (mps_d, mpo_d, envs_d) = densify_chain_f64(&mps, &mpo, 0);
     let dense_heff =
         EffectiveHamiltonian2Site::new(&envs_d, &mps_d, &mpo_d, 0).expect("dense heff");
 
@@ -84,8 +83,7 @@ fn bsp_heff_matvec_matches_dense_oracle_n3_bulk() {
          got total_dim={right_total_dim} (single-sector dim-1 = boundary path, not bulk)"
     );
 
-    let (mps_d, mpo_d) = (densify_mps_f64(&mps), densify_mpo_f64(&mpo));
-    let envs_d = BraketEnvs::build(&mps_d, &mpo_d, &mps_d).expect("dense envs");
+    let (mps_d, mpo_d, envs_d) = densify_chain_f64(&mps, &mpo, site);
     let dense_heff =
         EffectiveHamiltonian2Site::new(&envs_d, &mps_d, &mpo_d, site).expect("dense heff");
     let (chi_l, d_i, d_ip1, chi_r) = (1, 2, 2, right_total_dim);

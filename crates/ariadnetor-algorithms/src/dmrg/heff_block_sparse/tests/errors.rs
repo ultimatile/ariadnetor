@@ -38,48 +38,26 @@ fn bsp_heff_step_error_paths_invalid_site() {
 #[test]
 fn bsp_heff_step_error_paths_invalid_eigensolver_params() {
     let (mps, mpo, envs) = n2_f64_chain();
-    let trunc = NO_TRUNC;
-
-    let bad_iter = LocalEigensolverParams::Lanczos(LanczosParams {
-        max_iter: 0,
-        tol: 1e-10,
-        seed: None,
-    });
-    let r = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &bad_iter, &trunc);
-    assert!(matches!(
-        r,
-        Err(DmrgHeffError::InvalidEigensolverParams { .. })
-    ));
-
-    // The parameters are checked before the operator's inputs: site 1 has
-    // no right neighbor.
-    let r = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 1, &bad_iter, &trunc);
-    assert!(matches!(
-        r,
-        Err(DmrgHeffError::InvalidEigensolverParams { .. })
-    ));
-
-    let bad_nan = LocalEigensolverParams::Lanczos(LanczosParams {
-        max_iter: 200,
-        tol: f64::NAN,
-        seed: None,
-    });
-    let r = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &bad_nan, &trunc);
-    assert!(matches!(
-        r,
-        Err(DmrgHeffError::InvalidEigensolverParams { .. })
-    ));
-
-    let bad_neg = LocalEigensolverParams::Lanczos(LanczosParams {
-        max_iter: 200,
-        tol: -1.0,
-        seed: None,
-    });
-    let r = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &bad_neg, &trunc);
-    assert!(matches!(
-        r,
-        Err(DmrgHeffError::InvalidEigensolverParams { .. })
-    ));
+    // The last case checks that the parameters come before the operator's
+    // inputs: site 1 has no right neighbor.
+    for (max_iter, tol, site) in [
+        (0, 1e-10, 0),
+        (200, f64::NAN, 0),
+        (200, -1.0, 0),
+        (0, 1e-10, 1),
+    ] {
+        let params = LocalEigensolverParams::Lanczos(LanczosParams {
+            max_iter,
+            tol,
+            seed: None,
+        });
+        let r = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, site, &params, &NO_TRUNC);
+        assert!(
+            matches!(r, Err(DmrgHeffError::InvalidEigensolverParams { .. })),
+            "max_iter {max_iter}, tol {tol}, site {site}: got {:?}",
+            r.err()
+        );
+    }
 }
 
 #[test]

@@ -3,7 +3,7 @@
 
 use super::SITE;
 use crate::krylov::LinearOp;
-use crate::test_fixtures::fixtures::{densify_mpo_f64, densify_mps_f64};
+use crate::test_fixtures::fixtures::densify_chain_f64;
 use crate::test_fixtures::{envs_at, other_order, panic_message};
 use crate::two_site_heff::{
     EffectiveHamiltonian2Site, EffectiveHamiltonian2SiteBlockSparse, TwoSiteHeffError,
@@ -108,8 +108,7 @@ fn matvec_matches_the_dense_operator() {
     let (mps, mpo, envs) = chain();
     let heff = EffectiveHamiltonian2SiteBlockSparse::new(&envs, &mps, &mpo, SITE).expect("heff");
 
-    let (mps_d, mpo_d) = (densify_mps_f64(&mps), densify_mpo_f64(&mpo));
-    let envs_d = envs_at(&mps_d, &mpo_d, &mps_d, SITE);
+    let (mps_d, mpo_d, envs_d) = densify_chain_f64(&mps, &mpo, SITE);
     let heff_d = EffectiveHamiltonian2Site::new(&envs_d, &mps_d, &mpo_d, SITE).expect("dense heff");
 
     let mut rng = StdRng::seed_from_u64(0x77);
@@ -260,8 +259,9 @@ fn bra_error(bond: usize, (sectors, direction): Leg) -> TwoSiteHeffError {
     error_at(&envs_at(&bra, &mpo, &mps, SITE), &mps, &mpo, SITE)
 }
 
-/// Every rank and extent check but the ranks of the environments, which
-/// `BraketEnvs` only builds with rank 3.
+/// Every rank and extent check but the rank of the right environment:
+/// `BraketEnvs` only builds that one with rank 3. The left one takes an
+/// extra leg from an MPO site that has one.
 #[test]
 fn new_rejects_sites_of_the_wrong_shape() {
     const EMPTY: Sectors = &[];
@@ -269,7 +269,16 @@ fn new_rejects_sites_of_the_wrong_shape() {
     let mps_leg = |i, axis, leg| mps_error(i, &with_leg(mps_legs(i), axis, leg));
     let mpo_leg = |i, axis, leg| mpo_error(i, &with_leg(mpo_legs(i), axis, leg));
 
+    let (mps, mut mpo, _) = chain();
+    let extra: Leg = (&[(0, 1)], In);
+    *mpo.site_mut(0) = zero_site(&[&mpo_legs(0)[..], &[extra]].concat(), U1Sector(0));
+    let rank_4_left = envs_at(&mps, &mpo, &mps, SITE);
+
     let cases = [
+        (
+            error_at(&rank_4_left, &mps, &mpo, SITE),
+            shape("left.rank", 3, 4),
+        ),
         (mpo_error(1, &mpo_legs(1)[..3]), shape("W[i].rank", 4, 3)),
         (mpo_error(2, &mpo_legs(2)[..3]), shape("W[i+1].rank", 4, 3)),
         (mps_error(1, &mps_legs(1)[..2]), shape("MPS[i].rank", 3, 2)),
