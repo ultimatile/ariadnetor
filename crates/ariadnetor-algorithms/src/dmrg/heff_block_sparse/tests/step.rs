@@ -1,7 +1,3 @@
-//! Step / canonical-form / flux-propagation tests on the
-//! n=2 fixture (boundary envs) and the n=3 fixture (one extended
-//! env via `extend_right_step`).
-
 use crate::dmrg::LocalEigensolverParams;
 use crate::dmrg::heff_block_sparse::dmrg_2site_step_block_sparse;
 use crate::krylov::{LanczosParams, LinearOp};
@@ -22,8 +18,6 @@ fn bsp_heff_step_converges_with_an_extended_right_env() {
     let mpo = make_n3_mpo_f64(1.5);
     let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("envs build");
 
-    // At site 0 of three, `right(2)` is contracted through MPS[2] and
-    // W[2], a path the n=2 fixture cannot reach.
     let right_total_dim = envs.right(2).expect("right").shape()[0];
     assert!(
         right_total_dim > 1,

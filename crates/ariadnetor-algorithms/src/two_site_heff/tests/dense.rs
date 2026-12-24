@@ -1,6 +1,3 @@
-//! Dense operator: the matvec against an explicit sum, and every
-//! constructor check the inputs can fail.
-
 use super::{SITE, assert_rejects_bad_lengths_sites_and_stale_envs, shape};
 use crate::krylov::LinearOp;
 use crate::test_fixtures::dense_fixtures::{product_state_mps, random_c64, random_mps_c64};
@@ -153,8 +150,6 @@ fn new_rejects_bad_lengths_sites_and_stale_environments() {
     );
 }
 
-/// Every rank and extent check that reads an MPS or MPO site. Each case
-/// replaces one site by a tensor of another shape.
 #[test]
 fn new_rejects_sites_of_the_wrong_shape() {
     let (mps, mpo, envs) = chain();
@@ -222,9 +217,8 @@ fn new_rejects_sites_of_the_wrong_shape() {
     }
 }
 
-/// The extent checks that read the environments alone: a bra that is not
-/// the ket, and an empty bond. Their ranks have no case, since
-/// `BraketEnvs` only builds them with rank 3.
+/// The ranks of the environments have no case: `BraketEnvs` only builds
+/// them with rank 3.
 #[test]
 fn new_rejects_environments_of_another_bra() {
     let (mps, mpo, _) = chain();

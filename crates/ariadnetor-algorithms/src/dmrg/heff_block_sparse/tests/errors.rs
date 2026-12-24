@@ -318,11 +318,6 @@ fn bsp_heff_step_asymmetric_length_mismatch() {
     );
 }
 
-// StaleEnv reports `index: site + 2`. For site = 0 the original
-// reports `index = 2`; the `+ → *` mutant reports `index = 0`. The
-// binding on `index: 2` distinguishes them. Setting up a stale
-// `right[2]` requires the n=3 fixture, where advancing to site 2 clears
-// it (interior since `2 < 3`).
 #[test]
 fn bsp_heff_step_stale_right_index_pinpoint() {
     let mps = make_n3_mps_f64();
@@ -345,13 +340,6 @@ fn bsp_heff_step_stale_right_index_pinpoint() {
     );
 }
 
-// Isolate `check_qn_pair`'s sector-list comparison. Build envs from
-// the standard n=2 fixture, then call the step with an alternate MPS
-// whose `mps_alt[0].indices()[0]` declares a different sector list
-// (with the same total dim and the same direction as the original).
-// All earlier checks pass — rank and total-dim equality. The first
-// `check_qn_pair("left.bot_ket vs psi.axis 0 (MPS[i].left_bond)", _)`
-// fails on sector-list mismatch.
 #[test]
 fn bsp_heff_step_qn_mismatch_contracted_axis_sectors() {
     let (_, mpo, envs) = n2_f64_chain();

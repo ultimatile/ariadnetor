@@ -28,9 +28,7 @@ fn from_lanczos_error_preserves_payload_in_lanczos_variant() {
     }
 }
 
-// Each constructor error of the effective Hamiltonian becomes the variant
-// of the same name with every field in place. The numbers within a case
-// differ, so a swap of two fields shows up.
+// The numbers within a case differ, so a swap of two fields shows up.
 #[test]
 fn from_two_site_heff_error_preserves_variant_and_payload() {
     let cases = [

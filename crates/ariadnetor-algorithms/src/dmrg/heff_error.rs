@@ -1,8 +1,4 @@
 //! Shared error type for the 2-site DMRG step entry points.
-//!
-//! Lives in its own module rather than alongside `dmrg_2site_step`
-//! because the same error type is also produced by
-//! `dmrg_2site_step_block_sparse` (BlockSparse path).
 
 use ariadnetor_linalg::LinalgError;
 
@@ -64,10 +60,8 @@ pub enum DmrgHeffError {
     },
     /// One of the inputs to the 2-site step has the wrong rank, or a
     /// bond / physical dimension that is zero or does not match the
-    /// surrounding tensors. Surfaced *before* the matvec runs so
-    /// the operator's `.expect` calls can stay infallible. `field`
-    /// names the constraint that failed (e.g.,
-    /// `"left.bot_ket vs MPS[i].left_bond"`).
+    /// surrounding tensors. `field` names the constraint that failed
+    /// (e.g., `"left.bot_ket vs MPS[i].left_bond"`).
     #[error("shape mismatch at site {site}, {field}: expected {expected}, got {actual}")]
     ShapeMismatch {
         /// Left site of the two-site block being stepped.
@@ -99,17 +93,9 @@ pub enum DmrgHeffError {
     },
     /// The layout `MemoryOrder` of one of the BlockSparse 2-site
     /// step's four contracted operands diverged from the host
-    /// substrate's `preferred_order()`. Surfaced by the constructor of
-    /// the effective Hamiltonian, before any contraction runs, so the
-    /// matvec's `.expect` calls cannot fire on a mixed-order operand
-    /// set. `operand` names which of the four contracted operands
-    /// (`"left_env"`, `"w_i"`, `"w_ip1"`, `"right_env"`) carried a
-    /// non-matching layout order, and `detail` carries a human-readable
-    /// summary of the offending vs expected layout order. The MPS sites
-    /// only supply the legs and flux of the two-site tensor, which is
-    /// built in host order, so their own order is not checked. `detail`
-    /// holds a rendered `MemoryOrder` to keep that layout type off the
-    /// public error surface (it is workspace-internal).
+    /// substrate's `preferred_order()`. `detail` holds a rendered
+    /// `MemoryOrder` to keep that layout type off the public error
+    /// surface (it is workspace-internal).
     #[error("BlockSparse heff operand `{operand}` has layout order mismatch: {detail}")]
     OrderMismatch {
         /// Which of the four contracted operands (`"left_env"`, `"w_i"`,
