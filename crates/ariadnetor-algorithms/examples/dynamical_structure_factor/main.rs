@@ -37,8 +37,8 @@ use std::process::ExitCode;
 
 use ariadnetor_algorithms::dmrg::{DmrgError, DmrgSweepParams, LocalEigensolverParams, dmrg_2site};
 use ariadnetor_algorithms::krylov::LanczosParams;
-use ariadnetor_algorithms::tebd::{TebdError, TebdParams, TimeStep, tebd};
-use ariadnetor_mps::{Mpo, Mps, SpinHalf, TensorChain, TruncSvdParams, apply, braket};
+use ariadnetor_algorithms::tebd::{TebdError, TebdStepper, TimeStep};
+use ariadnetor_mps::{Mpo, Mps, SpinHalf, TensorChain, TruncSvdParams, apply, braket_each_site};
 use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, Host};
 use num_complex::Complex;
 
@@ -198,12 +198,15 @@ enum RunError {
         /// Sweeps run.
         n_sweeps: usize,
     },
-    /// `tebd` failed.
-    #[error("the single-step TEBD call that produces sample {sample} failed")]
+    /// The TEBD evolution could not be set up.
+    #[error("setting up the TEBD evolution failed")]
+    TebdSetup(#[source] TebdError),
+    /// A TEBD step failed.
+    #[error("the TEBD step that produces sample {sample} failed")]
     Tebd {
         /// Sample `k` whose step failed; `k = 1` is the first TEBD step.
         sample: usize,
-        /// The `tebd` error.
+        /// The error of the step.
         #[source]
         source: TebdError,
     },
@@ -383,36 +386,29 @@ fn correlations(params: &Params, e0: f64, psi0: &DenseMps) -> Result<Correlation
         psi0.len()
     );
     let backend = Host::shared();
-    let sz: Vec<DenseMpo> = (0..n).map(|x| sz_mpo(n, x)).collect();
-    let terms = vec![bond_term(params.j); n - 1];
-    let tebd_params = TebdParams {
-        time_step: TimeStep::Real(params.dt),
-        n_steps: 1,
-        trunc: TruncSvdParams {
-            chi_max: params.tebd_chi_max,
-            target_trunc_err: None,
-        },
-    };
+    let sz = SpinHalf.sz::<C64>();
     let measure = |phi: &DenseMps, factor: C64| -> Vec<C64> {
-        sz.iter()
-            .map(|op| factor * braket::<C64, _, _, _>(backend.as_ref(), psi0, op, phi))
+        braket_each_site(backend.as_ref(), psi0, &sz, phi)
+            .into_iter()
+            .map(|v| factor * v)
             .collect()
     };
 
-    let mut phi = apply::<C64, _, _, _>(backend.as_ref(), &sz[params.center()], psi0, None);
+    let sz_c = sz_mpo(n, params.center());
+    let mut phi = apply::<C64, _, _, _>(backend.as_ref(), &sz_c, psi0, None);
     let mut values = vec![measure(&phi, c64(1.0))];
-    // `tebd` renormalizes after every step; the product of the recorded
-    // norms restores the norm the evolution carries, ‖S^z_c ψ₀‖ included.
-    // Each step's truncation error is measured on the state `tebd` was
-    // given, the evolved state divided by the product so far, so scaling it
-    // by that product puts every step's error on the evolved state's scale.
-    let mut norm_product = 1.0;
-    let mut trunc_err_sum = 0.0;
+    let trunc = TruncSvdParams {
+        chi_max: params.tebd_chi_max,
+        target_trunc_err: None,
+    };
+    let terms = vec![bond_term(params.j); n - 1];
+    let mut stepper = TebdStepper::new(&mut phi, &terms, TimeStep::Real(params.dt), trunc)
+        .map_err(RunError::TebdSetup)?;
     for sample in 1..=params.n_steps {
-        let record = &tebd(&mut phi, &terms, &tebd_params)
-            .map_err(|source| RunError::Tebd { sample, source })?[0];
-        trunc_err_sum += norm_product * record.trunc_err_sum;
-        norm_product *= record.norm;
+        stepper
+            .step()
+            .map_err(|source| RunError::Tebd { sample, source })?;
+        let trunc_err_sum = stepper.total_trunc_err();
         if not_within(trunc_err_sum, params.trunc_budget) {
             return Err(RunError::TruncationBudget {
                 sum: trunc_err_sum,
@@ -421,11 +417,14 @@ fn correlations(params: &Params, e0: f64, psi0: &DenseMps) -> Result<Correlation
             });
         }
         let t = sample as f64 * params.dt;
-        values.push(measure(&phi, C64::from_polar(norm_product, e0 * t)));
+        // The stepper keeps the state normalized; the norm product restores
+        // the norm the evolution carries, ‖S^z_c ψ₀‖ included.
+        let factor = C64::from_polar(stepper.norm_product(), e0 * t);
+        values.push(measure(stepper.state(), factor));
     }
     Ok(Correlations {
         values,
-        trunc_err_sum,
+        trunc_err_sum: stepper.total_trunc_err(),
     })
 }
 

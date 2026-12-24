@@ -342,12 +342,12 @@ fn rejects_a_truncated_dmrg_ground_state() {
 fn error_report_lists_the_error_and_its_source() {
     let err = RunError::Tebd {
         sample: 3,
-        source: TebdError::NormBreakdown { step: 0 },
+        source: TebdError::NormBreakdown { step: 2 },
     };
     assert_eq!(
         error_report(&err),
-        "error: the single-step TEBD call that produces sample 3 failed\n  \
-         caused by: state norm is zero or not finite after step 0\n"
+        "error: the TEBD step that produces sample 3 failed\n  \
+         caused by: state norm is zero or not finite after step 2\n"
     );
 }
 
@@ -385,6 +385,24 @@ fn forwards_a_tebd_breakdown() {
                 source: TebdError::NormBreakdown { .. }
             }
         ),
+        "{err:?}"
+    );
+}
+
+/// `Params::new` accepts the smallest positive `δt` when `η` and `K` are
+/// large enough for the window to decay, but its half rounds to zero, which
+/// the stepper rejects before the first step.
+#[test]
+fn forwards_a_tebd_setup_failure() {
+    let params = Params::new(Inputs {
+        dt: 5e-324,
+        eta: 1e308,
+        n_steps: 100_000_000_000_000_000,
+        ..fixture()
+    });
+    let err = correlations(&params, 0.0, &neel_state(params.n_sites)).expect_err("zero half step");
+    assert!(
+        matches!(err, RunError::TebdSetup(TebdError::InvalidParams { .. })),
         "{err:?}"
     );
 }
