@@ -29,7 +29,6 @@ name = "dense_tensor_scalar_ops"
 aligned-vec = { workspace = true }
 ariadnetor-core = { path = "../ariadnetor-core", version = "0.0.8" }
 ariadnetor-native = { path = "../ariadnetor-native", version = "0.0.8" }
-num-complex = { workspace = true }
 num-traits = { workspace = true }
 rand = { workspace = true }
 serde = { workspace = true }
@@ -42,6 +41,7 @@ approx = { workspace = true }
 # non-`cfg(test)` lib build, so they reach `test_fixtures` only via the feature.
 ariadnetor-tensor = { path = ".", features = ["test-fixtures"] }
 criterion = { workspace = true }
+num-complex = { workspace = true }
 rand = { workspace = true }
 
 [features]

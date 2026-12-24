@@ -1,8 +1,7 @@
-//! BlockSparse densify / template helpers shared across BlockSparse Heff
-//! integration test sub-modules: densify a `BlockSparseTensor<T, U1Sector>`
-//! to a CM `DenseTensor<T>`, build per-template-block flat offset tables, and
-//! convert back and forth between flat-template-aware vectors and Dense rank-4
-//! tensors in the global shape.
+//! BlockSparse densify / template helpers: densify a
+//! `BlockSparseTensor<T, U1Sector>` to a CM `DenseTensor<T>`, build
+//! per-template-block flat offset tables, and convert back and forth between
+//! flat-template-aware vectors and Dense rank-4 tensors in the global shape.
 
 use crate::MemoryOrder;
 use crate::{
