@@ -105,10 +105,10 @@ pub enum DmrgHeffError {
     /// (`"left_env"`, `"w_i"`, `"w_ip1"`, `"right_env"`) carried a
     /// non-matching layout order, and `detail` carries a human-readable
     /// summary of the offending vs expected layout order. The MPS sites
-    /// only supply the legs of the two-site tensor, which is built in
-    /// host order, so their own order is not checked. `detail` holds a
-    /// rendered `MemoryOrder` to keep that layout type off the public
-    /// error surface (it is workspace-internal).
+    /// only supply the legs and flux of the two-site tensor, which is
+    /// built in host order, so their own order is not checked. `detail`
+    /// holds a rendered `MemoryOrder` to keep that layout type off the
+    /// public error surface (it is workspace-internal).
     #[error("BlockSparse heff operand `{operand}` has layout order mismatch: {detail}")]
     OrderMismatch {
         /// Which of the four contracted operands (`"left_env"`, `"w_i"`,

@@ -4,8 +4,8 @@
 //! propagation, and error variants — and check the matvec of the
 //! effective Hamiltonian it solves against a Dense reference.
 //!
-//! The chains carry the XY hopping interaction
-//! `H = J (S+_a S-_{a+1} + S-_a S+_{a+1})` and come from
+//! Unless a test builds its own, the chains carry the XY hopping
+//! interaction `H = J (S+_a S-_{a+1} + S-_a S+_{a+1})` and come from
 //! `crate::test_fixtures::fixtures`.
 
 mod errors;

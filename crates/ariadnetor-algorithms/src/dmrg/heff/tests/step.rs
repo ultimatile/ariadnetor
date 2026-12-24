@@ -16,7 +16,7 @@ use crate::dmrg::heff::dmrg_2site_step;
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::{LanczosError, LanczosParams, LinearOp};
 use crate::test_fixtures::dense_fixtures::{
-    NO_TRUNC, product_state_mps, random_mps_unknown_c64, random_mps_unknown_f64,
+    NO_TRUNC, product_state_mps, random_c64, random_mps_unknown_c64, random_mps_unknown_f64,
     smallest_eigenvalue,
 };
 use crate::test_fixtures::envs_at;
@@ -434,13 +434,7 @@ fn heff_matvec_matches_dense_apply_complex() {
 
     // Apply contract pin.
     let mut rng = StdRng::seed_from_u64(0xFADE_D00D);
-    let v_data: Vec<Complex<f64>> = (0..dim)
-        .map(|_| {
-            let re = rng.random_range(-0.5_f64..0.5);
-            let im = rng.random_range(-0.5_f64..0.5);
-            Complex::new(re, im)
-        })
-        .collect();
+    let v_data: Vec<Complex<f64>> = (0..dim).map(|_| random_c64(&mut rng)).collect();
     let v = Host::shared().dense(v_data.clone(), vec![dim]);
     let apply_out = heff.apply(&v);
     let apply_data = apply_out.data_slice();

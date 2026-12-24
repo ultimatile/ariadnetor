@@ -1,7 +1,7 @@
 //! BlockSparse operator: the matvec against the Dense operator of the
 //! densified chain, and every constructor check the inputs can fail.
 
-use super::SITE;
+use super::{SITE, assert_rejects_bad_lengths_sites_and_stale_envs};
 use crate::krylov::LinearOp;
 use crate::test_fixtures::fixtures::densify_chain_f64;
 use crate::test_fixtures::{envs_at, other_order, panic_message};
@@ -17,10 +17,10 @@ use ariadnetor_tensor::test_fixtures::{
 };
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, BlockSparseTensorData,
-    ComputeBackendTensorExt, Direction, Host, Sector, U1Sector,
+    ComputeBackendTensorExt, DenseTensor, Direction, Host, Sector, U1Sector,
 };
+use rand::SeedableRng;
 use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
 
 type Site = BlockSparseTensor<f64, U1Sector>;
 type U1Mps = Mps<BlockSparseStorage<f64>, BlockSparseLayout<U1Sector>>;
@@ -111,13 +111,9 @@ fn matvec_matches_the_dense_operator() {
     let (mps_d, mpo_d, envs_d) = densify_chain_f64(&mps, &mpo, SITE);
     let heff_d = EffectiveHamiltonian2Site::new(&envs_d, &mps_d, &mpo_d, SITE).expect("dense heff");
 
-    let mut rng = StdRng::seed_from_u64(0x77);
-    let flat: Vec<f64> = (0..heff.dim())
-        .map(|_| rng.random_range(-0.5..0.5))
-        .collect();
-    let v = Host::shared().dense(flat.clone(), vec![heff.dim()]);
+    let v = DenseTensor::<f64>::random(vec![heff.dim()], &mut StdRng::seed_from_u64(0x77));
     let template = template_from_mps_pair(mps.site(1), mps.site(2));
-    let psi_d = build_dense_psi_from_flat(&flat, &template);
+    let psi_d = build_dense_psi_from_flat(v.data_slice(), &template);
 
     let psi = heff.two_site_tensor(&v);
     assert_eq!(psi.flux(), &U1Sector::identity());
@@ -149,45 +145,8 @@ fn two_site_tensor_rejects_a_vector_of_another_length() {
 
 #[test]
 fn new_rejects_bad_lengths_sites_and_stale_environments() {
-    let (mps, mpo, envs) = chain();
-    let short_mps = Mps::from_sites(mps.sites()[..3].to_vec());
-    let short_mpo = Mpo::from_sites(mpo.sites()[..2].to_vec());
-    assert_eq!(
-        error_at(&envs, &short_mps, &mpo, SITE),
-        TwoSiteHeffError::LengthMismatch {
-            mps: 3,
-            mpo: 4,
-            envs: 4
-        }
-    );
-    assert_eq!(
-        error_at(&envs, &mps, &short_mpo, SITE),
-        TwoSiteHeffError::LengthMismatch {
-            mps: 4,
-            mpo: 2,
-            envs: 4
-        }
-    );
-    for site in [3, usize::MAX] {
-        assert_eq!(
-            error_at(&envs, &mps, &mpo, site),
-            TwoSiteHeffError::InvalidSite { site, n_sites: 4 }
-        );
-    }
-    assert_eq!(
-        error_at(&envs, &mps, &mpo, 2),
-        TwoSiteHeffError::StaleEnv {
-            side: "left",
-            index: 2
-        }
-    );
-    assert_eq!(
-        error_at(&envs_at(&mps, &mpo, &mps, 3), &mps, &mpo, SITE),
-        TwoSiteHeffError::StaleEnv {
-            side: "right",
-            index: 3
-        }
-    );
+    let (mps, mpo, _) = chain();
+    assert_rejects_bad_lengths_sites_and_stale_envs(&mps, &mpo, error_at);
 }
 
 /// `ShapeMismatch` at `SITE`.

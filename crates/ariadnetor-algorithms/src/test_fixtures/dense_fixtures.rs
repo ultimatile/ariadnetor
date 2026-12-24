@@ -292,12 +292,15 @@ pub fn random_mps_c64(
     bonds: &[usize],
     seed: u64,
 ) -> Mps<DenseStorage<Complex<f64>>, DenseLayout> {
-    random_mps(phys, bonds, seed, |rng| {
-        Complex::new(
-            rng.random_range(-0.5_f64..0.5),
-            rng.random_range(-0.5_f64..0.5),
-        )
-    })
+    random_mps(phys, bonds, seed, random_c64)
+}
+
+/// Complex number with both parts drawn uniformly from `-0.5..0.5`.
+pub fn random_c64(rng: &mut StdRng) -> Complex<f64> {
+    Complex::new(
+        rng.random_range(-0.5_f64..0.5),
+        rng.random_range(-0.5_f64..0.5),
+    )
 }
 
 /// One random complex Hermitian bond term per neighboring pair of `phys`,

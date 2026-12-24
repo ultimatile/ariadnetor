@@ -38,8 +38,8 @@ pub fn other_order(order: MemoryOrder) -> MemoryOrder {
 ///
 /// # Panics
 ///
-/// Panics if the chains do not fit together, or have fewer than `site`
-/// sites.
+/// Panics if the chains are empty, do not fit together, or have fewer
+/// than `site` sites.
 pub fn envs_at<T, St, L>(
     bra: &Mps<St, L>,
     mpo: &Mpo<St, L>,

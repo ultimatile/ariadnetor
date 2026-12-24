@@ -5,12 +5,15 @@
 //!
 //! [`EffectiveHamiltonian2Site`] is the Dense operator and
 //! [`EffectiveHamiltonian2SiteBlockSparse`] the BlockSparse / U(1) one.
-//! Their constructors check everything `apply` relies on, so an
-//! operator that exists can be applied. The one requirement they cannot
-//! check is that the environments belong to the chain: `left(i)` must be
-//! the contraction of the current sites `0..i` and `right(i + 2)` that
-//! of the current sites `i + 2..n`, with the given MPS as both bra and
-//! ket.
+//! Their constructors check that the operands' shapes and sectors fit
+//! together, so an operator that exists can be applied. They look at no
+//! tensor values, which leaves two requirements to the caller:
+//!
+//! - The environments belong to the chain: `left(i)` is the contraction
+//!   of the current sites `0..i` and `right(i + 2)` that of the current
+//!   sites `i + 2..n`, with the given MPS as both bra and ket.
+//! - The MPO is Hermitian, which makes `H_eff` Hermitian as `LinearOp`
+//!   requires.
 //!
 //! Axis convention (consistent with [`BraketEnvs`] and the
 //! `ariadnetor_mps::inner` braket family):

@@ -1,17 +1,17 @@
 //! Dense operator: the matvec against an explicit sum, and every
 //! constructor check the inputs can fail.
 
-use super::SITE;
+use super::{SITE, assert_rejects_bad_lengths_sites_and_stale_envs};
 use crate::krylov::LinearOp;
-use crate::test_fixtures::dense_fixtures::{product_state_mps, random_mps_c64};
+use crate::test_fixtures::dense_fixtures::{product_state_mps, random_c64, random_mps_c64};
 use crate::test_fixtures::{envs_at, panic_message};
 use crate::two_site_heff::{EffectiveHamiltonian2Site, TwoSiteHeffError};
 use approx::assert_abs_diff_eq;
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain};
 use ariadnetor_tensor::{ComputeBackendTensorExt, DenseLayout, DenseStorage, DenseTensor, Host};
 use num_complex::Complex;
+use rand::SeedableRng;
 use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
 
 type C64 = Complex<f64>;
 type DenseMps = Mps<DenseStorage<C64>, DenseLayout>;
@@ -25,14 +25,7 @@ const BONDS: [usize; 5] = [1, 2, 3, 5, 1];
 const W_BONDS: [usize; 5] = [1, 2, 3, 4, 1];
 
 fn random_data(len: usize, rng: &mut StdRng) -> Vec<C64> {
-    (0..len)
-        .map(|_| {
-            Complex::new(
-                rng.random_range(-0.5_f64..0.5),
-                rng.random_range(-0.5_f64..0.5),
-            )
-        })
-        .collect()
+    (0..len).map(|_| random_c64(rng)).collect()
 }
 
 fn random_mpo() -> DenseMpo {
@@ -148,65 +141,18 @@ fn matvec_matches_the_explicit_sum() {
 }
 
 #[test]
-fn new_rejects_chains_of_different_lengths() {
-    let (mps, mpo, envs) = chain();
-    let short_mps = Mps::from_sites(mps.sites()[..3].to_vec());
-    let short_mpo = Mpo::from_sites(mpo.sites()[..2].to_vec());
-    assert_eq!(
-        error_at(&envs, &short_mps, &mpo, SITE),
-        TwoSiteHeffError::LengthMismatch {
-            mps: 3,
-            mpo: 4,
-            envs: 4
-        }
-    );
-    assert_eq!(
-        error_at(&envs, &mps, &short_mpo, SITE),
-        TwoSiteHeffError::LengthMismatch {
-            mps: 4,
-            mpo: 2,
-            envs: 4
-        }
-    );
-}
-
-#[test]
-fn new_rejects_sites_without_a_right_neighbor() {
-    let (mps, mpo, envs) = chain();
-    for site in [3, usize::MAX] {
-        assert_eq!(
-            error_at(&envs, &mps, &mpo, site),
-            TwoSiteHeffError::InvalidSite { site, n_sites: 4 }
-        );
-    }
+fn new_rejects_bad_lengths_sites_and_stale_environments() {
+    let (mps, mpo, _) = chain();
+    assert_rejects_bad_lengths_sites_and_stale_envs(&mps, &mpo, error_at);
 
     let (mps, mpo) = (product_state_mps(1, 2), Mpo::identity(&[2]));
-    let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
+    let envs = envs_at(&mps, &mpo, &mps, 0);
     assert_eq!(
         EffectiveHamiltonian2Site::new(&envs, &mps, &mpo, 0).err(),
         Some(TwoSiteHeffError::InvalidSite {
             site: 0,
             n_sites: 1
         })
-    );
-}
-
-#[test]
-fn new_rejects_stale_environments() {
-    let (mps, mpo, envs) = chain();
-    assert_eq!(
-        error_at(&envs, &mps, &mpo, 2),
-        TwoSiteHeffError::StaleEnv {
-            side: "left",
-            index: 2
-        }
-    );
-    assert_eq!(
-        error_at(&envs_at(&mps, &mpo, &mps, 3), &mps, &mpo, SITE),
-        TwoSiteHeffError::StaleEnv {
-            side: "right",
-            index: 3
-        }
     );
 }
 
