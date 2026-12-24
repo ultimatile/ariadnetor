@@ -5,14 +5,20 @@
 
 mod common;
 
+use std::thread;
+
 use ariadnetor_core::backend::ExecPolicy;
 use common::run_faer_ops;
 
+/// `Parallel(0)` is not among the policies: it takes the width of the global
+/// pool, and reading the width starts the pool.
 #[test]
 fn serial_and_unsplit_faer_ops_leave_the_global_rayon_pool_unstarted() {
-    run_faer_ops(192, ExecPolicy::Sequential);
-    run_faer_ops(192, ExecPolicy::Parallel(1));
-    run_faer_ops(8, ExecPolicy::Parallel(2));
+    thread::scope(|s| {
+        s.spawn(|| run_faer_ops(256, ExecPolicy::Sequential));
+        s.spawn(|| run_faer_ops(256, ExecPolicy::Parallel(1)));
+        s.spawn(|| run_faer_ops(8, ExecPolicy::Parallel(2)));
+    });
     rayon::ThreadPoolBuilder::new()
         .num_threads(1)
         .build_global()

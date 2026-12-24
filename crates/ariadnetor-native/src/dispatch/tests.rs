@@ -119,7 +119,7 @@ fn an_error_of_a_job_reaches_the_caller() {
 }
 
 #[test]
-fn the_minimum_size_is_the_smallest_threshold_of_a_faer_op() {
+fn the_minimum_size_is_the_smallest_threshold_of_an_op_that_is_handed_over() {
     let tables = [ThresholdTable::laptop(), ThresholdTable::workstation()];
     let smallest = tables.map(|table| {
         let ThresholdTable {
@@ -128,11 +128,11 @@ fn the_minimum_size_is_the_smallest_threshold_of_a_faer_op() {
             lq,
             eigh,
             eig,
-            gemm,
             solve,
+            gemm: _,
             transpose: _,
         } = table;
-        [svd, qr, lq, eigh, eig, gemm, solve].into_iter().min()
+        [svd, qr, lq, eigh, eig, solve].into_iter().min()
     });
     assert_eq!(smallest.into_iter().min(), Some(Some(MIN_JOB_SIZE)));
 }
@@ -167,27 +167,10 @@ fn place_of_op(op: OpDesc<'_, f64>) -> Place {
 
 const ORDER: MemoryOrder = MemoryOrder::ColumnMajor;
 
-/// A GEMM with inner extent `k`, and the decompositions of an `m` by `n` matrix.
-/// The slices are empty, since `Recorder` does not read them.
-fn rectangular_ops((m, n): (usize, usize), k: usize) -> [(&'static str, OpDesc<'static, f64>); 4] {
+/// The decompositions of an `m` by `n` matrix. The slices are empty, since
+/// `Recorder` does not read them.
+fn rectangular_ops(m: usize, n: usize) -> [(&'static str, OpDesc<'static, f64>); 3] {
     [
-        (
-            "gemm",
-            OpDesc::Gemm(GemmDescriptor {
-                m: 96,
-                n: 192,
-                k,
-                alpha: 1.0,
-                a: &[],
-                b: &[],
-                beta: 0.0,
-                c: &mut [],
-                trans_a: false,
-                trans_b: false,
-                order: ORDER,
-                policy: POLICY,
-            }),
-        ),
         (
             "svd",
             OpDesc::Svd(SvdDescriptor {
@@ -228,7 +211,7 @@ fn rectangular_ops((m, n): (usize, usize), k: usize) -> [(&'static str, OpDesc<'
     ]
 }
 
-/// The other faer ops, all on an `n` by `n` matrix, the solve with `nrhs`
+/// The other ops that are handed over, all on an `n` by `n` matrix, the solve with `nrhs`
 /// right-hand sides.
 fn square_ops(n: usize, nrhs: usize) -> [(&'static str, OpDesc<'static, f64>); 4] {
     [
@@ -281,12 +264,12 @@ fn square_ops(n: usize, nrhs: usize) -> [(&'static str, OpDesc<'static, f64>); 4
     ]
 }
 
-/// `96 * 192 * 384` and `96 * 768 * 96` are both `192^3`. The extents next to 384
-/// and 768 do not depend on how the cube root of an exact cube is rounded.
+/// `128 * 1024 * 128` is `256^3`. The extents next to 1024 do not depend on how
+/// the cube root of an exact cube is rounded.
 #[test]
-fn every_faer_op_of_the_minimum_size_is_handed_over() {
-    let wide = rectangular_ops((96, 769), 385);
-    let tall = rectangular_ops((769, 96), 385);
+fn every_decomposition_or_solve_of_the_minimum_size_is_handed_over() {
+    let wide = rectangular_ops(128, 1025);
+    let tall = rectangular_ops(1025, 128);
     let square = square_ops(MIN_JOB_SIZE, 1);
     for (name, op) in wide.into_iter().chain(tall).chain(square) {
         assert!(place_of_op(op).on_worker, "{name}");
@@ -294,13 +277,32 @@ fn every_faer_op_of_the_minimum_size_is_handed_over() {
 }
 
 #[test]
-fn every_faer_op_below_the_minimum_size_stays_on_the_calling_thread() {
-    let wide = rectangular_ops((96, 767), 383);
-    let tall = rectangular_ops((767, 96), 383);
+fn every_decomposition_or_solve_below_the_minimum_size_stays_on_the_calling_thread() {
+    let wide = rectangular_ops(128, 1023);
+    let tall = rectangular_ops(1023, 128);
     let square = square_ops(MIN_JOB_SIZE - 1, 10_000);
     for (name, op) in wide.into_iter().chain(tall).chain(square) {
         assert_eq!(place_of_op(op), here(), "{name}");
     }
+}
+
+#[test]
+fn a_gemm_stays_on_the_calling_thread() {
+    let op = OpDesc::Gemm(GemmDescriptor {
+        m: 4096,
+        n: 4096,
+        k: 4096,
+        alpha: 1.0,
+        a: &[],
+        b: &[],
+        beta: 0.0,
+        c: &mut [],
+        trans_a: false,
+        trans_b: false,
+        order: ORDER,
+        policy: POLICY,
+    });
+    assert_eq!(place_of_op(op), here());
 }
 
 #[test]
@@ -321,10 +323,10 @@ fn a_transpose_stays_on_the_calling_thread() {
 /// the shared turn if the op was handed over, and leaves it alone otherwise.
 #[test]
 fn an_op_of_the_backend_is_handed_over_under_the_shared_turn() {
-    let [(_, OpDesc::Gemm(desc)), ..] = rectangular_ops((96, 769), 385) else {
-        unreachable!("the first op is the GEMM")
+    let [(_, OpDesc::Svd(desc)), ..] = rectangular_ops(1025, 128) else {
+        unreachable!("the first op is the SVD")
     };
-    let op = || NativeBackend::new().gemm(desc);
+    let op = || NativeBackend::new().svd(desc);
     catch_unwind(AssertUnwindSafe(op)).unwrap_err();
     assert!(JOB_TURN.is_poisoned());
     JOB_TURN.clear_poison();

@@ -16,15 +16,15 @@ use crate::{eig, eigh, gemm, lq, qr, solve, svd, transpose, tridiag_eigh};
 
 /// The smallest size [`run_or_hand_over`] hands over.
 ///
-/// This is the smallest built-in threshold of a faer op in
-/// [`ThresholdTable`](crate::ThresholdTable), so the automatic policy runs no
-/// smaller op in parallel with those tables. Of the smaller ops that a caller
-/// runs in parallel itself, faer splits some and not others. Handing over one
-/// that it does not split takes time and gains nothing, so all of them stay on
-/// the calling thread. faer may also leave a larger op with one very long extent
-/// unsplit. Such an op is handed over all the same, since faer does not tell in
-/// advance what it will split.
-const MIN_JOB_SIZE: usize = 192;
+/// This is the smallest threshold that the built-in tables of
+/// [`ThresholdTable`](crate::ThresholdTable) give a decomposition or a solve, so
+/// with them the automatic policy runs no smaller one in parallel. Of the
+/// smaller ones that a caller runs in parallel itself, faer splits some and not
+/// others. Handing over one that it does not split takes time and gains
+/// nothing, so all of them stay on the calling thread. faer may also leave a
+/// larger op with one very long extent unsplit. Such an op is handed over all
+/// the same, since faer does not tell in advance what it will split.
+const MIN_JOB_SIZE: usize = 256;
 
 /// Held by a caller off the Rayon workers while its op runs as one job.
 static JOB_TURN: Mutex<()> = Mutex::new(());
@@ -46,16 +46,20 @@ pub(crate) fn dispatch<T: Scalar>(op: OpDesc<'_, T>) -> Result<(), BackendError>
     run_op(&NativeKernels, &JOB_TURN, op)
 }
 
-/// Run `op` with the kernel for its scalar type, a faer op through
-/// [`run_or_hand_over`]. The size of a faer op is the key its `par_for_*` method
-/// compares with the threshold, and `n` for the tridiagonal one.
+/// Run `op` with the kernel for its scalar type, a decomposition or a solve
+/// through [`run_or_hand_over`]. Its size is the key its `par_for_*` method
+/// compares with the threshold, and `n` for the tridiagonal EIGH.
+///
+/// A GEMM enters the pool far less often than those, so handing it over gains
+/// little. It can also cost memory: on x86-64 with AVX2, faer keeps a packing
+/// buffer of twice the size of the L3 cache for each thread that calls its GEMM,
+/// and every worker that took such a job would get one.
 fn run_op<K: ScalarKernels + Sync, T: Scalar>(
     kernels: &K,
     turn: &Mutex<()>,
     op: OpDesc<'_, T>,
 ) -> Result<(), BackendError> {
     let (policy, size) = match &op {
-        OpDesc::Gemm(d) => (d.policy, gemm_size(d.m, d.n, d.k)),
         OpDesc::Svd(d) => (d.policy, decomposition_size(d.m, d.n)),
         OpDesc::Qr(d) => (d.policy, decomposition_size(d.m, d.n)),
         OpDesc::Lq(d) => (d.policy, decomposition_size(d.m, d.n)),
@@ -63,7 +67,7 @@ fn run_op<K: ScalarKernels + Sync, T: Scalar>(
         OpDesc::TridiagEigh(d) => (d.policy, d.n),
         OpDesc::Eig(d) => (d.policy, d.n),
         OpDesc::Solve(d) => (d.policy, d.n),
-        OpDesc::Transpose(_) => return T::dispatch_op(kernels, op),
+        OpDesc::Gemm(_) | OpDesc::Transpose(_) => return T::dispatch_op(kernels, op),
     };
     run_or_hand_over(turn, policy, size, || T::dispatch_op(kernels, op))
 }

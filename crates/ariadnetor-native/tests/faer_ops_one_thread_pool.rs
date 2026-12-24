@@ -31,7 +31,7 @@ fn faer_ops_finish_while_the_only_worker_waits_for_them() {
 
     let (done, on_done) = mpsc::channel();
     thread::spawn(move || {
-        run_faer_ops(192, ExecPolicy::Parallel(0));
+        run_faer_ops(256, ExecPolicy::Parallel(0));
         done.send(()).unwrap();
     });
     on_done

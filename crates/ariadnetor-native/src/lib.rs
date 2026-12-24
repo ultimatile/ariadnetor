@@ -70,8 +70,8 @@ pub(crate) fn to_faer_par(policy: ExecPolicy) -> faer::Par {
 /// # Threads of the faer ops
 ///
 /// A faer op starts on the thread that calls it, with one exception: a parallel
-/// op called off the Rayon workers may run as a whole on a worker of the global
-/// Rayon pool while the calling thread waits. It then uses the stack of that
+/// decomposition or solve called off the Rayon workers may run as a whole on a
+/// worker of the global Rayon pool while the calling thread waits. It then uses the stack of that
 /// worker, whose size `rayon::ThreadPoolBuilder::stack_size` sets.
 ///
 /// While a parallel op runs, no job on the Rayon pool it uses may wait for the
