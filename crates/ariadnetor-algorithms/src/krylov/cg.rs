@@ -59,10 +59,12 @@ pub struct CgResult<T: Scalar> {
     pub relative_residual: T::Real,
     /// `true` if [`Self::relative_residual`] is at most [`CgParams::tol`].
     ///
-    /// It can be `false` with iterations to spare, because the iteration
-    /// stops on the recursively updated residual, which rounding can take
-    /// below the true one. Another call with [`Self::solution`] as the
-    /// starting guess continues from the true residual.
+    /// It can be `false` with iterations to spare, for two reasons. The
+    /// iteration stops on the recursively updated residual, which rounding
+    /// can take below the true one; another call with [`Self::solution`] as
+    /// the starting guess then continues from the true residual. And the
+    /// iteration stops at `T::Real::epsilon()` even if the tolerance is
+    /// smaller; another call does not help there.
     pub converged: bool,
 }
 
@@ -160,8 +162,8 @@ pub enum CgError {
 ///   step lengths are not. Vectors with norms near `sqrt(T::Real::MAX)` can
 ///   overflow them, and vectors with norms near
 ///   `sqrt(T::Real::MIN_POSITIVE)` can underflow them. The residual is one of
-///   these vectors: it has to shrink to about `params.tol` times the norm of
-///   `rhs`, so a small `rhs` can underflow them before the solve converges.
+///   these vectors: it shrinks to a small fraction of the norm of `rhs`, so a
+///   small `rhs` can underflow them before the solve converges.
 ///   A curvature that underflows to zero is reported as
 ///   [`CgError::NotPositiveDefinite`]. Scaling `rhs` and `initial` by one
 ///   factor scales the solution by the same factor, which a caller can use to
