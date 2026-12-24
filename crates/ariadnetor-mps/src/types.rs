@@ -221,7 +221,7 @@ pub enum ApplyMethod {
         forward_cap: Option<std::num::NonZeroUsize>,
     },
     /// Stoudenmire-White single-pass zip-up algorithm: right-canonicalize
-    /// the MPO and the MPS, then a forward sweep where each site's SVD bond is
+    /// the MPS and, when truncating, the MPO, then a forward sweep where each site's SVD bond is
     /// truncated directly to `chi_max`, with no separate backward
     /// truncation pass. Consumes `params.svd` (`chi_max`,
     /// `target_trunc_err`); `params = None` keeps full SVD rank at every
@@ -234,11 +234,13 @@ pub enum ApplyMethod {
     ///
     /// `target_trunc_err` limits what the SVD at each site may discard, not the
     /// error of the result. What an
-    /// [`Absolute`](crate::TruncErrTarget::Absolute) target discards depends on
-    /// how the caller spread the MPO's norm over its sites, because that sets the
-    /// scale of the matrix truncated at each site; `chi_max` and a
-    /// [`Relative`](crate::TruncErrTarget::Relative) target give the same result
-    /// for every such choice that leaves each site a finite norm, up to roundoff.
+    /// [`Absolute`](crate::TruncErrTarget::Absolute) target discards also depends
+    /// on how the caller spread the MPO's norm over its sites, because that sets
+    /// the scale of the matrix truncated at each site.
+    ///
+    /// Right-canonicalizing the MPO can lose terms that are smaller than the
+    /// largest ones on the same site by more than the scalar's precision. An MPO
+    /// with a site whose norm is not finite is swept as given.
     ZipUp,
     /// Density-matrix compression: materialize the untruncated product
     /// `φ = Wψ`, accumulate the `⟨φ|φ⟩` right environment, then a single

@@ -199,9 +199,9 @@ fn finish_dense<T, B>(
 /// Apply a Dense MPO to a Dense MPS via the Stoudenmire-White zip-up
 /// algorithm.
 ///
-/// Right-canonicalizes copies of `op` (as an MPS whose physical index is the
-/// pair of physical legs, with its norm left spread over the sites) and `psi`,
-/// then runs a single left-to-right sweep. For each non-final site `j`,
+/// Right-canonicalizes a copy of `psi` and, when truncating, a copy of `op` (as an
+/// MPS whose physical index is the pair of physical legs, with its norm left
+/// spread over the sites), then runs a single left-to-right sweep. For each non-final site `j`,
 /// contracts the MPO tensor with the MPS tensor over the physical index, fuses
 /// the boundary bonds, absorbs the carry from site `j-1`, and emits the left
 /// factor via a truncated SVD capped directly at `chi_max` (from `params.svd`).
@@ -210,7 +210,8 @@ fn finish_dense<T, B>(
 /// right-canonical chains is not right-canonical in general. There is no
 /// separate backward pass.
 ///
-/// `op` is swept as given when the norm of one of its sites is not finite.
+/// `op` is swept as given without truncation, and also when the norm of one of
+/// its sites is not finite.
 ///
 /// `params = None` (or both `chi_max` and `target_trunc_err` set to `None`)
 /// keeps the full SVD rank at every bond, making the sweep lossless: the
@@ -239,13 +240,17 @@ where
 
     let mut psi_rc = psi.clone();
     super::canonicalize::canonicalize_dense(backend, &mut psi_rc, 0);
-    let mut op_rc = op.clone();
-    super::canonicalize::right_canonicalize_scaled_dense(backend, &mut op_rc);
 
     let svd_params = TruncSvdParams {
         chi_max: params.and_then(|p| p.svd.chi_max),
         target_trunc_err: params.and_then(|p| p.svd.target_trunc_err),
     };
+    let mut op_rc = op.clone();
+    // Without truncation the gauge of the MPO cannot improve the result, and
+    // changing it would only add rounding error.
+    if svd_params.chi_max.is_some() || svd_params.target_trunc_err.is_some() {
+        super::canonicalize::right_canonicalize_scaled_dense(backend, &mut op_rc);
+    }
 
     let mut tensors: Vec<DenseTensor<T>> = Vec::with_capacity(n);
     let mut carry: Option<DenseTensor<T>> = None;
@@ -424,13 +429,17 @@ where
 
     let mut psi_rc = psi.clone();
     super::canonicalize::canonicalize_bsp(backend, &mut psi_rc, 0);
-    let mut op_rc = op.clone();
-    super::canonicalize::right_canonicalize_scaled_bsp(backend, &mut op_rc);
 
     let svd_params = TruncSvdParams {
         chi_max: params.and_then(|p| p.svd.chi_max),
         target_trunc_err: params.and_then(|p| p.svd.target_trunc_err),
     };
+    let mut op_rc = op.clone();
+    // Without truncation the gauge of the MPO cannot improve the result, and
+    // changing it would only add rounding error.
+    if svd_params.chi_max.is_some() || svd_params.target_trunc_err.is_some() {
+        super::canonicalize::right_canonicalize_scaled_bsp(backend, &mut op_rc);
+    }
 
     let mut tensors: Vec<BlockSparseTensor<T, S>> = Vec::with_capacity(n);
     let mut carry: Option<BlockSparseTensor<T, S>> = None;

@@ -16,9 +16,10 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use super::helpers::{
-    apply_ok, bsp_mps_contract_full, cap, cm_dense_tensor, make_2site_entangled_u1_mps,
-    make_identity_mpo, make_identity_u1_mpo, make_total_n_dense_mpo, make_total_n_u1_mpo,
-    mps_to_dense, random_mps, random_tensor, relative_frobenius, target_only, with_site_scaled,
+    apply_ok, bsp_mps_contract_full, cap, cm_dense_tensor, dense_basis_site,
+    make_2site_entangled_u1_mps, make_identity_mpo, make_identity_u1_mpo, make_total_n_dense_mpo,
+    make_total_n_u1_mpo, mps_to_dense, random_mps, random_tensor, relative_frobenius, target_only,
+    with_site_scaled,
 };
 
 type U1Storage = BlockSparseStorage<f64>;
@@ -272,8 +273,15 @@ fn check_overflowing_site_norm<St, L>(
 {
     let backend = NativeBackend::new();
     let exact = to_dense(&apply_ok(&backend, op, psi, None, ApplyMethod::default()));
-    let phi = apply_with_method(&backend, huge_op, small_psi, None, ApplyMethod::ZipUp)
-        .expect("zip-up returns no error");
+    let params = TruncateParams::from(cap(4));
+    let phi = apply_with_method(
+        &backend,
+        huge_op,
+        small_psi,
+        Some(&params),
+        ApplyMethod::ZipUp,
+    )
+    .expect("zip-up returns no error");
     let state = to_dense(&phi).scaled(1.0 / (HUGE * shrink));
     let distance = relative_frobenius(&state, &exact);
     assert!(distance < 1e-12, "{distance}");
@@ -306,13 +314,61 @@ fn an_mpo_whose_site_norm_overflows_is_applied_block_sparse() {
     }
 }
 
+/// Checks an untruncated zip-up of an `op` that maps `psi` to itself.
+fn check_keeps_state<St, L>(
+    op: &Mpo<St, L>,
+    psi: &Mps<St, L>,
+    to_dense: fn(&Mps<St, L>) -> DenseTensor<f64>,
+) where
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+    Mps<St, L>: MpsOps<f64, Storage = St, Layout = L>,
+    NativeBackend: OpsFor<St>,
+{
+    let phi = apply_with_method(&NativeBackend::new(), op, psi, None, ApplyMethod::ZipUp)
+        .expect("zip-up returns no error");
+    let distance = relative_frobenius(&to_dense(&phi), &to_dense(psi));
+    assert!(distance < 1e-12, "{distance}");
+}
+
+/// Diagonal entries of the last MPO site. Dividing them by their norm makes the
+/// second one zero.
+const FAR_APART: [f64; 2] = [1e250, 1e-100];
+
+#[test]
+fn untruncated_zip_up_keeps_mpo_entries_far_apart_in_size() {
+    let mut op = make_identity_mpo(2, 2);
+    op.site_mut(0).scale(1.0 / FAR_APART[1]);
+    for (p, value) in FAR_APART.into_iter().enumerate() {
+        op.site_mut(1).set([0, p, p, 0], value);
+    }
+    let psi = Mps::from_sites(vec![dense_basis_site(0), dense_basis_site(1)]);
+    check_keeps_state(&op, &psi, mps_to_dense);
+}
+
+#[test]
+fn untruncated_zip_up_keeps_mpo_entries_far_apart_in_size_block_sparse() {
+    let mut op = make_identity_u1_mpo(2);
+    op.site_mut(0).scale(1.0 / FAR_APART[1]);
+    for (p, value) in FAR_APART.into_iter().enumerate() {
+        let block = op.site_mut(1).block_data_mut(&BlockCoord(vec![0, p, p, 0]));
+        block.expect("a diagonal block")[0] = value;
+    }
+    // Drop the |10⟩ term, on which the MPO overflows.
+    let mut psi = make_2site_entangled_u1_mps();
+    let block = psi.site_mut(0).block_data_mut(&BlockCoord(vec![0, 1, 1]));
+    block.expect("the charge-1 block")[0] = 0.0;
+    check_keeps_state(&op, &psi, u1_mps_to_dense);
+}
+
 #[test]
 fn a_charged_mpo_site_keeps_the_product() {
     let backend = NativeBackend::new();
     let (mut op, psi) = random_u1_problem();
     let legs = op.site(2).indices().to_vec();
     *op.site_mut(2) = BlockSparseTensor::random(legs, U1Sector(1), &mut StdRng::seed_from_u64(4));
-    let zip_up = apply_ok(&backend, &op, &psi, None, ApplyMethod::ZipUp);
+    let params = TruncateParams::from(cap(64));
+    let zip_up = apply_ok(&backend, &op, &psi, Some(&params), ApplyMethod::ZipUp);
     let exact = apply_ok(&backend, &op, &psi, None, ApplyMethod::default());
     let distance = relative_frobenius(&u1_mps_to_dense(&zip_up), &u1_mps_to_dense(&exact));
     assert!(distance < 1e-12, "{distance}");
