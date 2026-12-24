@@ -11,8 +11,8 @@ use std::cell::Cell;
 
 use ariadnetor_algorithms::krylov::{CgError, CgParams, CgResult, conjugate_gradient};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
-    diag_matrix, distance, matmul, matvec, random_hermitian_complex_f64, random_hermitian_f64,
-    smallest_eigenvalue,
+    counted, diag_matrix, distance, matmul, matvec, random_hermitian_complex_f64,
+    random_hermitian_f64, smallest_eigenvalue,
 };
 use ariadnetor_algorithms::test_fixtures::{PanicCase, other_order, panic_message};
 use ariadnetor_core::{MemoryOrder, Scalar};
@@ -312,6 +312,8 @@ fn cg_tolerance_is_relative_to_the_rhs_norm() {
     );
     assert_eq!(plain.iters, scaled.iters);
     assert!((plain.relative_residual - scaled.relative_residual).abs() <= 1e-14);
+    let expected = plain.solution.scaled(2f64.powi(27));
+    assert_eq!(scaled.solution.data_slice(), expected.data_slice());
 }
 
 #[test]
@@ -380,13 +382,10 @@ fn cg_decides_convergence_from_the_true_residual() {
 
 #[test]
 fn cg_reports_an_exhausted_iteration_budget_as_not_converged() {
-    let (diag, b) = one_to_ten();
+    let (diag, b) = one_to_ten::<f64>();
     let a = diag_matrix(&diag);
     let applications = Cell::new(0usize);
-    let op = |v: &DenseTensor<f64>| {
-        applications.set(applications.get() + 1);
-        matvec(&a, v)
-    };
+    let op = counted(&applications, |v| matvec(&a, v));
 
     // Two iterations plus the true residual of the solution, and that of the
     // starting guess when there is one.
@@ -571,14 +570,13 @@ fn cg_rejects_a_residual_that_turns_non_finite_after_the_last_iteration() {
     // The identity solves b in one step; only the application that forms the
     // true residual of the solution emits NaN.
     let applications = Cell::new(0usize);
-    let op = |v: &DenseTensor<f64>| {
-        applications.set(applications.get() + 1);
+    let op = counted(&applications, |v: &DenseTensor<f64>| {
         if applications.get() == 1 {
             v.clone()
         } else {
             vector(vec![f64::NAN; v.len()])
         }
-    };
+    });
 
     let err = solve_err(&op, &[1.0, 2.0], None);
 
@@ -591,10 +589,7 @@ fn cg_rejects_a_residual_that_turns_non_finite_after_the_last_iteration() {
 #[test]
 fn cg_rejects_an_rhs_of_non_finite_norm() {
     let applications = Cell::new(0usize);
-    let identity = |v: &DenseTensor<f64>| {
-        applications.set(applications.get() + 1);
-        v.clone()
-    };
+    let identity = counted(&applications, |v: &DenseTensor<f64>| v.clone());
     // The entries of the last case are finite, and only their norm overflows.
     // Started from the exact solution, it would otherwise pass as converged:
     // a zero residual over an infinite norm is zero.

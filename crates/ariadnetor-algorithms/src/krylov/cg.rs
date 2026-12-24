@@ -69,9 +69,9 @@ pub struct CgResult<T: Scalar> {
 /// Errors from [`conjugate_gradient`]: the failures it finds in the values
 /// it is given or computes.
 ///
-/// A broken caller contract panics instead, and a tolerance that is not
-/// reached is no error: it is reported as [`CgResult::converged`] being
-/// `false`. Values are carried as `f64` so the type stays non-generic.
+/// A broken caller contract panics instead, and a finite solution that misses
+/// the tolerance is returned with [`CgResult::converged`] set to `false`.
+/// Values are carried as `f64` so the type stays non-generic.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum CgError {
@@ -159,8 +159,13 @@ pub enum CgError {
 /// - Norms are accumulated scale-safely, but the inner products behind the
 ///   step lengths are not. Vectors with norms near `sqrt(T::Real::MAX)` can
 ///   overflow them, and vectors with norms near
-///   `sqrt(T::Real::MIN_POSITIVE)` can underflow them. A curvature that
-///   underflows to zero is reported as [`CgError::NotPositiveDefinite`].
+///   `sqrt(T::Real::MIN_POSITIVE)` can underflow them. The residual is one of
+///   these vectors: it has to shrink to about `params.tol` times the norm of
+///   `rhs`, so a small `rhs` can underflow them before the solve converges.
+///   A curvature that underflows to zero is reported as
+///   [`CgError::NotPositiveDefinite`]. Scaling `rhs` and `initial` by one
+///   factor scales the solution by the same factor, which a caller can use to
+///   stay clear of both limits.
 pub fn conjugate_gradient<T, Op>(
     op: &Op,
     rhs: &DenseTensor<T>,
