@@ -74,9 +74,10 @@ pub(crate) fn to_faer_par(policy: ExecPolicy) -> faer::Par {
 /// Rayon pool while the calling thread waits. It then uses the stack of that
 /// worker, whose size `rayon::ThreadPoolBuilder::stack_size` sets.
 ///
-/// No job on the pool an op splits over may wait for the thread that called the
-/// op. A worker that waits for a part of the op can pick such a job up, and then
-/// neither of them finishes.
+/// While a parallel op runs, no job on the Rayon pool it uses may wait for the
+/// thread that called it. The op may need a worker while all of them run such
+/// jobs, and a worker that waits for a part of the op can pick such a job up.
+/// Neither the op nor the job then finishes.
 ///
 /// # Transpose pool
 ///

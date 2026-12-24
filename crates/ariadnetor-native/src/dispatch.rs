@@ -17,16 +17,15 @@ use crate::{eig, eigh, gemm, lq, qr, solve, svd, transpose, tridiag_eigh};
 /// The smallest size [`run_or_hand_over`] hands over.
 ///
 /// Handing an op over costs tens of microseconds, which the op can win back only
-/// if faer splits it. This size keeps small ops, many of which faer does not
-/// split, on the calling thread. No built-in threshold of a faer op in
-/// [`ThresholdTable`](crate::ThresholdTable) is below it.
-const MIN_JOB_SIZE: usize = 128;
+/// if faer splits it, and faer does not split small ops. This is the smallest
+/// built-in threshold of a faer op in [`ThresholdTable`](crate::ThresholdTable).
+const MIN_JOB_SIZE: usize = 192;
 
 /// Held by a caller off the Rayon workers while its op runs as one job.
 static JOB_TURN: Mutex<()> = Mutex::new(());
 
-/// The size of a GEMM with an `m` by `n` result and inner extent `k`: the edge of
-/// the cube with the volume `m * n * k`, rounded down.
+/// The size of a GEMM with an `m` by `n` result and inner extent `k`: the cube
+/// root of `m * n * k`, computed in floating point and truncated.
 pub(crate) fn gemm_size(m: usize, n: usize, k: usize) -> usize {
     (m as f64 * n as f64 * k as f64).cbrt() as usize
 }

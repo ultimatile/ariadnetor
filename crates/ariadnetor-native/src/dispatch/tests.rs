@@ -116,8 +116,9 @@ fn an_error_of_a_job_reaches_the_caller() {
 }
 
 #[test]
-fn every_threshold_of_a_faer_op_is_at_least_the_minimum_size() {
-    for table in [ThresholdTable::laptop(), ThresholdTable::workstation()] {
+fn the_minimum_size_is_the_smallest_threshold_of_a_faer_op() {
+    let tables = [ThresholdTable::laptop(), ThresholdTable::workstation()];
+    let smallest = tables.map(|table| {
         let ThresholdTable {
             svd,
             qr,
@@ -128,10 +129,9 @@ fn every_threshold_of_a_faer_op_is_at_least_the_minimum_size() {
             solve,
             transpose: _,
         } = table;
-        for threshold in [svd, qr, lq, eigh, eig, gemm, solve] {
-            assert!(threshold >= MIN_JOB_SIZE, "{table:?}");
-        }
-    }
+        [svd, qr, lq, eigh, eig, gemm, solve].into_iter().min()
+    });
+    assert_eq!(smallest.into_iter().min(), Some(Some(MIN_JOB_SIZE)));
 }
 
 /// Kernels that compute nothing and record where they ran.
@@ -171,8 +171,8 @@ fn rectangular_ops((m, n): (usize, usize), k: usize) -> [(&'static str, OpDesc<'
         (
             "gemm",
             OpDesc::Gemm(GemmDescriptor {
-                m: 64,
-                n: 128,
+                m: 96,
+                n: 192,
                 k,
                 alpha: 1.0,
                 a: &[],
@@ -278,21 +278,23 @@ fn square_ops(n: usize, nrhs: usize) -> [(&'static str, OpDesc<'static, f64>); 4
     ]
 }
 
-/// `64 * 128 * 256` and `64 * 512 * 64` are both `128^3`.
+/// `96 * 192 * 384` and `96 * 768 * 96` are both `192^3`. The extents next to 384
+/// and 768 do not depend on how the cube root of an exact cube is rounded.
 #[test]
 fn every_faer_op_of_the_minimum_size_is_handed_over() {
-    let wide = rectangular_ops((64, 512), 256);
-    let tall = rectangular_ops((512, 64), 256);
-    for (name, op) in wide.into_iter().chain(tall).chain(square_ops(128, 1)) {
+    let wide = rectangular_ops((96, 769), 385);
+    let tall = rectangular_ops((769, 96), 385);
+    let square = square_ops(MIN_JOB_SIZE, 1);
+    for (name, op) in wide.into_iter().chain(tall).chain(square) {
         assert!(place_of_op(op).on_worker, "{name}");
     }
 }
 
 #[test]
 fn every_faer_op_below_the_minimum_size_stays_on_the_calling_thread() {
-    let wide = rectangular_ops((64, 511), 255);
-    let tall = rectangular_ops((511, 64), 255);
-    let square = square_ops(127, 10_000);
+    let wide = rectangular_ops((96, 767), 383);
+    let tall = rectangular_ops((767, 96), 383);
+    let square = square_ops(MIN_JOB_SIZE - 1, 10_000);
     for (name, op) in wide.into_iter().chain(tall).chain(square) {
         assert_eq!(place_of_op(op), here(), "{name}");
     }
@@ -316,7 +318,7 @@ fn a_transpose_stays_on_the_calling_thread() {
 /// the shared turn if the op was handed over, and leaves it alone otherwise.
 #[test]
 fn an_op_of_the_backend_is_handed_over_under_the_shared_turn() {
-    let [(_, OpDesc::Gemm(desc)), ..] = rectangular_ops((64, 512), 256) else {
+    let [(_, OpDesc::Gemm(desc)), ..] = rectangular_ops((96, 769), 385) else {
         unreachable!("the first op is the GEMM")
     };
     let op = || NativeBackend::new().gemm(desc);
