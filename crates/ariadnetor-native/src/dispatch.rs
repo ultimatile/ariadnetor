@@ -1,7 +1,7 @@
 //! Dispatch of an op to its per-scalar kernel, and the thread a faer kernel
 //! runs on.
 //!
-//! faer splits a parallel op many times. Off a Rayon worker, each split enters
+//! faer may split a parallel op many times. Off a Rayon worker, each split enters
 //! the global Rayon pool from outside and the caller sleeps until it is done.
 //! [`run_or_hand_over`] can hand the whole op to the pool as one job instead, so
 //! that every split starts from a worker, which is cheaper.
@@ -21,7 +21,9 @@ use crate::{eig, eigh, gemm, lq, qr, solve, svd, transpose, tridiag_eigh};
 /// smaller op in parallel with those tables. Of the smaller ops that a caller
 /// runs in parallel itself, faer splits some and not others. Handing over one
 /// that it does not split takes time and gains nothing, so all of them stay on
-/// the calling thread.
+/// the calling thread. faer may also leave a larger op with one very long extent
+/// unsplit. Such an op is handed over all the same, since faer does not tell in
+/// advance what it will split.
 const MIN_JOB_SIZE: usize = 192;
 
 /// Held by a caller off the Rayon workers while its op runs as one job.

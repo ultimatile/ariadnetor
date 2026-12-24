@@ -1,4 +1,4 @@
-//! The faer ops of `NativeBackend` on small `f64` inputs.
+//! The faer ops of `NativeBackend` on square `f64` inputs.
 
 use ariadnetor_core::backend::{
     ComputeBackend, EigDescriptor, EighDescriptor, ExecPolicy, GemmDescriptor, LqDescriptor,

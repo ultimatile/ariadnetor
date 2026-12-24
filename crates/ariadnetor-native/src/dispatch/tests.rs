@@ -58,10 +58,13 @@ fn a_serial_or_small_op_stays_on_the_calling_thread() {
 }
 
 #[test]
-fn an_op_on_a_worker_stays_on_it() {
+fn an_op_on_a_worker_stays_on_it_and_leaves_the_turn_free() {
     let turn = Mutex::new(());
     rayon_pool(2).install(|| {
-        assert_eq!(place_of(&turn, POLICY, MIN_JOB_SIZE), here());
+        let kernel = || (here(), turn.try_lock().is_ok());
+        let (place, turn_is_free) = run_or_hand_over(&turn, POLICY, MIN_JOB_SIZE, kernel);
+        assert_eq!(place, here());
+        assert!(turn_is_free);
     });
 }
 

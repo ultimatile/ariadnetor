@@ -9,7 +9,7 @@ use ariadnetor_core::backend::ExecPolicy;
 use common::run_faer_ops;
 
 #[test]
-fn serial_and_small_faer_ops_leave_the_global_rayon_pool_unstarted() {
+fn serial_and_unsplit_faer_ops_leave_the_global_rayon_pool_unstarted() {
     run_faer_ops(192, ExecPolicy::Sequential);
     run_faer_ops(192, ExecPolicy::Parallel(1));
     run_faer_ops(8, ExecPolicy::Parallel(2));
