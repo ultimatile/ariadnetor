@@ -4,7 +4,7 @@
 use super::SITE;
 use crate::krylov::LinearOp;
 use crate::test_fixtures::fixtures::{densify_mpo_f64, densify_mps_f64};
-use crate::test_fixtures::{other_order, panic_message};
+use crate::test_fixtures::{envs_at, other_order, panic_message};
 use crate::two_site_heff::{
     EffectiveHamiltonian2Site, EffectiveHamiltonian2SiteBlockSparse, TwoSiteHeffError,
 };
@@ -80,13 +80,6 @@ fn zero_site(specs: &[Leg], flux: U1Sector) -> Site {
     BlockSparseTensor::zeros(legs(specs.iter().map(|&(s, d)| (u1(s), d))), flux)
 }
 
-/// Environments of `⟨bra|W|ket⟩` with every slot the block needs.
-fn envs_of(bra: &U1Mps, mpo: &U1Mpo, ket: &U1Mps) -> U1Envs {
-    let mut envs = BraketEnvs::build(bra, mpo, ket).expect("build");
-    envs.advance_left(bra, mpo, ket, 0).expect("advance_left");
-    envs
-}
-
 fn chain() -> (U1Mps, U1Mpo, U1Envs) {
     let mut rng = StdRng::seed_from_u64(0x66);
     let id = U1Sector::identity();
@@ -100,7 +93,7 @@ fn chain() -> (U1Mps, U1Mpo, U1Envs) {
             .map(|i| random_site(&mpo_legs(i), id, &mut rng))
             .collect(),
     );
-    let envs = envs_of(&mps, &mpo, &mps);
+    let envs = envs_at(&mps, &mpo, &mps, SITE);
     (mps, mpo, envs)
 }
 
@@ -116,10 +109,7 @@ fn matvec_matches_the_dense_operator() {
     let heff = EffectiveHamiltonian2SiteBlockSparse::new(&envs, &mps, &mpo, SITE).expect("heff");
 
     let (mps_d, mpo_d) = (densify_mps_f64(&mps), densify_mpo_f64(&mpo));
-    let mut envs_d = BraketEnvs::build(&mps_d, &mpo_d, &mps_d).expect("dense build");
-    envs_d
-        .advance_left(&mps_d, &mpo_d, &mps_d, 0)
-        .expect("dense advance_left");
+    let envs_d = envs_at(&mps_d, &mpo_d, &mps_d, SITE);
     let heff_d = EffectiveHamiltonian2Site::new(&envs_d, &mps_d, &mpo_d, SITE).expect("dense heff");
 
     let mut rng = StdRng::seed_from_u64(0x77);
@@ -160,7 +150,7 @@ fn two_site_tensor_rejects_a_vector_of_another_length() {
 
 #[test]
 fn new_rejects_bad_lengths_sites_and_stale_environments() {
-    let (mps, mpo, mut envs) = chain();
+    let (mps, mpo, envs) = chain();
     let short_mps = Mps::from_sites(mps.sites()[..3].to_vec());
     let short_mpo = Mpo::from_sites(mpo.sites()[..2].to_vec());
     assert_eq!(
@@ -192,12 +182,8 @@ fn new_rejects_bad_lengths_sites_and_stale_environments() {
             index: 2
         }
     );
-    for i in 1..3 {
-        envs.advance_left(&mps, &mpo, &mps, i)
-            .expect("advance_left");
-    }
     assert_eq!(
-        error_at(&envs, &mps, &mpo, SITE),
+        error_at(&envs_at(&mps, &mpo, &mps, 3), &mps, &mpo, SITE),
         TwoSiteHeffError::StaleEnv {
             side: "right",
             index: 3
@@ -271,7 +257,7 @@ fn bra_error(bond: usize, (sectors, direction): Leg) -> TwoSiteHeffError {
     let id = U1Sector::identity();
     *bra.site_mut(bond - 1) = zero_site(&with_leg(mps_legs(bond - 1), 2, (sectors, direction)), id);
     *bra.site_mut(bond) = zero_site(&with_leg(mps_legs(bond), 0, (sectors, flipped)), id);
-    error_at(&envs_of(&bra, &mpo, &mps), &mps, &mpo, SITE)
+    error_at(&envs_at(&bra, &mpo, &mps, SITE), &mps, &mpo, SITE)
 }
 
 /// Every rank and extent check but the ranks of the environments, which
@@ -450,7 +436,7 @@ fn new_rejects_charged_environments_and_mpo_sites() {
         let mut mpo = good_mpo.clone();
         *mpo.site_mut(i) = zero_site(&mpo_legs(i), U1Sector(1));
         let error = if i == 0 || i == 3 {
-            error_at(&envs_of(&mps, &mpo, &mps), &mps, &mpo, SITE)
+            error_at(&envs_at(&mps, &mpo, &mps, SITE), &mps, &mpo, SITE)
         } else {
             error_at(&good_envs, &mps, &mpo, SITE)
         };

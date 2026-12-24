@@ -23,7 +23,7 @@
 //! of the env and MPO tensors, so the output's flux equals the block's.
 //!
 //! The template is owned by the operator, so an `apply` allocates one
-//! clone of it plus the contraction intermediates.
+//! clone of it, the contraction intermediates, and the flat output.
 
 use std::sync::Arc;
 

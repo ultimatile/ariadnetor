@@ -4,6 +4,7 @@
 use super::SITE;
 use crate::krylov::LinearOp;
 use crate::test_fixtures::dense_fixtures::{identity_mpo, product_state_mps, random_mps_c64};
+use crate::test_fixtures::{envs_at, panic_message};
 use crate::two_site_heff::{EffectiveHamiltonian2Site, TwoSiteHeffError};
 use approx::assert_abs_diff_eq;
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain};
@@ -17,8 +18,8 @@ type DenseMps = Mps<DenseStorage<C64>, DenseLayout>;
 type DenseMpo = Mpo<DenseStorage<C64>, DenseLayout>;
 type DenseEnvs = BraketEnvs<DenseStorage<C64>, DenseLayout>;
 
-// The extents around the block differ from each other, so that a
-// transposed or misplaced leg changes a shape.
+// The two-site tensor has shape [2, 3, 4, 5], so that swapping two of its
+// legs changes the shape.
 const PHYS: [usize; 4] = [2, 3, 4, 2];
 const BONDS: [usize; 5] = [1, 2, 3, 5, 1];
 const W_BONDS: [usize; 5] = [1, 2, 3, 4, 1];
@@ -45,17 +46,10 @@ fn random_mpo() -> DenseMpo {
     Mpo::from_sites(sites)
 }
 
-/// Environments of `⟨bra|W|ket⟩` with every slot the block needs.
-fn envs_of(bra: &DenseMps, mpo: &DenseMpo, ket: &DenseMps) -> DenseEnvs {
-    let mut envs = BraketEnvs::build(bra, mpo, ket).expect("build");
-    envs.advance_left(bra, mpo, ket, 0).expect("advance_left");
-    envs
-}
-
 fn chain() -> (DenseMps, DenseMpo, DenseEnvs) {
     let mps = random_mps_c64(&PHYS, &BONDS, 0x22);
     let mpo = random_mpo();
-    let envs = envs_of(&mps, &mpo, &mps);
+    let envs = envs_at(&mps, &mpo, &mps, SITE);
     (mps, mpo, envs)
 }
 
@@ -76,6 +70,17 @@ fn two_site_tensor_keeps_the_buffer_and_restores_the_legs() {
     let psi = heff.two_site_tensor(&v);
     assert_eq!(psi.shape(), &[2, 3, 4, 5]);
     assert_eq!(psi.data_slice(), v.data_slice());
+}
+
+#[test]
+fn two_site_tensor_rejects_a_vector_of_another_length() {
+    let message = panic_message(|| {
+        let (mps, mpo, envs) = chain();
+        let heff = EffectiveHamiltonian2Site::new(&envs, &mps, &mpo, SITE).expect("heff");
+        let len = heff.dim() + 1;
+        heff.two_site_tensor(&DenseTensor::zeros(vec![len]));
+    });
+    assert!(message.contains("storage.flat_len() = 121"), "{message}");
 }
 
 /// `out[a, s, t, h] = Σ L[a, b, c] W_i[b, i, s, m] W_{i+1}[m, j, t, g]
@@ -188,7 +193,7 @@ fn new_rejects_sites_without_a_right_neighbor() {
 
 #[test]
 fn new_rejects_stale_environments() {
-    let (mps, mpo, mut envs) = chain();
+    let (mps, mpo, envs) = chain();
     assert_eq!(
         error_at(&envs, &mps, &mpo, 2),
         TwoSiteHeffError::StaleEnv {
@@ -196,12 +201,8 @@ fn new_rejects_stale_environments() {
             index: 2
         }
     );
-    for i in 1..3 {
-        envs.advance_left(&mps, &mpo, &mps, i)
-            .expect("advance_left");
-    }
     assert_eq!(
-        error_at(&envs, &mps, &mpo, SITE),
+        error_at(&envs_at(&mps, &mpo, &mps, 3), &mps, &mpo, SITE),
         TwoSiteHeffError::StaleEnv {
             side: "right",
             index: 3
@@ -219,9 +220,8 @@ fn shape(field: &'static str, expected: usize, actual: usize) -> TwoSiteHeffErro
     }
 }
 
-/// Every rank and extent check but the ranks of the environments, which
-/// `BraketEnvs` only builds with rank 3. Each case replaces one MPS or
-/// MPO site by a tensor of another shape.
+/// Every rank and extent check that reads an MPS or MPO site. Each case
+/// replaces one site by a tensor of another shape.
 #[test]
 fn new_rejects_sites_of_the_wrong_shape() {
     let (mps, mpo, envs) = chain();
@@ -289,8 +289,9 @@ fn new_rejects_sites_of_the_wrong_shape() {
     }
 }
 
-/// The checks on the environments alone: a bra that is not the ket, and
-/// an empty bond.
+/// The extent checks that read the environments alone: a bra that is not
+/// the ket, and an empty bond. Their ranks have no case, since
+/// `BraketEnvs` only builds them with rank 3.
 #[test]
 fn new_rejects_environments_of_another_bra() {
     let (mps, mpo, _) = chain();
@@ -308,7 +309,7 @@ fn new_rejects_environments_of_another_bra() {
     ];
     for (bonds, expected) in cases {
         let bra = random_mps_c64(&PHYS, &bonds, 0x55);
-        let envs = envs_of(&bra, &mpo, &mps);
+        let envs = envs_at(&bra, &mpo, &mps, SITE);
         assert_eq!(error_at(&envs, &mps, &mpo, SITE), expected);
     }
 }

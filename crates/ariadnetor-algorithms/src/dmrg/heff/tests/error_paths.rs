@@ -6,6 +6,7 @@ use crate::dmrg::heff::dmrg_2site_step;
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::LanczosParams;
 use crate::test_fixtures::dense_fixtures::{NO_TRUNC, identity_mpo, product_state_mps};
+use crate::test_fixtures::envs_at;
 use ariadnetor_linalg::{LinalgError, TruncSvdParams};
 use ariadnetor_mps::BraketEnvs;
 
@@ -15,7 +16,7 @@ fn heff_error_paths() {
     let d = 2;
     let mps = product_state_mps(n, d);
     let mpo = identity_mpo(n, d);
-    let mut envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
+    let envs = BraketEnvs::build(&mps, &mpo, &mps).expect("build");
     let eigensolver = LocalEigensolverParams::Lanczos(LanczosParams::default());
     let trunc = NO_TRUNC;
 
@@ -26,11 +27,8 @@ fn heff_error_paths() {
         if site == n - 1 && n_sites == n)
     );
 
-    // Stale right env: advance_left twice so right[2] is invalidated.
-    envs.advance_left(&mps, &mpo, &mps, 0)
-        .expect("advance_left(0)");
-    envs.advance_left(&mps, &mpo, &mps, 1)
-        .expect("advance_left(1)");
+    // Stale right env: advancing to site 2 invalidates right[2].
+    let envs = envs_at(&mps, &mpo, &mps, 2);
     let stale = dmrg_2site_step(&envs, &mps, &mpo, 0, &eigensolver, &trunc);
     assert!(
         matches!(
@@ -141,6 +139,27 @@ fn heff_error_paths() {
         matches!(bad_neg, Err(DmrgHeffError::InvalidEigensolverParams { .. })),
         "got {:?}",
         bad_neg
+    );
+
+    // The parameters are checked before the operator's inputs.
+    let both_bad = dmrg_2site_step(
+        &envs,
+        &mps,
+        &mpo,
+        n - 1,
+        &LocalEigensolverParams::Lanczos(LanczosParams {
+            max_iter: 0,
+            ..LanczosParams::default()
+        }),
+        &trunc,
+    );
+    assert!(
+        matches!(
+            both_bad,
+            Err(DmrgHeffError::InvalidEigensolverParams { .. })
+        ),
+        "got {:?}",
+        both_bad
     );
 
     // TruncSvd: trunc_svd rejects `chi_max = Some(0)`, and the step

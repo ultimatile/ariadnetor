@@ -5,6 +5,7 @@ use crate::dmrg::heff_block_sparse::dmrg_2site_step_block_sparse;
 use crate::dmrg::{DmrgHeffError, LocalEigensolverParams};
 use crate::krylov::{LanczosParams, LinearOp};
 use crate::test_fixtures::dense_fixtures::NO_TRUNC;
+use crate::test_fixtures::envs_at;
 use crate::test_fixtures::fixtures::{
     make_n2_mpo_c64, make_n2_mps_c64, make_n3_mpo_f64, make_n3_mps_f64, n2_f64_chain,
 };
@@ -45,6 +46,14 @@ fn bsp_heff_step_error_paths_invalid_eigensolver_params() {
         seed: None,
     });
     let r = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 0, &bad_iter, &trunc);
+    assert!(matches!(
+        r,
+        Err(DmrgHeffError::InvalidEigensolverParams { .. })
+    ));
+
+    // The parameters are checked before the operator's inputs: site 1 has
+    // no right neighbor.
+    let r = dmrg_2site_step_block_sparse(&envs, &mps, &mpo, 1, &bad_iter, &trunc);
     assert!(matches!(
         r,
         Err(DmrgHeffError::InvalidEigensolverParams { .. })
@@ -334,19 +343,13 @@ fn bsp_heff_step_asymmetric_length_mismatch() {
 // StaleEnv reports `index: site + 2`. For site = 0 the original
 // reports `index = 2`; the `+ → *` mutant reports `index = 0`. The
 // binding on `index: 2` distinguishes them. Setting up a stale
-// `right[2]` requires the n=3 fixture: `advance_left(0)` clears
-// `right[1]`, `advance_left(1)` clears `right[2]` (interior since
-// `1 + 1 < 3`).
+// `right[2]` requires the n=3 fixture, where advancing to site 2 clears
+// it (interior since `2 < 3`).
 #[test]
 fn bsp_heff_step_stale_right_index_pinpoint() {
     let mps = make_n3_mps_f64();
     let mpo = make_n3_mpo_f64(1.5);
-    let mut envs = BraketEnvs::build(&mps, &mpo, &mps).expect("envs build n=3");
-
-    envs.advance_left(&mps, &mpo, &mps, 0)
-        .expect("advance_left(0)");
-    envs.advance_left(&mps, &mpo, &mps, 1)
-        .expect("advance_left(1)");
+    let envs = envs_at(&mps, &mpo, &mps, 2);
 
     let params = LocalEigensolverParams::Lanczos(LanczosParams::default());
     let trunc = NO_TRUNC;
