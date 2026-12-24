@@ -16,8 +16,9 @@
 //! that historically derived authority from an operand tensor —
 //! `canonicalize` / `truncate` (per-site decompositions) and `apply`
 //! (the MPO-MPS contraction) — are the load-bearing cases and are the
-//! ones exercised below, together with `apply_two_site_gate` (pair
-//! contraction and SVD).
+//! ones exercised below, together with the operations that sit outside the
+//! dispatch trait: `apply_two_site_gate` (pair contraction and SVD) and
+//! `braket_each_site` (environment contractions).
 
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 use std::num::NonZeroUsize;
@@ -31,7 +32,7 @@ use ariadnetor_core::{ComputeBackend, Scalar};
 use ariadnetor_linalg::TruncSvdParams;
 use ariadnetor_mps::{
     ApplyMethod, CanonicalForm, GateCenter, Mpo, Mps, MpsOps, TensorChain, TruncateParams, apply,
-    apply_with_method,
+    apply_with_method, braket_each_site,
 };
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::test_fixtures::legs;
@@ -348,6 +349,24 @@ fn apply_two_site_gate_routes_kernels_to_call_site_backend() {
     assert!(
         backend.count() > 0,
         "apply_two_site_gate: call-site backend recorded no kernel dispatch",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// braket_each_site
+// ---------------------------------------------------------------------------
+
+#[test]
+fn braket_each_site_routes_kernels_to_call_site_backend() {
+    let backend = CountingBackend::new();
+    let psi = dense_mps();
+    let op = dense_site(vec![2, 2]);
+
+    let _ = braket_each_site(&backend, &psi, &op, &psi);
+
+    assert!(
+        backend.count() > 0,
+        "braket_each_site: call-site backend recorded no kernel dispatch",
     );
 }
 

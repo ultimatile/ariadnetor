@@ -1,4 +1,4 @@
-//! Inner product, norm, and expectation value for MPS.
+//! Inner product, norm, and expectation values for MPS.
 
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::{contract, tensordot};
@@ -112,6 +112,83 @@ where
 
     // Final environment is 1×1×1; extract the single element.
     env.data_slice()[0]
+}
+
+/// Compute ⟨ψ|O_x|φ⟩ for every site `x`, with the same single-site operator
+/// `O` placed at each site in turn. Entry `x` of the result is the value for
+/// site `x`; an empty chain gives an empty vector.
+///
+/// `op` has legs `(out, in)`, the orientation of the
+/// [`SiteOps`](crate::SiteOps) matrices: `op[s', s]` is `⟨s'|O|s⟩`, with
+/// `s'` contracted with ψ and `s` with φ. An [`Mpo`] site orders these two
+/// legs the other way around. Neither state is assumed to be normalized or
+/// in any canonical form.
+///
+/// One right-to-left and one left-to-right sweep share the environments of
+/// ⟨ψ|φ⟩ among the sites, so the cost is `O(n)` site contractions for a
+/// chain of `n` sites, where one [`braket`](crate::braket) per site takes
+/// `O(n²)`. The right environments of all bonds are held at the same time.
+///
+/// Dense-only: on a block-sparse chain the operator would also have to carry
+/// its charge, which a [`DenseTensor`] cannot express. Use one
+/// [`braket`](crate::braket) per site there.
+///
+/// # Panics
+///
+/// Panics if the MPS lengths differ, or if `op` is not `d × d` for the
+/// physical dimension `d` of every site of both chains. Also panics if
+/// either chain is malformed: a site that is not rank 3, adjacent bond
+/// dimensions that disagree, or an edge bond whose dimension is not 1.
+pub fn braket_each_site<T, B>(
+    backend: &B,
+    psi: &Mps<DenseStorage<T>, DenseLayout>,
+    op: &DenseTensor<T>,
+    phi: &Mps<DenseStorage<T>, DenseLayout>,
+) -> Vec<T>
+where
+    T: Scalar,
+    B: OpsFor<DenseStorage<T>>,
+{
+    let n = psi.len();
+    assert_eq!(n, phi.len(), "braket_each_site: MPS lengths must match");
+    for (name, chain) in [("psi", psi), ("phi", phi)] {
+        for x in 0..n {
+            let d = chain.site(x).shape()[1];
+            assert_eq!(
+                op.shape(),
+                [d, d],
+                "braket_each_site: operator shape must be [d, d] for the physical dimension d of {name} site {x}",
+            );
+        }
+    }
+    let ein = |a: &DenseTensor<T>, b: &DenseTensor<T>, spec: &str| {
+        contract(backend, a, b, spec).expect("braket_each_site contraction failed")
+    };
+
+    // Environments of ⟨ψ|φ⟩ have legs (χ_ψ, χ_φ). `rights` holds the right
+    // environments of sites n-1, ..., 0 in that order, so the left-to-right
+    // sweep pops them in site order.
+    let mut rights: Vec<DenseTensor<T>> = vec![DenseTensor::ones(vec![1, 1])];
+    for x in (1..n).rev() {
+        let right = &rights[rights.len() - 1];
+        // φ(b,d,f) × right(c,f) → temp(b,d,c); conj(ψ)(a,d,c) × temp → (a,b)
+        let temp = ein(phi.site(x), right, "bdf,cf->bdc");
+        rights.push(ein(&psi.site(x).conj(), &temp, "adc,bdc->ab"));
+    }
+
+    let mut left = DenseTensor::ones(vec![1, 1]);
+    let mut values = Vec::with_capacity(n);
+    for x in 0..n {
+        let right = rights.pop().expect("one right environment per site");
+        // left(a,b) × conj(ψ)(a,d,c) → bra(b,d,c), shared by the value and
+        // the next left environment.
+        let bra = ein(&left, &psi.site(x).conj(), "ab,adc->bdc");
+        let with_op = ein(&bra, op, "bdc,de->bec");
+        let open = ein(&with_op, phi.site(x), "bec,bef->cf");
+        values.push(ein(&open, &right, "cf,cf->").data_slice()[0]);
+        left = ein(&bra, phi.site(x), "bdc,bdf->cf");
+    }
+    values
 }
 
 // ============================================================================
