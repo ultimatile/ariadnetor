@@ -21,6 +21,7 @@ mod svd;
 mod transpose;
 mod tridiag_eigh;
 
+use std::num::NonZeroUsize;
 use std::sync::{Arc, OnceLock};
 
 use ariadnetor_core::Scalar;
@@ -63,17 +64,20 @@ pub(crate) fn to_faer_par(policy: ExecPolicy) -> faer::Par {
 ///
 /// # Transpose pool
 ///
-/// Transposes that strided-perm splits run on a dedicated pool as wide as the
-/// global Rayon pool. Any transpose under `ExecPolicy::Parallel` may build it,
-/// even one too small to split, and it is kept for the life of the process.
+/// Transposes that strided-perm splits run on a dedicated pool, which is kept
+/// for the life of the process. An application chooses its width, and the
+/// thread that builds it, with [`init_transpose_pool`](Self::init_transpose_pool).
 ///
-/// * Building it starts the global Rayon pool if nothing has yet, so configure
-///   that pool first.
+/// Without that call, the pool is as wide as the global Rayon pool. Any
+/// transpose under `ExecPolicy::Parallel` may then build it, even one too small
+/// to split or one inside a permutation or a contraction:
+///
+/// * This starts the global Rayon pool if nothing has yet, so configure that
+///   pool first.
 /// * On Linux, the threads started then inherit the CPU affinity of the thread
-///   whose transpose needed the pool first, which may be one inside a
-///   permutation or a contraction. An application that restricts its Rayon
-///   workers to some cores should first run a transpose under
-///   `ExecPolicy::Parallel(0)` from an unrestricted thread outside Rayon.
+///   that made the transpose. If an application restricts its Rayon workers to
+///   some cores, a transpose on such a worker can leave both pools on those
+///   cores. Call `init_transpose_pool` to avoid this.
 #[derive(Debug, Clone)]
 pub struct NativeBackend {
     perf: PerformanceManager,
@@ -110,6 +114,27 @@ impl NativeBackend {
         INSTANCE
             .get_or_init(|| Arc::new(NativeBackend::new()))
             .clone()
+    }
+
+    /// Build the transpose pool of this process, with `threads` threads.
+    ///
+    /// Call it once, before the first transpose under `ExecPolicy::Parallel`;
+    /// [`NativeBackend`] describes what happens without it. All
+    /// `NativeBackend` values share the pool. The call does not start the
+    /// global Rayon pool, and leaves the threads faer uses as they are.
+    ///
+    /// On Linux the threads of the pool inherit the CPU affinity of the calling
+    /// thread, so call it from a thread that may run on every core the pool
+    /// should use.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackendError::ExecutionFailed`] when an earlier call or a
+    /// parallel transpose has already decided the pool, and when the threads
+    /// cannot be started. After the latter the pool is still undecided, so the
+    /// call can be repeated.
+    pub fn init_transpose_pool(threads: NonZeroUsize) -> Result<(), BackendError> {
+        transpose::init_pool(&transpose::POOL, threads)
     }
 }
 
@@ -167,9 +192,10 @@ impl ComputeBackend for NativeBackend {
     /// type when `conj` is set. Under `ExecPolicy::Parallel(n)` strided-perm
     /// may split the copy over at most `n` threads of the transpose pool that
     /// [`NativeBackend`] describes; a copy it does not split runs on the
-    /// calling thread. For `n == 0` the limit is the width of the current
-    /// Rayon pool (the global one unless the caller installed another). The
-    /// limit holds for each call, not for concurrent calls together.
+    /// calling thread. For `n == 0` the limit is the width of the caller's
+    /// Rayon pool on a Rayon worker, and the width of the transpose pool
+    /// elsewhere. The limit holds for each call, not for concurrent calls
+    /// together.
     ///
     /// Calls made on Rayon workers use the transpose pool one at a time: while
     /// one does, the others copy on their calling threads. The worker whose

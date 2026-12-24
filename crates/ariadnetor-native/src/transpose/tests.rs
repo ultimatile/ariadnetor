@@ -85,6 +85,93 @@ fn build_pool_on_a_rayon_worker_takes_the_global_width() {
     assert_eq!(built.expect("pool builds").width().get(), global);
 }
 
+/// Neither width is that of the caller's Rayon pool, and at most one of them is
+/// that of the global one.
+#[test]
+fn init_pool_takes_the_requested_width_on_a_rayon_worker() {
+    for width in [2, 3] {
+        let cell = OnceLock::new();
+        let threads = NonZeroUsize::new(width).unwrap();
+        rayon_pool(5)
+            .install(|| init_pool(&cell, threads))
+            .expect("pool builds");
+        let pool = cell.get().unwrap().as_ref().unwrap();
+        assert_eq!(pool.width().get(), width);
+    }
+}
+
+/// The message of the `ExecutionFailed` that `init_with` returns.
+fn init_failure(
+    cell: &OnceLock<Option<Pool>>,
+    build: impl FnOnce() -> Result<Pool, String>,
+) -> String {
+    match init_with(cell, build) {
+        Err(BackendError::ExecutionFailed(message)) => message,
+        other => panic!("expected ExecutionFailed, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_decided_pool_is_kept_without_building_another() {
+    for decided in [Some(pool_of(2)), None] {
+        let width = decided.as_ref().map(Pool::width);
+        let cell = OnceLock::from(decided);
+        let message = init_failure(&cell, || panic!("built a second pool"));
+        assert!(message.contains("already decided"), "{message}");
+        assert_eq!(cell.get().unwrap().as_ref().map(Pool::width), width);
+    }
+}
+
+#[test]
+fn a_pool_decided_during_the_build_is_kept() {
+    let cell = OnceLock::new();
+    let message = init_failure(&cell, || {
+        cell.set(Some(pool_of(2))).unwrap();
+        Ok(pool_of(3))
+    });
+    assert!(message.contains("already decided"), "{message}");
+    assert_eq!(cell.get().unwrap().as_ref().unwrap().width().get(), 2);
+}
+
+#[test]
+fn a_failed_init_reports_its_cause_and_can_be_repeated() {
+    let cell = OnceLock::new();
+    let message = init_failure(&cell, || Err("raised by the build".into()));
+    assert!(message.contains("raised by the build"), "{message}");
+    assert!(cell.get().is_none());
+    init_with(&cell, || Ok(pool_of(2))).unwrap();
+    assert!(cell.get().unwrap().is_some());
+}
+
+#[test]
+fn the_threads_of_a_pool_are_named() {
+    let cell = OnceLock::new();
+    init_pool(&cell, NonZeroUsize::new(3).unwrap()).expect("pool builds");
+    let explicit = cell.into_inner().flatten().unwrap();
+    let lazy = build_pool().expect("pool builds");
+    for pool in [explicit, lazy] {
+        let width = pool.width().get();
+        // One slot runs on the caller, which is no thread of the pool.
+        if width == 1 {
+            continue;
+        }
+        let names = Mutex::new(Vec::new());
+        Exec::new(&pool, width)
+            .unwrap()
+            .broadcast(|index| {
+                let name = thread::current().name().map(str::to_owned);
+                names.lock().unwrap().push((index, name));
+            })
+            .unwrap();
+        let mut names = names.into_inner().unwrap();
+        names.sort();
+        let expected: Vec<_> = (0..width)
+            .map(|index| (index, Some(format!("transpose-{index}"))))
+            .collect();
+        assert_eq!(names, expected);
+    }
+}
+
 #[test]
 fn a_build_that_yields_no_pool_gives_none() {
     assert!(on_plain_thread(|| None).is_none());

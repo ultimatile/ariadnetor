@@ -14,6 +14,7 @@
 //! A copy that strided-perm splits runs on a dedicated `threadteam` pool, not
 //! on the global Rayon pool; any other copy runs on the calling thread.
 
+use std::num::NonZeroUsize;
 use std::sync::{Mutex, OnceLock, TryLockError};
 use std::thread;
 use std::time::Duration;
@@ -190,26 +191,71 @@ fn strided_failure(e: impl std::fmt::Display) -> BackendError {
     BackendError::ExecutionFailed(format!("strided-perm transpose: {e}"))
 }
 
-/// The process-wide pool the strided-perm route runs parallel copies on,
-/// built for the first transpose allowed more than one slot, whatever its
-/// size. `None` when the pool could not be built; copies then run serially.
-static POOL: OnceLock<Option<Pool>> = OnceLock::new();
+/// The process-wide pool the strided-perm route runs parallel copies on.
+/// Unless [`init_pool`] has set it, the first transpose allowed more than one
+/// slot builds it, whatever the size of that transpose. `None` when that build
+/// failed; copies then run serially.
+pub(crate) static POOL: OnceLock<Option<Pool>> = OnceLock::new();
 
 /// The shared pool. Its threads are separate from the global Rayon pool's.
 fn pool() -> Option<&'static Pool> {
     POOL.get_or_init(build_pool).as_ref()
 }
 
+/// Set `cell` to a pool of `threads` threads built on the calling thread, which
+/// may be a worker of any Rayon pool. The global Rayon pool is not started.
+///
+/// Fails when `cell` is already set, even to `None`, and when the pool cannot
+/// be built; `cell` is left as it was in both cases.
+pub(crate) fn init_pool(
+    cell: &OnceLock<Option<Pool>>,
+    threads: NonZeroUsize,
+) -> Result<(), BackendError> {
+    init_with(cell, || named_pool(threads.get()))
+}
+
+/// [`init_pool`] with the pool that `build` returns.
+fn init_with(
+    cell: &OnceLock<Option<Pool>>,
+    build: impl FnOnce() -> Result<Pool, String>,
+) -> Result<(), BackendError> {
+    let decided = || {
+        BackendError::ExecutionFailed(
+            "the transpose pool is already decided, by an earlier initialisation \
+             or by a parallel transpose"
+                .into(),
+        )
+    };
+    if cell.get().is_some() {
+        return Err(decided());
+    }
+    let pool = build().map_err(|e| {
+        BackendError::ExecutionFailed(format!("the transpose pool cannot be built: {e}"))
+    })?;
+    // Another thread may have set the cell during `build`.
+    cell.set(Some(pool)).map_err(|_| decided())
+}
+
+/// A pool of `threads` threads named `transpose-<index>`.
+///
+/// The names do more than label the threads. Without one, `threadteam` may
+/// take over the threads of a dropped pool, and on Linux it then waits for each
+/// of them. The build for [`POOL`]'s first transpose would hang if that
+/// transpose, or another one waiting for `POOL`, ran on such a thread. A pool
+/// with named threads always starts new ones.
+fn named_pool(threads: usize) -> Result<Pool, String> {
+    Pool::builder()
+        .threads(threads)
+        .thread_name(|index| format!("transpose-{index}"))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
 /// Build a pool as wide as the global Rayon pool, so that a limit on that
 /// pool, such as `RAYON_NUM_THREADS`, limits this one too. The caller may be a
 /// worker of any Rayon pool.
 fn build_pool() -> Option<Pool> {
-    on_plain_thread(|| {
-        Pool::builder()
-            .threads(rayon::current_num_threads())
-            .build()
-            .ok()
-    })
+    on_plain_thread(|| named_pool(rayon::current_num_threads()).ok())
 }
 
 /// Run `build` on a new thread, which belongs to no Rayon pool, and return
@@ -217,12 +263,8 @@ fn build_pool() -> Option<Pool> {
 /// `rayon::current_num_threads` does when the global pool cannot be started.
 ///
 /// `build_pool` needs such a thread when its caller is a Rayon worker:
-///
-/// * `rayon::current_num_threads` reads the pool of the calling worker, and
-///   Rayon has no function that reads the global pool's width from there.
-/// * `PoolBuilder::build` can wait inside Rayon, where a worker runs other
-///   jobs of its pool. A transpose among them would re-enter the
-///   initialisation of `POOL` and hang. Joining a thread runs no Rayon job.
+/// `rayon::current_num_threads` reads the pool of the calling worker, and
+/// Rayon has no function that reads the global pool's width from there.
 fn on_plain_thread(build: impl FnOnce() -> Option<Pool> + Send + 'static) -> Option<Pool> {
     let handle = thread::Builder::new().spawn(build).ok()?;
     handle.join().ok().flatten()
@@ -237,11 +279,10 @@ static WORKER_TURN: Mutex<()> = Mutex::new(());
 /// the caller is a Rayon worker and another worker holds `turn`, `copy` gets a
 /// serial token instead.
 ///
-/// The items of an outer `par_iter` tend to transpose at the same time. The
-/// pool is no wider than the global Rayon pool, so if every worker handed its
-/// copy over, a batch that already fills the cores would gain none and pay for
-/// the hand-over. A lone call, such as one made directly inside
-/// `ThreadPool::install`, finds the turn free.
+/// The items of an outer `par_iter` tend to transpose at the same time. A batch
+/// that already fills the cores would gain nothing from the pool if every
+/// worker handed its copy over, and would pay for the hand-over. A lone call,
+/// such as one made directly inside `ThreadPool::install`, finds the turn free.
 fn in_turn<'p, R>(
     turn: &Mutex<()>,
     exec: Exec<'p>,
