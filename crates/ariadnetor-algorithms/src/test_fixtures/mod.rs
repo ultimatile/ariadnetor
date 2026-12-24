@@ -38,7 +38,7 @@ pub fn other_order(order: MemoryOrder) -> MemoryOrder {
 ///
 /// # Panics
 ///
-/// Panics if the chains are empty, do not fit together, or have fewer
+/// Panics if [`BraketEnvs`] rejects the chains, or if they have fewer
 /// than `site` sites.
 pub fn envs_at<T, St, L>(
     bra: &Mps<St, L>,

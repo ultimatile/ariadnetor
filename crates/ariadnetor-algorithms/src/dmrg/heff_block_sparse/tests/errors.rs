@@ -349,8 +349,7 @@ fn bsp_heff_step_stale_right_index_pinpoint() {
 // the standard n=2 fixture, then call the step with an alternate MPS
 // whose `mps_alt[0].indices()[0]` declares a different sector list
 // (with the same total dim and the same direction as the original).
-// All earlier checks pass — rank, total-dim equality, the inline
-// W-bra/MPS-phys direction equalities, and flux-identity. The first
+// All earlier checks pass — rank and total-dim equality. The first
 // `check_qn_pair("left.bot_ket vs psi.axis 0 (MPS[i].left_bond)", _)`
 // fails on sector-list mismatch. Under the stub `Ok(())` mutation,
 // that call returns success, validation continues, and the surfaced

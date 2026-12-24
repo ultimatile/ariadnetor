@@ -24,8 +24,11 @@ const PHYS: [usize; 4] = [2, 3, 4, 2];
 const BONDS: [usize; 5] = [1, 2, 3, 5, 1];
 const W_BONDS: [usize; 5] = [1, 2, 3, 4, 1];
 
-fn random_data(len: usize, rng: &mut StdRng) -> Vec<C64> {
-    (0..len).map(|_| random_c64(rng)).collect()
+fn random_tensor(shape: Vec<usize>, rng: &mut StdRng) -> DenseTensor<C64> {
+    let data = (0..shape.iter().product())
+        .map(|_| random_c64(rng))
+        .collect();
+    Host::shared().dense(data, shape)
 }
 
 fn random_mpo() -> DenseMpo {
@@ -33,7 +36,7 @@ fn random_mpo() -> DenseMpo {
     let sites = (0..PHYS.len())
         .map(|i| {
             let shape = vec![W_BONDS[i], PHYS[i], PHYS[i], W_BONDS[i + 1]];
-            Host::shared().dense(random_data(shape.iter().product(), &mut rng), shape)
+            random_tensor(shape, &mut rng)
         })
         .collect();
     Mpo::from_sites(sites)
@@ -56,10 +59,7 @@ fn two_site_tensor_keeps_the_buffer_and_restores_the_legs() {
     let heff = EffectiveHamiltonian2Site::new(&envs, &mps, &mpo, SITE).expect("heff");
     assert_eq!(heff.dim(), 2 * 3 * 4 * 5);
 
-    let v = Host::shared().dense(
-        random_data(heff.dim(), &mut StdRng::seed_from_u64(0x33)),
-        vec![heff.dim()],
-    );
+    let v = random_tensor(vec![heff.dim()], &mut StdRng::seed_from_u64(0x33));
     let psi = heff.two_site_tensor(&v);
     assert_eq!(psi.shape(), &[2, 3, 4, 5]);
     assert_eq!(psi.data_slice(), v.data_slice());
@@ -84,10 +84,7 @@ fn matvec_matches_the_explicit_sum() {
     let (mps, mpo, envs) = chain();
     let heff = EffectiveHamiltonian2Site::new(&envs, &mps, &mpo, SITE).expect("heff");
     let shape = vec![2, 3, 4, 5];
-    let v = Host::shared().dense(
-        random_data(120, &mut StdRng::seed_from_u64(0x44)),
-        vec![120],
-    );
+    let v = random_tensor(vec![120], &mut StdRng::seed_from_u64(0x44));
     let psi = v.reshape(shape.clone());
     let out = heff.apply(&v).reshape(shape);
 
