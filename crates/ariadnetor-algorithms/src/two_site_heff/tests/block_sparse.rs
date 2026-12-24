@@ -423,8 +423,8 @@ fn new_rejects_charged_environments_and_mpo_sites() {
     }
 }
 
-/// `BraketEnvs` builds the environments in host order, so only the MPO
-/// sites can be in the other one.
+/// Of the four contracted tensors only the MPO sites can be in the other
+/// order: `BraketEnvs` builds the environments in host order.
 #[test]
 fn new_rejects_mpo_sites_in_the_other_layout_order() {
     let host = Host::shared().preferred_order();

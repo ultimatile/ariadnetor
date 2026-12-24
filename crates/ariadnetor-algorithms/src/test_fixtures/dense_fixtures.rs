@@ -1,9 +1,9 @@
 //! Dense test fixtures (no U(1) block structure) shared across the algorithms
 //! crate's tests, examples, and benchmarks: a minimal spin-1/2 Heisenberg
-//! MPO builder, a product-state MPS, random Dense MPS
-//! generators, random Hermitian matrices and
-//! bond terms, a bond term embedded into the full space and the dense
-//! Hamiltonian of a list of bond terms, a diagonal matrix, the dense
+//! MPO builder, a product-state MPS, random Dense MPS generators, a random
+//! complex number, random Hermitian matrices and bond terms, a bond term
+//! embedded into the full space and the dense Hamiltonian of a list of
+//! bond terms, a diagonal matrix, the dense
 //! matrix-vector and matrix-matrix products, the distance between two
 //! vectors, the smallest eigenvalue of a dense Hermitian matrix, and
 //! truncation parameters that keep every singular value. `counted` wraps a
