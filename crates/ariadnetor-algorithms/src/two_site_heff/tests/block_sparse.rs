@@ -3,12 +3,12 @@
 
 use super::{SITE, assert_rejects_bad_lengths_sites_and_stale_envs, shape};
 use crate::krylov::LinearOp;
+use crate::test_fixtures::dense_fixtures::distance;
 use crate::test_fixtures::fixtures::{densify_chain_f64, n2_f64_chain};
 use crate::test_fixtures::{envs_at, other_order, panic_message};
 use crate::two_site_heff::{
     EffectiveHamiltonian2Site, EffectiveHamiltonian2SiteBlockSparse, TwoSiteHeffError,
 };
-use approx::assert_abs_diff_eq;
 use ariadnetor_core::ComputeBackend;
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain};
 use ariadnetor_tensor::test_fixtures::{
@@ -124,11 +124,9 @@ fn assert_matches_the_dense_operator(mps: &U1Mps, mpo: &U1Mpo, site: usize) {
         .apply(&psi_d.reshape(vec![heff_d.dim()]))
         .reshape(template.shape().to_vec());
     let expected = dense_to_template_flat(&out_d, &template);
-    assert_eq!(out.shape(), &[heff.dim()]);
     assert!(expected.iter().any(|x| x.abs() > 1e-3), "trivial reference");
-    for (a, b) in out.data_slice().iter().zip(&expected) {
-        assert_abs_diff_eq!(*a, *b, epsilon = 1e-10);
-    }
+    let expected = Host::shared().dense(expected, vec![heff.dim()]);
+    assert!(distance(&out, &expected) < 1e-10);
 }
 
 #[test]

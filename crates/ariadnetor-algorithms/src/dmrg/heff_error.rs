@@ -62,8 +62,8 @@ pub enum DmrgHeffError {
         /// Human-readable description of the violated precondition.
         detail: &'static str,
     },
-    /// A bond / physical dimension on one of the inputs to the
-    /// 2-site step did not match the expectation derived from the
+    /// One of the inputs to the 2-site step has the wrong rank, or a
+    /// bond / physical dimension that is zero or does not match the
     /// surrounding tensors. Surfaced *before* the matvec runs so
     /// the operator's `.expect` calls can stay infallible. `field`
     /// names the constraint that failed (e.g.,
@@ -72,11 +72,12 @@ pub enum DmrgHeffError {
     ShapeMismatch {
         /// Left site of the two-site block being stepped.
         site: usize,
-        /// Names the dimension constraint that failed.
+        /// Names the constraint that failed.
         field: &'static str,
-        /// Extent derived from the surrounding tensors.
+        /// Rank or extent the constraint asks for; for a dimension that
+        /// must not be zero, 1.
         expected: usize,
-        /// Extent actually found on the input.
+        /// Rank or extent actually found.
         actual: usize,
     },
     /// A QNIndex / Direction / sector / flux compatibility check on a
