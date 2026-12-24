@@ -13,7 +13,7 @@ use common::run_faer_ops;
 /// `Parallel(0)` is not among the policies: it takes the width of the global
 /// pool, and reading the width starts the pool.
 #[test]
-fn serial_and_unsplit_faer_ops_leave_the_global_rayon_pool_unstarted() {
+fn serial_and_tiny_faer_ops_leave_the_global_rayon_pool_unstarted() {
     thread::scope(|s| {
         s.spawn(|| run_faer_ops(256, ExecPolicy::Sequential));
         s.spawn(|| run_faer_ops(256, ExecPolicy::Parallel(1)));
