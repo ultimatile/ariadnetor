@@ -272,12 +272,13 @@ impl<'a, T: Scalar> TebdStepper<'a, T> {
     ///
     /// The state must be a well-formed chain (every site rank 3, adjacent
     /// bond dimensions equal) whose canonical-form tag is consistent with its
-    /// length; neither [`new`](Self::new) nor this method checks it. Panics
-    /// if a linear-algebra call inside [`Mps::apply_two_site_gate`] fails. In
-    /// imaginary time the state is renormalized only between steps, and
-    /// within a step its norm changes by about `exp(-tau E)`, which on a long
-    /// chain can overflow the real scalar type before the step ends. A panic
-    /// can leave the state with the step's earlier gates applied.
+    /// length; [`new`](Self::new) does not check it. Panics where
+    /// [`Mps::apply_two_site_gate`] does: on a violation of these conditions,
+    /// and if a linear-algebra call inside it fails. In imaginary time the
+    /// state is renormalized only between steps, and within a step its norm
+    /// changes by about `exp(-tau E)`, which on a long chain can overflow the
+    /// real scalar type before the step ends. A panic can leave the state
+    /// with the step's earlier gates applied.
     pub fn step(&mut self) -> Result<TebdStepRecord<T::Real>, TebdError> {
         let zero = T::Real::zero();
         let backend = Host::shared();

@@ -169,3 +169,21 @@ fn panics_on_an_open_right_edge_bond() {
     let psi = random_mps::<f64>(&[2, 2], &[1, 2, 2], 1);
     braket_each_site(&NativeBackend::new(), &psi, &SpinHalf.sz(), &psi);
 }
+
+#[test]
+#[should_panic(expected = "braket_each_site contraction failed")]
+fn panics_on_adjacent_bonds_that_disagree() {
+    let mut rng = StdRng::seed_from_u64(1);
+    let psi = Mps::from_sites(vec![
+        random_tensor::<f64>(vec![1, 2, 2], &mut rng),
+        random_tensor::<f64>(vec![3, 2, 1], &mut rng),
+    ]);
+    braket_each_site(&NativeBackend::new(), &psi, &SpinHalf.sz(), &psi);
+}
+
+#[test]
+#[should_panic(expected = "braket_each_site contraction failed")]
+fn panics_on_a_site_that_is_not_rank_3() {
+    let psi = Mps::from_sites(vec![DenseTensor::<f64>::ones(vec![1, 2, 1, 1])]);
+    braket_each_site(&NativeBackend::new(), &psi, &SpinHalf.sz(), &psi);
+}
