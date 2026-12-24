@@ -12,6 +12,8 @@ use ariadnetor_tensor::{
     Storage, StorageFor, TensorLayout, U1Sector,
 };
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
+use rand::SeedableRng;
+use rand::rngs::StdRng;
 
 /// Build a `DenseTensor<f64>` from data already laid out in the active
 /// backend's preferred order (NativeBackend → ColumnMajor).
@@ -92,6 +94,47 @@ pub(crate) fn rm_dense_tensor(data: Vec<f64>, shape: Vec<usize>) -> DenseTensor<
     let perm: Vec<usize> = (0..shape.len()).rev().collect();
     permute_with_backend(&NativeBackend::new(), &reversed, &perm)
         .expect("rm_dense_tensor: reverse-axis permute")
+}
+
+fn random_scalar<T: ariadnetor_core::Scalar<Real = f64>>(rng: &mut StdRng) -> T {
+    let re = rand::RngExt::random_range(rng, -0.5_f64..0.5);
+    let im = rand::RngExt::random_range(rng, -0.5_f64..0.5);
+    T::from_real_imag(re, im)
+}
+
+/// Dense tensor with independent random entries, filled through logical
+/// indices so the construction names no memory order.
+pub(crate) fn random_tensor<T: ariadnetor_core::Scalar<Real = f64>>(
+    shape: Vec<usize>,
+    rng: &mut StdRng,
+) -> DenseTensor<T> {
+    let mut t = DenseTensor::<T>::zeros(shape.clone());
+    let mut idx = vec![0; shape.len()];
+    for _ in 0..shape.iter().product::<usize>() {
+        t.set(&idx, random_scalar(rng));
+        for axis in (0..shape.len()).rev() {
+            idx[axis] += 1;
+            if idx[axis] < shape[axis] {
+                break;
+            }
+            idx[axis] = 0;
+        }
+    }
+    t
+}
+
+/// Dense MPS with independent random entries, for physical dimensions `phys`
+/// and bond dimensions `bonds`, boundaries included.
+pub(crate) fn random_mps<T: ariadnetor_core::Scalar<Real = f64>>(
+    phys: &[usize],
+    bonds: &[usize],
+    seed: u64,
+) -> Mps<DenseStorage<T>, DenseLayout> {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let sites = (0..phys.len())
+        .map(|j| random_tensor(vec![bonds[j], phys[j], bonds[j + 1]], &mut rng))
+        .collect();
+    Mps::from_sites(sites)
 }
 
 /// Single-basis-state dense MPS site for |phys_c⟩ with bond dim 1.

@@ -21,6 +21,8 @@ mod apply_variational;
 mod apply_variational_block_sparse;
 #[path = "mps/basic.rs"]
 mod basic;
+#[path = "mps/braket_each_site.rs"]
+mod braket_each_site;
 #[path = "mps/canonicalize.rs"]
 mod canonicalize;
 #[path = "mps/canonicalize_block_sparse.rs"]

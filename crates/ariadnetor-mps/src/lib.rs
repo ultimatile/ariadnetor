@@ -34,6 +34,9 @@ pub use dispatch::MpsOps;
 // free functions, as is the Dense-only `apply_two_site_gate`.
 pub use dispatch::{apply, apply_sum_successive_randomized, apply_with_method, braket, inner};
 
+// Dense-only free function; does not go through the MpsOps trait.
+pub use inner::braket_each_site;
+
 pub use gate::GateCenter;
 
 // Three-layer ⟨bra|W|ket⟩ environment primitive (Dense / BlockSparse),

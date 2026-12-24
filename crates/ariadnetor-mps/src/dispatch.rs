@@ -17,8 +17,9 @@
 //! `round_successive_randomized`). Both are generic over `Mps<St, L>` and
 //! dispatch through the sealed trait; neither names a storage or layout
 //! primitive on its own bounds beyond the chain's own type parameters.
-//! Storage-specific inherent methods (the Dense-only
-//! `apply_two_site_gate`) sit outside this trait.
+//! Storage-specific operations (the Dense-only inherent method
+//! `apply_two_site_gate` and free function `braket_each_site`) sit outside
+//! this trait.
 //!
 //! # Operation authority
 //!

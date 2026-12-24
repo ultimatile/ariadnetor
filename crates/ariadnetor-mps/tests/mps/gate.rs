@@ -22,8 +22,8 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use super::helpers::{
-    cap, densify, frobenius_distance, is_isometric, relative_frobenius, target_only,
-    with_site_scaled,
+    cap, densify, frobenius_distance, is_isometric, random_mps, random_tensor, relative_frobenius,
+    target_only, with_site_scaled,
 };
 
 type DenseMps<T> = Mps<DenseStorage<T>, DenseLayout>;
@@ -37,38 +37,6 @@ const NO_TRUNC: TruncSvdParams = TruncSvdParams {
     chi_max: None,
     target_trunc_err: None,
 };
-
-fn random_scalar<T: Scalar<Real = f64>>(rng: &mut StdRng) -> T {
-    let re = rand::RngExt::random_range(rng, -0.5_f64..0.5);
-    let im = rand::RngExt::random_range(rng, -0.5_f64..0.5);
-    T::from_real_imag(re, im)
-}
-
-/// Dense tensor with independent random entries, filled through logical
-/// indices so the construction names no memory order.
-fn random_tensor<T: Scalar<Real = f64>>(shape: Vec<usize>, rng: &mut StdRng) -> DenseTensor<T> {
-    let mut t = DenseTensor::<T>::zeros(shape.clone());
-    let mut idx = vec![0; shape.len()];
-    for _ in 0..shape.iter().product::<usize>() {
-        t.set(&idx, random_scalar(rng));
-        for axis in (0..shape.len()).rev() {
-            idx[axis] += 1;
-            if idx[axis] < shape[axis] {
-                break;
-            }
-            idx[axis] = 0;
-        }
-    }
-    t
-}
-
-fn random_mps<T: Scalar<Real = f64>>(phys: &[usize], bonds: &[usize], seed: u64) -> DenseMps<T> {
-    let mut rng = StdRng::seed_from_u64(seed);
-    let sites = (0..phys.len())
-        .map(|j| random_tensor(vec![bonds[j], phys[j], bonds[j + 1]], &mut rng))
-        .collect();
-    Mps::from_sites(sites)
-}
 
 /// `exp(-0.3 h)` for a random real `h` with no imposed symmetry: real, and
 /// for a generic draw neither unitary nor transpose-symmetric.
