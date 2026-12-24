@@ -1,7 +1,7 @@
 //! Conjugate gradient for a Hermitian positive-definite linear system.
 //!
-//! This is the local solver of dynamical DMRG in Jeckelmann's real form.
-//! The correction vector `(z + iη − H)⁻¹ b`, with `z = E₀ + ω`, has the
+//! It is meant for the local problem of dynamical DMRG in Jeckelmann's real
+//! form. The correction vector `(z + iη − H)⁻¹ b`, with `z = E₀ + ω`, has the
 //! complex coefficient matrix `z + iη − H` even for a real Hamiltonian.
 //! Multiplying numerator and denominator by `z − iη − H` turns it into
 //! `(z − iη − H) X` with `X` solving `((H − z)² + η²) X = b`, whose
@@ -11,10 +11,10 @@
 
 use ariadnetor_core::Scalar;
 use ariadnetor_tensor::DenseTensor;
-use num_traits::{Float, One, ToPrimitive, Zero};
+use num_traits::{Float, One, Zero};
 
 use super::LinearOp;
-use super::kernels::{apply_checked, inner, sub_real_axpy};
+use super::kernels::{apply_checked, inner, sub_real_axpy, to_f64_or_nan};
 
 /// Parameters controlling the conjugate-gradient iteration.
 #[derive(Debug, Clone)]
@@ -31,8 +31,8 @@ pub struct CgParams {
     /// as the corresponding `T::Real`.
     ///
     /// The iteration exits once the recursively updated residual meets it
-    /// or falls to `T::Real::epsilon()`, below which that residual keeps
-    /// shrinking but the solution no longer improves.
+    /// or falls to `T::Real::epsilon()`, below which that residual can keep
+    /// shrinking while the solution no longer improves.
     /// [`CgResult::converged`] is then set from the *true* residual against
     /// this tolerance alone.
     pub tol: f64,
@@ -54,19 +54,20 @@ pub struct CgResult<T: Scalar> {
     pub solution: DenseTensor<T>,
     /// Number of CG iterations actually run.
     pub iters: usize,
-    /// True relative residual `‖b − A x‖ / ‖b‖` of the returned solution.
+    /// True relative residual `‖b − A x‖ / ‖b‖` of the returned solution,
+    /// zero for a zero `b`.
     pub relative_residual: T::Real,
     /// `true` if [`Self::relative_residual`] is at most [`CgParams::tol`].
     ///
-    /// It can be `false` with iterations to spare, when the recursively
-    /// updated residual met the tolerance and the true one did not. Another
-    /// call with [`Self::solution`] as the starting guess continues from the
-    /// true residual.
+    /// It can be `false` with iterations to spare, because the iteration
+    /// stops on the recursively updated residual, which rounding can take
+    /// below the true one. Another call with [`Self::solution`] as the
+    /// starting guess continues from the true residual.
     pub converged: bool,
 }
 
-/// Errors from [`conjugate_gradient`]: the failures that only running the
-/// iteration, or reading the values of `b`, can reveal.
+/// Errors from [`conjugate_gradient`]: the failures it finds in the values
+/// it is given or computes.
 ///
 /// A broken caller contract panics instead, and a tolerance that is not
 /// reached is no error: it is reported as [`CgResult::converged`] being
@@ -75,13 +76,13 @@ pub struct CgResult<T: Scalar> {
 #[non_exhaustive]
 pub enum CgError {
     /// The curvature `p^H A p` along a search direction `p` is zero or
-    /// negative. The operator is not positive definite, or the curvature
-    /// underflowed to zero (see the numerical preconditions of
-    /// [`conjugate_gradient`]).
+    /// negative. The operator is not positive definite to working precision,
+    /// or the curvature underflowed to zero (see the numerical preconditions
+    /// of [`conjugate_gradient`]).
     #[error(
         "conjugate gradient met non-positive curvature p^H A p = {curvature} \
-         at iteration {iter}: the operator is not positive definite, or the \
-         curvature underflowed"
+         at iteration {iter}: the operator is not positive definite to working \
+         precision, or the curvature underflowed"
     )]
     NotPositiveDefinite {
         /// Iteration that measured the curvature, counted from 1.
@@ -103,11 +104,11 @@ pub enum CgError {
         /// The measured `Re(p^H A p)`.
         curvature: f64,
     },
-    /// The solution has a non-finite entry, or its true residual is not
-    /// finite, for example because the starting guess was not finite.
+    /// The solution has a non-finite entry, or its true relative residual is
+    /// not finite, for example because the starting guess was not finite.
     #[error(
-        "conjugate gradient produced a non-finite solution or residual after \
-         {iters} iterations: relative residual = {relative_residual}"
+        "conjugate gradient produced a non-finite solution or relative residual \
+         after {iters} iterations: relative residual = {relative_residual}"
     )]
     NonFiniteResult {
         /// CG iterations completed.
@@ -137,8 +138,8 @@ pub enum CgError {
 /// - [`CgError::NotPositiveDefinite`] when the curvature along a search
 ///   direction is not positive.
 /// - [`CgError::NonFiniteCurvature`] when that curvature is not finite.
-/// - [`CgError::NonFiniteResult`] when the solution or its true residual is
-///   not finite.
+/// - [`CgError::NonFiniteResult`] when the solution or its true relative
+///   residual is not finite.
 /// - [`CgError::NonFiniteRhs`] when the norm of `rhs` is not finite.
 ///
 /// # Panics
@@ -150,9 +151,11 @@ pub enum CgError {
 ///
 /// # Numerical preconditions
 ///
-/// - The true residual reaches roughly `T::Real::epsilon()` times the
-///   condition number of `A`. A `params.tol` below what is reachable
-///   generally leaves [`CgResult::converged`] `false`.
+/// - From a starting guess no larger than the solution, the true relative
+///   residual reaches roughly `T::Real::epsilon()` times the condition number
+///   of `A`; a larger guess leaves its rounding error behind. A `params.tol`
+///   below what is reachable generally leaves [`CgResult::converged`]
+///   `false`.
 /// - Norms are accumulated scale-safely, but the inner products behind the
 ///   step lengths are not. Vectors with norms near `sqrt(T::Real::MAX)` can
 ///   overflow them, and vectors with norms near
@@ -205,7 +208,7 @@ where
     }
     if !rhs_norm.is_finite() {
         return Err(CgError::NonFiniteRhs {
-            norm: lossy_f64(rhs_norm),
+            norm: to_f64_or_nan(rhs_norm),
         });
     }
 
@@ -224,7 +227,7 @@ where
     // let the recursive residual shrink until `rho` underflows, which turns
     // an accurate solution into an error.
     let stop = tol.max(T::Real::epsilon());
-    // A non-finite residual ends the loop too; the check on the final result
+    // A non-finite relative residual ends the loop too; the check on the final result
     // reports it.
     let needs_step = |r: &DenseTensor<T>| {
         let relative = r.norm() / rhs_norm;
@@ -238,13 +241,13 @@ where
         if !curvature.is_finite() {
             return Err(CgError::NonFiniteCurvature {
                 iter: iters,
-                curvature: lossy_f64(curvature),
+                curvature: to_f64_or_nan(curvature),
             });
         }
         if curvature <= T::Real::zero() {
             return Err(CgError::NotPositiveDefinite {
                 iter: iters,
-                curvature: lossy_f64(curvature),
+                curvature: to_f64_or_nan(curvature),
             });
         }
         let alpha = rho / curvature;
@@ -265,7 +268,7 @@ where
     if !solution_is_finite || !relative_residual.is_finite() {
         return Err(CgError::NonFiniteResult {
             iters,
-            relative_residual: lossy_f64(relative_residual),
+            relative_residual: to_f64_or_nan(relative_residual),
         });
     }
     Ok(CgResult {
@@ -285,9 +288,4 @@ fn residual<T: Scalar, Op: LinearOp<T>>(
     let mut r = b.clone();
     sub_real_axpy(&mut r, T::Real::one(), &apply_checked(op, x));
     r
-}
-
-/// `x` as the `f64` an error carries.
-fn lossy_f64(x: impl ToPrimitive) -> f64 {
-    x.to_f64().unwrap_or(f64::NAN)
 }

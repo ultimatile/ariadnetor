@@ -3,14 +3,14 @@
 
 use ariadnetor_core::Scalar;
 use ariadnetor_tensor::{ComputeBackendTensorExt, DenseTensor, Host, linear_combine};
-use num_traits::{Float, One, ToPrimitive, Zero};
+use num_traits::{Float, One, Zero};
 use rand::SeedableRng;
 use rand::rngs::{StdRng, SysRng};
 
 use super::LinearOp;
 use super::kernels::{
     apply_checked, inner, random_unit_vector, solve_tridiagonal_smallest, sub_complex_axpy,
-    sub_real_axpy, sub_two_real_axpy,
+    sub_real_axpy, sub_two_real_axpy, to_f64_or_nan,
 };
 
 /// Parameters controlling the Lanczos iteration.
@@ -302,8 +302,8 @@ where
     if !converged_lambda.is_finite() || !residual.is_finite() {
         return Err(LanczosError::NonFinite {
             iters,
-            eigenvalue: converged_lambda.to_f64().unwrap_or(f64::NAN),
-            residual: residual.to_f64().unwrap_or(f64::NAN),
+            eigenvalue: to_f64_or_nan(converged_lambda),
+            residual: to_f64_or_nan(residual),
         });
     }
 

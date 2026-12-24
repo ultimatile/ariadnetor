@@ -1,6 +1,6 @@
 //! Internal helpers for the Krylov solvers: the checked operator
-//! application that all of them share, the inner product and real `axpy`
-//! that [`super::lanczos::lanczos_smallest`] and
+//! application that all of them share, the inner product, real `axpy` and
+//! error-payload conversion that [`super::lanczos::lanczos_smallest`] and
 //! [`super::cg::conjugate_gradient`] share, and the remaining arithmetic /
 //! RNG / tridiagonal helpers of the native Lanczos iteration.
 //!
@@ -16,7 +16,7 @@
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::tridiag_eigh_with_backend;
 use ariadnetor_tensor::{ComputeBackendTensorExt, DenseTensor, Host};
-use num_traits::{One, Zero};
+use num_traits::{One, ToPrimitive, Zero};
 use rand::RngExt;
 use rand::rngs::StdRng;
 
@@ -26,7 +26,7 @@ use super::LinearOp;
 /// memory order.
 ///
 /// Operators are not required to declare an output `order()` matching
-/// their input, but the solvers combine operator outputs with their own
+/// their input, but the eigensolvers combine operator outputs with their own
 /// vectors through `linear_combine`, which rejects mixed-order inputs.
 /// For rank-1 data the element sequence is the same in either order, so
 /// only the declared order changes.
@@ -61,6 +61,12 @@ pub(super) fn inner<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> T {
         .iter()
         .zip(b.data_slice().iter())
         .fold(T::zero(), |acc, (&x, &y)| acc + x.conj() * y)
+}
+
+/// The real scalar `x` as the `f64` a solver error carries, NaN if it has no
+/// `f64` value.
+pub(super) fn to_f64_or_nan(x: impl ToPrimitive) -> f64 {
+    x.to_f64().unwrap_or(f64::NAN)
 }
 
 /// Subtract `alpha * v` from `w` in place, where alpha is real.

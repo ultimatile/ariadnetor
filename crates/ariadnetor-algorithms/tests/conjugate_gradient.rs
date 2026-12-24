@@ -15,7 +15,7 @@ use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
     smallest_eigenvalue,
 };
 use ariadnetor_algorithms::test_fixtures::{PanicCase, other_order, panic_message};
-use ariadnetor_core::Scalar;
+use ariadnetor_core::{MemoryOrder, Scalar};
 use ariadnetor_linalg::DenseHostOps;
 use ariadnetor_tensor::{ComputeBackendTensorExt, DenseTensor, Host, add_all, linear_combine};
 use num_complex::Complex;
@@ -52,6 +52,14 @@ fn diag_op<T: Scalar>(diag: &[T]) -> impl Fn(&DenseTensor<T>) -> DenseTensor<T> 
                 .collect(),
         )
     }
+}
+
+/// The diagonal `1, 2, …, 10` and a right-hand side of ones.
+fn one_to_ten<T: Scalar + From<u8>>() -> (Vec<T>, DenseTensor<T>) {
+    (
+        (1..=10u8).map(T::from).collect(),
+        vector(vec![T::one(); 10]),
+    )
 }
 
 fn random_vector(n: usize, seed: u64) -> DenseTensor<f64> {
@@ -104,9 +112,8 @@ fn ddmrg_real_form<T: Scalar<Real = f64>>(
 
 /// Assert that `z` lies strictly between the extreme eigenvalues of `h`.
 fn assert_inside_spectrum<T: Scalar<Real = f64>>(h: &DenseTensor<T>, z: f64) {
-    let mut minus_h = h.clone();
-    minus_h.scale(-1.0);
-    let (lowest, highest) = (smallest_eigenvalue(h), -smallest_eigenvalue(&minus_h));
+    let lowest = smallest_eigenvalue(h);
+    let highest = -smallest_eigenvalue(&h.scaled(-1.0));
     assert!(lowest < z && z < highest, "{lowest} < {z} < {highest}");
 }
 
@@ -120,9 +127,7 @@ fn correction_vector_error(
     z: f64,
     eta: f64,
 ) -> f64 {
-    let mut minus_h = h.clone();
-    minus_h.scale(-1.0);
-    let coefficient = shifted(&minus_h, C64::new(z, eta));
+    let coefficient = shifted(&h.scaled(-1.0), C64::new(z, eta));
     let expected = lu_solve(&coefficient, b);
     let rebuilt = linear_combine(
         &[x, &matvec(h, x)],
@@ -168,8 +173,8 @@ fn solve_err(
 #[test]
 fn cg_real_form_reproduces_the_correction_vector() {
     // z sits inside the spectrum of H, as E₀ + ω does for an ω inside the
-    // excitation band, so H − z is indefinite and only η keeps the real form
-    // positive definite.
+    // excitation band. H − z is then indefinite, out of reach of CG, while
+    // the real form is positive definite.
     let (z, eta) = (0.3, 0.2);
     for &n in &[8usize, 32] {
         let h = random_hermitian_f64(n, 0xD0 + n as u64);
@@ -295,8 +300,7 @@ fn cg_tolerance_is_relative_to_the_rhs_norm() {
     let h = random_hermitian_f64(n, 31);
     let (_, op) = ddmrg_real_form(&h, 0.1, 0.4);
     let b = random_vector(n, 32);
-    let mut b_scaled = b.clone();
-    b_scaled.scale(2f64.powi(27));
+    let b_scaled = b.scaled(2f64.powi(27));
     let budget = params(20 * n, 1e-10);
 
     let plain = solve(&op, &b, None, &budget);
@@ -339,11 +343,10 @@ fn cg_zero_tolerance_stops_at_an_exact_solution() {
 
 #[test]
 fn cg_zero_tolerance_stops_at_working_precision() {
-    // The recursive residual would shrink with every further iteration until
-    // its squared norm underflows and the solve ends in an error, well inside
-    // this budget.
-    let diag: Vec<f64> = (1..=10).map(f64::from).collect();
-    let b = vector(vec![1.0; 10]);
+    // Without the stop at working precision, the recursive residual would go
+    // on shrinking until its squared norm underflows, and the solve would end
+    // in an error well inside this budget.
+    let (diag, b) = one_to_ten::<f64>();
 
     let result = solve(&diag_op(&diag), &b, None, &params(1000, 0.0));
 
@@ -353,8 +356,7 @@ fn cg_zero_tolerance_stops_at_working_precision() {
 #[test]
 fn cg_tolerance_below_working_precision_is_reported_as_not_converged() {
     // The default tolerance of 1e-10 is out of reach for f32.
-    let diag: Vec<f32> = (1..=10u8).map(f32::from).collect();
-    let b = vector(vec![1.0f32; 10]);
+    let (diag, b) = one_to_ten::<f32>();
 
     let result = solve(&diag_op(&diag), &b, None, &CgParams::default());
 
@@ -378,24 +380,27 @@ fn cg_decides_convergence_from_the_true_residual() {
 
 #[test]
 fn cg_reports_an_exhausted_iteration_budget_as_not_converged() {
-    let diag: Vec<f64> = (1..=10).map(f64::from).collect();
+    let (diag, b) = one_to_ten();
     let a = diag_matrix(&diag);
-    let b = vector(vec![1.0; 10]);
     let applications = Cell::new(0usize);
     let op = |v: &DenseTensor<f64>| {
         applications.set(applications.get() + 1);
         matvec(&a, v)
     };
 
-    let result = solve(&op, &b, None, &params(2, 1e-12));
+    // Two iterations plus the true residual of the solution, and that of the
+    // starting guess when there is one.
+    for (start, expected_applications) in [(None, 3), (Some(&vector(vec![0.5; 10])), 4)] {
+        applications.set(0);
+        let result = solve(&op, &b, start, &params(2, 1e-12));
 
-    assert_eq!(result.iters, 2);
-    assert!(!result.converged);
-    // Two iterations plus the final true-residual product.
-    assert_eq!(applications.get(), 3);
-    let measured = relative_residual(&a, &b, &result.solution);
-    assert!((result.relative_residual - measured).abs() <= 1e-14);
-    assert!(measured > 1e-12);
+        assert_eq!(result.iters, 2);
+        assert!(!result.converged);
+        assert_eq!(applications.get(), expected_applications);
+        let measured = relative_residual(&a, &b, &result.solution);
+        assert!((result.relative_residual - measured).abs() <= 1e-14);
+        assert!(measured > 1e-12);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -403,35 +408,31 @@ fn cg_reports_an_exhausted_iteration_budget_as_not_converged() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn cg_accepts_rhs_and_initial_in_different_memory_orders() {
-    let a = diag_matrix(&[1.0, 2.0, 3.0, 5.0]);
-    let host = vector(vec![1.0, -1.0, 2.0, 0.5]);
-    let b = host.reordered(other_order(host.order()));
-    assert_ne!(b.order(), host.order());
-    let initial = vector(vec![0.5; 4]);
-    let expected = lu_solve(&a, &host);
-    let op = |v: &DenseTensor<f64>| matvec(&a, v);
-
-    for start in [None, Some(&initial)] {
-        let result = solve(&op, &b, start, &params(20, 1e-12));
-
-        assert!(result.converged, "start {start:?}: {result:?}");
-        assert_eq!(result.solution.order(), b.order());
-        assert!(distance(&result.solution, &expected) <= 1e-12 * expected.norm());
-    }
-}
-
-#[test]
-fn cg_accepts_operator_returning_other_memory_order() {
+fn cg_accepts_every_combination_of_memory_orders() {
     let a = diag_matrix(&[1.0, 2.0, 3.0, 5.0]);
     let b = vector(vec![1.0, -1.0, 2.0, 0.5]);
-    let op = |v: &DenseTensor<f64>| matvec(&a, v).reordered(other_order(v.order()));
-
-    let result = solve(&op, &b, None, &params(20, 1e-12));
-
-    assert!(result.converged, "{result:?}");
+    let guess = vector(vec![0.5; 4]);
     let expected = lu_solve(&a, &b);
-    assert!(distance(&result.solution, &expected) <= 1e-12 * expected.norm());
+    let orders = [MemoryOrder::RowMajor, MemoryOrder::ColumnMajor];
+
+    for rhs_order in orders {
+        for output_order in orders {
+            let op = |v: &DenseTensor<f64>| matvec(&a, v).reordered(output_order);
+            let rhs = b.reordered(rhs_order);
+            for guess_order in [None, Some(orders[0]), Some(orders[1])] {
+                let start = guess_order.map(|order| guess.reordered(order));
+
+                let result = solve(&op, &rhs, start.as_ref(), &params(20, 1e-12));
+
+                let case =
+                    format!("rhs {rhs_order:?}, A x {output_order:?}, guess {guess_order:?}");
+                assert!(result.converged, "{case}: {result:?}");
+                assert_eq!(result.solution.order(), rhs_order, "{case}");
+                let error = distance(&result.solution, &expected);
+                assert!(error <= 1e-12 * expected.norm(), "{case}: error {error}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -479,8 +480,8 @@ fn cg_rejects_non_positive_curvature() {
             err.to_string(),
             format!(
                 "conjugate gradient met non-positive curvature p^H A p = {expected} at \
-                 iteration {expected_iter}: the operator is not positive definite, or the curvature \
-                 underflowed"
+                 iteration {expected_iter}: the operator is not positive definite to \
+                 working precision, or the curvature underflowed"
             )
         );
     }
@@ -529,8 +530,8 @@ fn cg_rejects_a_non_finite_starting_guess() {
         assert_eq!(
             err.to_string(),
             format!(
-                "conjugate gradient produced a non-finite solution or residual after 0 \
-                 iterations: relative residual = {expected}"
+                "conjugate gradient produced a non-finite solution or relative residual \
+                 after 0 iterations: relative residual = {expected}"
             )
         );
     }
@@ -549,6 +550,18 @@ fn cg_rejects_a_non_finite_solution_with_a_finite_residual() {
             err,
             CgError::NonFiniteResult { iters: 0, relative_residual } if relative_residual == 0.0
         ),
+        "{err:?}"
+    );
+
+    // The same with an infinity in the imaginary part alone.
+    let op = |v: &DenseTensor<C64>| vector(vec![v.data_slice()[0], C64::new(0.0, 0.0)]);
+    let b = vector(vec![C64::one(), C64::new(0.0, 0.0)]);
+    let guess = vector(vec![C64::one(), C64::new(0.0, f64::INFINITY)]);
+
+    let err = conjugate_gradient(&op, &b, Some(&guess), &params(10, 1e-10)).unwrap_err();
+
+    assert!(
+        matches!(err, CgError::NonFiniteResult { iters: 0, relative_residual } if relative_residual == 0.0),
         "{err:?}"
     );
 }
@@ -577,7 +590,11 @@ fn cg_rejects_a_residual_that_turns_non_finite_after_the_last_iteration() {
 
 #[test]
 fn cg_rejects_an_rhs_of_non_finite_norm() {
-    let op = |_: &DenseTensor<f64>| -> DenseTensor<f64> { panic!("operator must not be applied") };
+    let applications = Cell::new(0usize);
+    let identity = |v: &DenseTensor<f64>| {
+        applications.set(applications.get() + 1);
+        v.clone()
+    };
     // The entries of the last case are finite, and only their norm overflows.
     // Started from the exact solution, it would otherwise pass as converged:
     // a zero residual over an infinite norm is zero.
@@ -587,7 +604,7 @@ fn cg_rejects_an_rhs_of_non_finite_norm() {
         ([f64::MAX, f64::MAX], "inf"),
     ];
     for (b, expected) in cases {
-        let err = solve_err(&op, &b, Some(&b));
+        let err = solve_err(&identity, &b, Some(&b));
 
         assert!(
             matches!(err, CgError::NonFiniteRhs { norm } if norm.to_string() == expected),
@@ -600,6 +617,7 @@ fn cg_rejects_an_rhs_of_non_finite_norm() {
             )
         );
     }
+    assert_eq!(applications.get(), 0);
 }
 
 #[test]
@@ -640,6 +658,10 @@ fn cg_panics_on_caller_contract_violations() {
         (
             identity_case(b(), None, params(10, f64::NAN)),
             "conjugate_gradient: tol must be a finite non-negative f64, got NaN",
+        ),
+        (
+            identity_case(b(), None, params(10, f64::INFINITY)),
+            "conjugate_gradient: tol must be a finite non-negative f64, got inf",
         ),
         (
             Box::new(|| {

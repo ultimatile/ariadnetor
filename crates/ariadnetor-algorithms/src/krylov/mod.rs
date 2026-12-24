@@ -10,7 +10,7 @@
 //!
 //! [`conjugate_gradient`] solves a linear system whose operator is also
 //! positive definite, the problem the correction vector of dynamical DMRG
-//! poses.
+//! poses in its real form `((H − z)² + η²) X = b`.
 //!
 //! The operator is supplied through the [`LinearOp`] trait, which is the
 //! only contract callers need to implement.
