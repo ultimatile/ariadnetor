@@ -63,9 +63,8 @@ pub struct TwoSiteStepResultBlockSparse<T: Scalar, S: Sector> {
 ///
 /// Builds the local effective Hamiltonian, drives the selected
 /// local eigensolver (per [`LocalEigensolverParams`] — Lanczos by
-/// default, ARPACK behind the `arpack` feature) via the flat-buffer
-/// adapter, then splits the optimized two-site block via
-/// [`trunc_svd`] with `nrow = 2`. Caller
+/// default, ARPACK behind the `arpack` feature), then splits the
+/// optimized two-site block via [`trunc_svd`] with `nrow = 2`. Caller
 /// advances envs separately.
 ///
 /// # Errors

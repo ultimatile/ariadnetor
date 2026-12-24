@@ -1,10 +1,3 @@
-//! 2-site DMRG local update: build the effective Hamiltonian operator of
-//! the two-site block ([`crate::two_site_heff`], which also states the
-//! axis convention), drive the selected local eigensolver (Lanczos by
-//! default, ARPACK behind the `arpack` feature) to the smallest
-//! eigenpair, and split the optimized two-site block back into a
-//! left-canonical / right-canonical pair via truncated SVD.
-
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::{TruncSvdParams, trunc_svd};
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps};

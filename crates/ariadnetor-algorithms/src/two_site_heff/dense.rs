@@ -1,5 +1,3 @@
-//! The Dense 2-site effective Hamiltonian.
-
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::contract;
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps};
@@ -9,10 +7,6 @@ use super::{TwoSiteHeffError, TwoSiteOperands, check_eq, check_nonempty};
 use crate::krylov::LinearOp;
 
 /// Effective Hamiltonian of the Dense two-site block at `(i, i+1)`.
-///
-/// The matvec's contractions run on the [`Host`] substrate, so the
-/// operator carries no backend and obtains one from [`Host::shared`] per
-/// `apply`.
 #[derive(Debug, Clone)]
 pub(crate) struct EffectiveHamiltonian2Site<'a, T: Scalar> {
     left: &'a DenseTensor<T>,
@@ -28,11 +22,6 @@ impl<'a, T: Scalar> EffectiveHamiltonian2Site<'a, T> {
     ///
     /// The MPS only supplies the block's bond and physical dimensions;
     /// see the [module docs](super) for what the environments must hold.
-    ///
-    /// # Errors
-    ///
-    /// Every [`TwoSiteHeffError`] variant but `QnMismatch` and
-    /// `OrderMismatch`, which are BlockSparse-specific.
     pub(crate) fn new(
         envs: &'a BraketEnvs<DenseStorage<T>, DenseLayout>,
         mps: &Mps<DenseStorage<T>, DenseLayout>,
@@ -150,10 +139,6 @@ impl<'a, T: Scalar> EffectiveHamiltonian2Site<'a, T> {
 
 impl<T: Scalar> LinearOp<T> for EffectiveHamiltonian2Site<'_, T> {
     fn apply(&self, v: &DenseTensor<T>) -> DenseTensor<T> {
-        // The matvec runs on the host substrate; both the Krylov-side
-        // input and the returned output are host-resident dense vectors,
-        // so no backend relabel is needed — the contractions dispatch
-        // directly through `Host`.
         let backend = Host::shared();
         let psi = self.two_site_tensor(v);
 

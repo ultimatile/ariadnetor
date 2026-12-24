@@ -1,6 +1,3 @@
-//! BlockSparse operator: the matvec against the Dense operator of the
-//! densified chain, and every constructor check the inputs can fail.
-
 use super::{SITE, assert_rejects_bad_lengths_sites_and_stale_envs, shape};
 use crate::krylov::LinearOp;
 use crate::test_fixtures::dense_fixtures::distance;
@@ -32,8 +29,6 @@ type Leg = (Sectors, Direction);
 
 use Direction::{In, Out};
 
-// Total dimensions around the block: physical 2 and 3, MPS bonds 2, 4
-// and 5, MPO bonds 2, 3 and 4.
 const PHYS: [Sectors; 4] = [
     &[(0, 1), (1, 1)],
     &[(0, 1), (1, 1)],
@@ -107,8 +102,6 @@ fn error_at(envs: &U1Envs, mps: &U1Mps, mpo: &U1Mpo, site: usize) -> TwoSiteHeff
         .expect("expected an error")
 }
 
-/// Check `two_site_tensor` and `apply` at `site` on a random vector
-/// against the Dense operator of the densified chain.
 fn assert_matches_the_dense_operator(mps: &U1Mps, mpo: &U1Mpo, site: usize) {
     let envs = envs_at(mps, mpo, mps, site);
     let heff = EffectiveHamiltonian2SiteBlockSparse::new(&envs, mps, mpo, site).expect("heff");
@@ -139,7 +132,6 @@ fn matvec_matches_the_dense_operator() {
     assert_matches_the_dense_operator(&mps, &mpo, SITE);
 }
 
-/// Both environments are boundaries, and the block has a charge.
 #[test]
 fn matvec_of_a_charged_two_site_chain_matches_the_dense_operator() {
     let (mps, mpo, _) = n2_f64_chain();
@@ -166,7 +158,6 @@ fn new_rejects_bad_lengths_sites_and_stale_environments() {
     assert_rejects_bad_lengths_sites_and_stale_envs(&mps, &mpo, error_at);
 }
 
-/// `QnMismatch` at `SITE`.
 fn qn(field: &'static str, detail: String) -> TwoSiteHeffError {
     TwoSiteHeffError::QnMismatch {
         site: SITE,
@@ -193,7 +184,6 @@ fn not_opposite(field: &'static str, both: Direction) -> TwoSiteHeffError {
     )
 }
 
-/// `legs` with leg `axis` replaced.
 fn with_leg<const N: usize>(mut legs: [Leg; N], axis: usize, leg: Leg) -> [Leg; N] {
     legs[axis] = leg;
     legs
@@ -225,9 +215,8 @@ fn bra_error(bond: usize, (sectors, direction): Leg) -> TwoSiteHeffError {
     error_at(&envs_at(&bra, &mpo, &mps, SITE), &mps, &mpo, SITE)
 }
 
-/// Every rank and extent check but the rank of the right environment:
-/// `BraketEnvs` only builds that one with rank 3. The left one takes an
-/// extra leg from an MPO site that has one.
+/// The rank of the right environment has no case: `BraketEnvs` only
+/// builds it with rank 3.
 #[test]
 fn new_rejects_sites_of_the_wrong_shape() {
     const EMPTY: Sectors = &[];
@@ -330,10 +319,9 @@ fn new_rejects_sites_of_the_wrong_shape() {
     }
 }
 
-/// Every leg-pair check, once with other sectors of the same total
-/// dimension and once with the wrong direction. The checks that a W's
-/// bra direction equals the physical direction of the MPS have no case:
-/// the ones before them already force it, a direction having two values.
+/// The checks that a W's bra direction equals the physical direction of
+/// the MPS have no case: the ones before them already force it, a
+/// direction having two values.
 #[test]
 fn new_rejects_legs_that_do_not_pair() {
     const TWO: Sectors = &[(5, 2)];

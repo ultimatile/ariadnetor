@@ -37,6 +37,8 @@ use ariadnetor_core::backend::{
 
 use dispatch::{decomposition_size, dispatch, gemm_size};
 
+use performance::{decomposition_size, gemm_size};
+
 pub use performance::{PerformanceManager, ThresholdTable};
 
 /// Map an [`ExecPolicy`] to faer's per-call parallelism selector.

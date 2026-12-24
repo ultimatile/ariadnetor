@@ -1,4 +1,4 @@
-//! Tests for the Dense TEBD driver against dense references.
+//! Tests for the Dense TEBD driver and stepper against dense references.
 //!
 //! The chain is contracted to its state vector, each bond term is embedded
 //! into the full space, and the dense Trotter steps and propagators the
@@ -10,7 +10,9 @@
 //! transposition: a swapped leg, a reversed pass, or a missing half step
 //! changes the result.
 
-use ariadnetor_algorithms::tebd::{TebdParams, TebdStepRecord, TimeStep, tebd};
+use ariadnetor_algorithms::tebd::{
+    TebdError, TebdParams, TebdStepRecord, TebdStepper, TimeStep, tebd,
+};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
     NO_TRUNC, bond_term_hamiltonian, distance, embed_bond_term, matmul, matvec,
     random_bond_terms_c64, random_mps_c64, random_mps_unknown_f64, smallest_eigenvalue,
@@ -117,6 +119,22 @@ fn normalized<T: Scalar<Real = f64>>(v: &DenseTensor<T>) -> DenseTensor<T> {
     v.scaled(T::from_real_imag(1.0 / v.norm(), 0.0))
 }
 
+/// `S^k psi0` for `k = 0, …, n_steps`, not normalized.
+fn dense_trajectory<T: Scalar<Real = f64>>(
+    psi0: &DenseMps<T>,
+    terms: &[DenseTensor<T>],
+    phys: &[usize],
+    time_step: TimeStep,
+    n_steps: usize,
+) -> Vec<DenseTensor<T>> {
+    let s = dense_step(terms, phys, time_step);
+    let mut states = vec![state_vector(psi0)];
+    for k in 0..n_steps {
+        states.push(matvec(&s, &states[k]));
+    }
+    states
+}
+
 /// `S^n_steps psi0`, normalized.
 fn dense_evolved<T: Scalar<Real = f64>>(
     psi0: &DenseMps<T>,
@@ -125,12 +143,19 @@ fn dense_evolved<T: Scalar<Real = f64>>(
     time_step: TimeStep,
     n_steps: usize,
 ) -> DenseTensor<T> {
-    let s = dense_step(terms, phys, time_step);
-    let mut v = state_vector(psi0);
-    for _ in 0..n_steps {
-        v = matvec(&s, &v);
-    }
-    normalized(&v)
+    normalized(&dense_trajectory(psi0, terms, phys, time_step, n_steps)[n_steps])
+}
+
+/// The evolved state a stepper stands for: its state times its norm product.
+fn evolved_vector(stepper: &TebdStepper<'_, C64>) -> DenseTensor<C64> {
+    state_vector(stepper.state()).scaled(C64::new(stepper.norm_product(), 0.0))
+}
+
+/// `psi` scaled to norm `norm`.
+fn with_norm(mut psi: DenseMps<C64>, norm: f64) -> DenseMps<C64> {
+    let rescale = norm / state_vector(&psi).norm();
+    psi.site_mut(0).scale(C64::new(rescale, 0.0));
+    psi
 }
 
 /// Without truncation, three steps reproduce the dense `S^3 psi0`,
@@ -192,10 +217,9 @@ fn error_is_second_order_in_the_step() {
 /// and every later step starts from the renormalized state.
 #[test]
 fn records_the_norm_before_renormalization() {
-    let (terms, mut psi) = fixture();
+    let (terms, psi) = fixture();
     let norm0 = 3.0;
-    let rescale = norm0 / state_vector(&psi).norm();
-    psi.site_mut(0).scale(C64::new(rescale, 0.0));
+    let mut psi = with_norm(psi, norm0);
     let records = run(&mut psi, &terms, TimeStep::Real(0.1), 3, NO_TRUNC);
     assert!((records[0].norm - norm0).abs() < 1e-12 * norm0);
     for record in &records[1..] {
@@ -203,29 +227,106 @@ fn records_the_norm_before_renormalization() {
     }
 }
 
-/// With `chi_max = 2`, one real-time step lands within `trunc_err_sum` of
-/// the untruncated step: `‖S psi0 − norm · psi‖ ≤ trunc_err_sum`.
+/// Without truncation, the state times the norm product is the dense
+/// `S^k psi0` after every step, norm included. In imaginary time the norm
+/// changes at every step.
+#[test]
+fn stepper_exposes_the_evolved_state_after_every_step() {
+    let (terms, psi0) = fixture();
+    let psi0 = with_norm(psi0, 3.0);
+    for time_step in [TimeStep::Real(0.1), TimeStep::Imaginary(0.1)] {
+        let expected = dense_trajectory(&psi0, &terms, &PHYS, time_step, 3);
+        let mut psi = psi0.clone();
+        let mut stepper = TebdStepper::new(&mut psi, &terms, time_step, NO_TRUNC).expect("stepper");
+        assert_eq!(stepper.norm_product(), 1.0);
+        assert_eq!(stepper.total_trunc_err(), 0.0);
+        assert_eq!(distance(&evolved_vector(&stepper), &expected[0]), 0.0);
+        for (step, expected) in expected[1..].iter().enumerate() {
+            let record = stepper.step().expect("step");
+            assert_eq!(record.step, step);
+            assert_eq!(
+                *stepper.state().canonical_form(),
+                CanonicalForm::Mixed { center: 0 }
+            );
+            assert!((state_vector(stepper.state()).norm() - 1.0).abs() < 1e-12);
+            let err = distance(&evolved_vector(&stepper), expected);
+            assert!(
+                err < 1e-12 * expected.norm(),
+                "{time_step:?}, step {step}: state error {err}"
+            );
+        }
+    }
+}
+
+/// With `chi_max = 2`, a truncating stepper gives the records and the state
+/// of one `tebd` call, and its totals follow from those records: the error
+/// of each step counts with the norms recorded before it.
+#[test]
+fn stepper_totals_follow_from_the_records_of_a_tebd_call() {
+    let (terms, psi0) = fixture();
+    let psi0 = with_norm(psi0, 3.0);
+    for time_step in [TimeStep::Real(0.1), TimeStep::Imaginary(0.1)] {
+        let mut by_call = psi0.clone();
+        let records = run(&mut by_call, &terms, time_step, 3, cap(2));
+
+        let mut psi = psi0.clone();
+        let mut stepper = TebdStepper::new(&mut psi, &terms, time_step, cap(2)).expect("stepper");
+        let (mut norm_product, mut total) = (1.0, 0.0);
+        for expected in &records {
+            let record = stepper.step().expect("step");
+            assert_eq!(record.step, expected.step);
+            assert_eq!(record.max_bond, expected.max_bond);
+            assert_eq!(record.norm, expected.norm);
+            assert_eq!(record.trunc_err_sum, expected.trunc_err_sum);
+            assert!(
+                record.trunc_err_sum > 1e-3,
+                "every step must truncate: {record:?}"
+            );
+            total += norm_product * expected.trunc_err_sum;
+            norm_product *= expected.norm;
+            assert!((stepper.norm_product() - norm_product).abs() < 1e-12 * norm_product);
+            assert!((stepper.total_trunc_err() - total).abs() < 1e-12 * total);
+        }
+        assert_eq!(
+            distance(&state_vector(&psi), &state_vector(&by_call)),
+            0.0,
+            "{time_step:?}"
+        );
+    }
+}
+
+/// With `chi_max = 2`, every real-time step leaves the evolved state within
+/// `total_trunc_err` of the untruncated evolution:
+/// `‖S^k psi0 − norm_product · psi‖ ≤ total_trunc_err`. After the first step
+/// that is the bound its record's `trunc_err_sum` states.
 #[test]
 fn truncation_error_bounds_the_state_error() {
     let (terms, psi0) = fixture();
+    let psi0 = with_norm(psi0, 3.0);
     let time_step = TimeStep::Real(0.1);
-    let untruncated = matvec(&dense_step(&terms, &PHYS, time_step), &state_vector(&psi0));
+    let untruncated = dense_trajectory(&psi0, &terms, &PHYS, time_step, 3);
     let mut psi = psi0.clone();
-    let record = run(&mut psi, &terms, time_step, 1, cap(2)).remove(0);
-    assert!(
-        record.trunc_err_sum > 1e-3,
-        "fixture must actually truncate, got {}",
-        record.trunc_err_sum
-    );
-    assert!(record.max_bond <= 2, "{record:?}");
-    assert_eq!(record.max_bond, psi.max_bond_dim());
-    let rescaled = state_vector(&psi).scaled(C64::new(record.norm, 0.0));
-    let err = distance(&rescaled, &untruncated);
-    assert!(
-        err <= record.trunc_err_sum + 1e-12,
-        "state error {err} exceeds trunc_err_sum {}",
-        record.trunc_err_sum
-    );
+    let mut stepper = TebdStepper::new(&mut psi, &terms, time_step, cap(2)).expect("stepper");
+    for (step, untruncated) in untruncated[1..].iter().enumerate() {
+        let record = stepper.step().expect("step");
+        assert!(
+            record.trunc_err_sum > 1e-3,
+            "fixture must actually truncate, got {}",
+            record.trunc_err_sum
+        );
+        assert!(record.max_bond <= 2, "{record:?}");
+        assert_eq!(record.max_bond, stepper.state().max_bond_dim());
+        if step == 0 {
+            assert_eq!(stepper.norm_product(), record.norm);
+            assert_eq!(stepper.total_trunc_err(), record.trunc_err_sum);
+        }
+        let err = distance(&evolved_vector(&stepper), untruncated);
+        let bound = stepper.total_trunc_err();
+        assert!(
+            err > 1e-3 && err <= bound + 1e-12,
+            "step {step}: state error {err}, bound {bound}"
+        );
+    }
 }
 
 /// The truncation target is relative to the state norm: the same state at
@@ -366,22 +467,28 @@ fn each_record_covers_its_own_step() {
     );
 }
 
-/// A 2-site `f32` chain with every dimension 1 and bond term `h = -c`:
-/// every tensor is a scalar, so each imaginary-time step multiplies the norm
-/// by `exp(c tau)` up to rounding. A step whose factor underflows `f32` leaves a
-/// zero state.
+/// A 2-site `f32` chain with every dimension 1, amplitude 1 and bond term `h`,
+/// with that term: every tensor is a scalar, so each imaginary-time step
+/// multiplies the state by `exp(-h tau)` up to rounding.
+fn scalar_chain(h: f32) -> (DenseMps<f32>, [DenseTensor<f32>; 1]) {
+    let mut term = DenseTensor::<f32>::zeros(vec![1, 1, 1, 1]);
+    term.set([0, 0, 0, 0], h);
+    let psi = Mps::from_sites(vec![DenseTensor::ones(vec![1, 1, 1]); 2]);
+    (psi, [term])
+}
+
+/// On [`scalar_chain`] with `h = -c`, the norm of each step is `exp(c tau)`. A
+/// step whose factor underflows `f32` leaves a zero state.
 #[test]
 fn f32_imaginary_time_tracks_scalar_growth_until_it_underflows() {
     let scalar_run = |c: f32, tau: f64| {
-        let mut psi: DenseMps<f32> = Mps::from_sites(vec![DenseTensor::ones(vec![1, 1, 1]); 2]);
-        let mut h = DenseTensor::<f32>::zeros(vec![1, 1, 1, 1]);
-        h.set([0, 0, 0, 0], -c);
+        let (mut psi, terms) = scalar_chain(-c);
         let params = TebdParams {
             time_step: TimeStep::Imaginary(tau),
             n_steps: 2,
             trunc: NO_TRUNC,
         };
-        tebd(&mut psi, &[h], &params)
+        tebd(&mut psi, &terms, &params)
     };
 
     let records = scalar_run(1.0, 0.5).expect("finite growth");
@@ -395,12 +502,97 @@ fn f32_imaginary_time_tracks_scalar_growth_until_it_underflows() {
 
     let err = scalar_run(-200.0, 1.0).expect_err("exp(-200) underflows f32");
     assert!(
-        matches!(
-            err,
-            ariadnetor_algorithms::tebd::TebdError::NormBreakdown { step: 0 }
-        ),
+        matches!(err, TebdError::NormBreakdown { step: 0 }),
         "{err:?}"
     );
+}
+
+/// On [`scalar_chain`] with `h = ±40`, each imaginary-time step of length 1
+/// multiplies the state by `exp(∓40)`. Every step is renormalized, so the
+/// state stays at unit norm while the norm product leaves the `f32` range at
+/// the third step, at zero for `h = 40` and at infinity for `h = -40`. The
+/// steps truncate nothing, so the total error is zero until a step starts
+/// from an infinite norm product.
+#[test]
+fn norm_product_can_leave_the_range_while_the_state_stays_normalized() {
+    for (h, limit) in [(40.0, 0.0), (-40.0, f32::INFINITY)] {
+        let (mut psi, terms) = scalar_chain(h);
+        let mut stepper = TebdStepper::new(&mut psi, &terms, TimeStep::Imaginary(1.0), NO_TRUNC)
+            .expect("stepper");
+        for _ in 0..3 {
+            stepper.step().expect("each step starts from unit norm");
+            assert!((stepper.state().site(0).norm() - 1.0).abs() < 1e-6);
+            assert_eq!(stepper.total_trunc_err(), 0.0, "h = {h}");
+        }
+        assert_eq!(stepper.norm_product(), limit, "h = {h}");
+        stepper.step().expect("each step starts from unit norm");
+        assert_eq!(
+            stepper.total_trunc_err().is_finite(),
+            limit == 0.0,
+            "h = {h}"
+        );
+    }
+}
+
+/// [`scalar_chain`] of norm `1e30`, multiplied by `exp(-110) = 1.7e-48` per
+/// step. The first step leaves the norm at `1.7e-18`; the second starts from
+/// unit norm and underflows `f32` to zero. The error names the second step,
+/// and the norm product keeps the first step's value.
+#[test]
+fn breakdown_after_a_completed_step_leaves_the_norm_product() {
+    let (mut psi, terms) = scalar_chain(110.0);
+    psi.site_mut(0).scale(1e30);
+    let mut stepper =
+        TebdStepper::new(&mut psi, &terms, TimeStep::Imaginary(1.0), NO_TRUNC).expect("stepper");
+    let first = stepper.step().expect("the initial norm offsets the decay");
+    let expected = (1e30_f64 * (-110.0_f64).exp()) as f32;
+    assert!((first.norm - expected).abs() < 1e-4 * expected, "{first:?}");
+
+    let err = stepper.step().expect_err("exp(-110) underflows f32");
+    assert!(
+        matches!(err, TebdError::NormBreakdown { step: 1 }),
+        "{err:?}"
+    );
+    assert_eq!(stepper.norm_product(), first.norm);
+}
+
+/// The first gate, `exp(-X⊗X / 2)` on `|000⟩`, entangles sites 0 and 1, and
+/// `chi_max = 1` truncates it. The gates of the second bond multiply the
+/// state by `exp(-shift)` in total. With `shift = 0` the step returns `Ok` and
+/// its truncation error counts; with `shift = 110` the state underflows `f32`
+/// after the same truncation, and the failed step's error must not count.
+#[test]
+fn breakdown_leaves_out_the_truncation_error_of_the_failing_step() {
+    let step = |shift: f32| {
+        let mut up = DenseTensor::<f32>::zeros(vec![1, 2, 1]);
+        up.set([0, 0, 0], 1.0);
+        let mut psi: DenseMps<f32> = Mps::from_sites(vec![up; 3]);
+        let mut flip = DenseTensor::<f32>::zeros(vec![2, 2, 2, 2]);
+        for i in 0..2 {
+            for j in 0..2 {
+                flip.set([i, j, 1 - i, 1 - j], 1.0);
+            }
+        }
+        let shifted = DenseTensor::eye(4)
+            .scaled(shift)
+            .reshape_logical(vec![2, 2, 2, 2]);
+        let terms = [flip, shifted];
+        let mut stepper =
+            TebdStepper::new(&mut psi, &terms, TimeStep::Imaginary(1.0), cap(1)).expect("stepper");
+        let result = stepper.step();
+        (result, stepper.total_trunc_err())
+    };
+
+    let (completed, total) = step(0.0);
+    completed.expect("no shift, no underflow");
+    assert!(total > 0.1, "the step must truncate, got {total}");
+
+    let (failed, total) = step(110.0);
+    assert!(
+        matches!(failed, Err(TebdError::NormBreakdown { step: 0 })),
+        "{failed:?}"
+    );
+    assert_eq!(total, 0.0);
 }
 
 /// `S_i · S_{i+1} = Sz Sz + (S+ S- + S- S+) / 2` with legs

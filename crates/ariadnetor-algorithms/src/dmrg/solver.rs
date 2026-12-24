@@ -14,8 +14,7 @@
 //! Helper functions [`validate_eigensolver_params`] and
 //! [`eigensolver_tol`] centralize the per-variant param sanity checks
 //! and tolerance extraction so [`super::sweep::sweep_2site`] and the
-//! heff entry points don't drift; the latter share
-//! [`check_step_eigensolver_params`], which builds on both.
+//! heff entry points don't drift.
 
 use ariadnetor_core::{Scalar, try_real_from_f64};
 

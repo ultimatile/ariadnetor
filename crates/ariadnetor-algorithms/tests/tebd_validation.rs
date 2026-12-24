@@ -1,8 +1,8 @@
-//! Error paths of the Dense TEBD driver. Every rejected input returns
-//! before touching the state; a state whose norm breaks down is left as the
+//! Error paths of the Dense TEBD driver and stepper. Every rejected input
+//! returns before touching the state; a state whose norm breaks down is left as the
 //! failing step produced it.
 
-use ariadnetor_algorithms::tebd::{TebdError, TebdParams, TimeStep, tebd};
+use ariadnetor_algorithms::tebd::{TebdError, TebdParams, TebdStepper, TimeStep, tebd};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
     NO_TRUNC, random_bond_terms_c64, random_mps_c64, random_mps_unknown_f64,
 };
@@ -48,8 +48,9 @@ fn assert_unchanged<T: Scalar + PartialEq>(out: &DenseMps<T>, psi: &DenseMps<T>)
     }
 }
 
-/// Run `tebd` on a copy of `psi`, expecting an error, and check that the
-/// copy is left exactly as it was.
+/// Run `tebd` and then build a `TebdStepper` on one copy of `psi`, expecting
+/// the same error from both, and check after each that the copy is left
+/// exactly as it was.
 fn rejected<T: Scalar + PartialEq>(
     psi: &DenseMps<T>,
     terms: &[DenseTensor<T>],
@@ -59,6 +60,13 @@ fn rejected<T: Scalar + PartialEq>(
     let Err(err) = tebd(&mut out, terms, params) else {
         panic!("must be rejected");
     };
+    assert_unchanged(&out, psi);
+    let Err(stepper_err) =
+        TebdStepper::new(&mut out, terms, params.time_step, params.trunc.clone())
+    else {
+        panic!("must be rejected by the stepper too");
+    };
+    assert_eq!(format!("{stepper_err:?}"), format!("{err:?}"));
     assert_unchanged(&out, psi);
     err
 }
@@ -260,4 +268,15 @@ fn an_all_zero_state_breaks_down_in_the_first_step() {
     // driver returned before normalizing it.
     assert_eq!(*out.canonical_form(), CanonicalForm::Mixed { center: 0 });
     assert_eq!(out.site(0).norm(), 0.0);
+
+    let mut out = zero.clone();
+    let mut stepper =
+        TebdStepper::new(&mut out, &terms, TimeStep::Real(0.1), NO_TRUNC).expect("valid inputs");
+    let err = stepper.step().expect_err("zero state");
+    assert!(
+        matches!(err, TebdError::NormBreakdown { step: 0 }),
+        "{err:?}"
+    );
+    assert_eq!(stepper.norm_product(), 1.0);
+    assert_eq!(stepper.total_trunc_err(), 0.0);
 }

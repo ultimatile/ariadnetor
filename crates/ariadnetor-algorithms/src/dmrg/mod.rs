@@ -8,8 +8,7 @@
 //! BlockSparse / U(1) paths. Internally the driver runs a local
 //! 2-site update step in two parallel forms (Dense and BlockSparse /
 //! U(1)) — effective Hamiltonian + local-eigensolver drive (Lanczos
-//! by default, ARPACK behind the `arpack` feature; the BlockSparse
-//! path reuses the Dense Krylov family through a flat-buffer adapter)
+//! by default, ARPACK behind the `arpack` feature)
 //! plus a truncated-SVD split — but these per-step primitives are
 //! crate-internal, not part of the exposed surface. The driver shares
 //! `DmrgSweepParams`, `DmrgSweepError`, `DmrgResult`,
