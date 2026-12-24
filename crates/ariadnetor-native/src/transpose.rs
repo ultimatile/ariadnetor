@@ -11,10 +11,12 @@
 //! `strided_perm::copy_into`. For real types conjugation is the identity, so a
 //! real `conj = true` transpose is a plain copy.
 //!
-//! strided-perm runs on a dedicated `threadteam` pool, not on the global Rayon
-//! pool, sized from the global Rayon pool's width on first parallel use.
+//! A copy that strided-perm splits runs on a dedicated `threadteam` pool, not
+//! on the global Rayon pool; any other copy runs on the calling thread.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, TryLockError};
+use std::thread;
+use std::time::Duration;
 
 use ariadnetor_core::Scalar;
 use ariadnetor_core::backend::{BackendError, ExecPolicy, MemoryOrder, TransposeDescriptor};
@@ -167,8 +169,12 @@ fn strided_with<T: Scalar>(
         .map(stride_to_isize)
         .collect();
     let src = StridedView::new(input, &dims, &src_strides, 0).map_err(strided_failure)?;
+    let len = output.len();
     let mut dst = StridedViewMut::new(output, &dims, &dst_strides, 0).map_err(strided_failure)?;
-    copy(&mut dst, &src, exec_for(policy)).map_err(strided_failure)
+    in_turn(&WORKER_TURN, exec_for(policy), len, |exec| {
+        copy(&mut dst, &src, exec)
+    })
+    .map_err(strided_failure)
 }
 
 /// Convert a stride to the `isize` strided-view takes.
@@ -185,28 +191,79 @@ fn strided_failure(e: impl std::fmt::Display) -> BackendError {
 }
 
 /// The process-wide pool the strided-perm route runs parallel copies on,
-/// built on first use. `None` when the pool could not be built; parallel
-/// copies then run serially.
+/// built for the first transpose allowed more than one slot, whatever its
+/// size. `None` when the pool could not be built; copies then run serially.
 static POOL: OnceLock<Option<Pool>> = OnceLock::new();
 
-/// The shared pool, sized from the global Rayon pool's width so that
-/// `RAYON_NUM_THREADS` bounds this pool's width as it bounds the global
-/// pool's. The two pools are separate thread sets.
-///
-/// `exec_in` reaches this only off Rayon workers, so `current_num_threads`
-/// reads the global pool, not a caller's custom pool.
+/// The shared pool. Its threads are separate from the global Rayon pool's.
 fn pool() -> Option<&'static Pool> {
-    POOL.get_or_init(|| {
-        assert!(
-            !on_rayon_worker(),
-            "the transpose pool must be sized off Rayon workers"
-        );
+    POOL.get_or_init(build_pool).as_ref()
+}
+
+/// Build a pool as wide as the global Rayon pool, so that a limit on that
+/// pool, such as `RAYON_NUM_THREADS`, limits this one too. The caller may be a
+/// worker of any Rayon pool.
+fn build_pool() -> Option<Pool> {
+    on_plain_thread(|| {
         Pool::builder()
             .threads(rayon::current_num_threads())
             .build()
             .ok()
     })
-    .as_ref()
+}
+
+/// Run `build` on a new thread, which belongs to no Rayon pool, and return
+/// its result. `None` when the thread cannot be spawned or `build` panics, as
+/// `rayon::current_num_threads` does when the global pool cannot be started.
+///
+/// `build_pool` needs such a thread when its caller is a Rayon worker:
+///
+/// * `rayon::current_num_threads` reads the pool of the calling worker, and
+///   Rayon has no function that reads the global pool's width from there.
+/// * `PoolBuilder::build` can wait inside Rayon, where a worker runs other
+///   jobs of its pool. A transpose among them would re-enter the
+///   initialisation of `POOL` and hang. Joining a thread runs no Rayon job.
+fn on_plain_thread(build: impl FnOnce() -> Option<Pool> + Send + 'static) -> Option<Pool> {
+    let handle = thread::Builder::new().spawn(build).ok()?;
+    handle.join().ok().flatten()
+}
+
+/// Held by a Rayon worker during a copy that strided-perm's estimate would
+/// split over the shared pool.
+static WORKER_TURN: Mutex<()> = Mutex::new(());
+
+/// Run `copy` on `len` elements with `exec`, narrowed to the width that
+/// strided-perm's estimate gives such a copy. When that is more than one slot,
+/// the caller is a Rayon worker and another worker holds `turn`, `copy` gets a
+/// serial token instead.
+///
+/// The items of an outer `par_iter` tend to transpose at the same time. The
+/// pool is no wider than the global Rayon pool, so if every worker handed its
+/// copy over, a batch that already fills the cores would gain none and pay for
+/// the hand-over. A lone call, such as one made directly inside
+/// `ThreadPool::install`, finds the turn free.
+fn in_turn<'p, R>(
+    turn: &Mutex<()>,
+    exec: Exec<'p>,
+    len: usize,
+    copy: impl FnOnce(Exec<'p>) -> R,
+) -> R {
+    // strided-perm narrows the token by the same estimate. Doing it here first
+    // keeps a copy too small to split from holding the turn.
+    let estimate = Duration::from_secs_f64(len as f64 * strided_perm::copy_ns_per_element() * 1e-9);
+    let width = exec.width_for(estimate, 1);
+    let exec = exec.limit(width);
+    if width.get() == 1 || rayon::current_thread_index().is_none() {
+        return copy(exec);
+    }
+    // Bound to a name so that the turn is held until `copy` returns. The lock
+    // guards no data, so one poisoned by a panicking copy is as good as free.
+    let turn = turn.try_lock();
+    let exec = match turn {
+        Err(TryLockError::WouldBlock) => Exec::serial(),
+        Ok(_) | Err(TryLockError::Poisoned(_)) => exec,
+    };
+    copy(exec)
 }
 
 /// The placement token for a strided-perm copy under `policy`, on the
@@ -217,36 +274,30 @@ fn exec_for(policy: ExecPolicy) -> Exec<'static> {
 
 /// Map `policy` to a token on the pool `pool` yields.
 ///
-/// `pool` is called only once the serial cases are settled, so a call from a
-/// Rayon worker neither runs on the pool nor initialises it.
+/// * `Sequential` → one slot.
+/// * `Parallel(0)` → on a Rayon worker, as many slots as its pool has threads,
+///   so that a caller inside a narrower pool keeps each copy within that width.
+///   Elsewhere, the whole width of `pool`.
+/// * `Parallel(n)` → `n` slots.
 ///
-/// * `Sequential` → serial.
-/// * Any policy on a Rayon worker → serial. A Rayon worker that blocks on
-///   another pool's `install` keeps stealing jobs from its own pool onto the
-///   blocked stack, so parallel transposes issued from inside a `par_iter`
-///   pile up on worker stacks until one overflows. Running such a call on
-///   the worker itself avoids entering the pool at all.
-/// * `Parallel(0)` → the pool's whole width; `Parallel(n)` → `n` slots,
-///   clamped to the width by `Exec::new`. strided-perm narrows the width
-///   further when the copy is too small to repay a fan-out.
-/// * No pool → serial.
+/// One slot gives a serial token without calling `pool`. Without a pool the
+/// token is serial too. `Exec::new` clamps the slots to the pool's width.
 fn exec_in<'p>(pool: impl FnOnce() -> Option<&'p Pool>, policy: ExecPolicy) -> Exec<'p> {
-    let n = match policy {
-        ExecPolicy::Sequential => return Exec::serial(),
-        ExecPolicy::Parallel(_) if on_rayon_worker() => return Exec::serial(),
+    let budget = match policy {
+        ExecPolicy::Sequential => 1,
+        ExecPolicy::Parallel(0) if rayon::current_thread_index().is_none() => usize::MAX,
+        ExecPolicy::Parallel(0) => rayon::current_num_threads(),
         ExecPolicy::Parallel(n) => n,
     };
+    if budget == 1 {
+        return Exec::serial();
+    }
     let Some(pool) = pool() else {
         return Exec::serial();
     };
-    // `Exec::new` fails only on a zero budget; the width is nonzero and the
-    // other arm has `n > 0`.
-    let budget = if n == 0 { pool.width().get() } else { n };
+    // `Exec::new` fails only on a zero budget, and a Rayon pool has at least
+    // one thread.
     Exec::new(pool, budget).expect("the budget is nonzero")
-}
-
-fn on_rayon_worker() -> bool {
-    rayon::current_thread_index().is_some()
 }
 
 /// Compute contiguous strides for a given shape and memory order.

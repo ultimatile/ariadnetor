@@ -60,6 +60,20 @@ pub(crate) fn to_faer_par(policy: ExecPolicy) -> faer::Par {
 /// `Parallel(n)` is a partitioning hint rather than a thread count.
 /// Holds a `PerformanceManager` that drives the `par_for_*` dispatch
 /// decisions for each op based on a hardware-aware threshold table.
+///
+/// # Transpose pool
+///
+/// Transposes that strided-perm splits run on a dedicated pool as wide as the
+/// global Rayon pool. Any transpose under `ExecPolicy::Parallel` may build it,
+/// even one too small to split, and it is kept for the life of the process.
+///
+/// * Building it starts the global Rayon pool if nothing has yet, so configure
+///   that pool first.
+/// * On Linux, the threads started then inherit the CPU affinity of the thread
+///   whose transpose needed the pool first, which may be one inside a
+///   permutation or a contraction. An application that restricts its Rayon
+///   workers to some cores should first run a transpose under
+///   `ExecPolicy::Parallel(0)` from an unrestricted thread outside Rayon.
 #[derive(Debug, Clone)]
 pub struct NativeBackend {
     perf: PerformanceManager,
@@ -150,10 +164,17 @@ impl ComputeBackend for NativeBackend {
     /// Transpose tensor axes according to permutation.
     ///
     /// Copies through strided-perm, conjugating each element of a complex
-    /// type when `conj` is set. Under `ExecPolicy::Parallel(n)` the copy runs
-    /// on a dedicated pool sized from the global Rayon pool, using at most
-    /// `n` of its threads (all of them for `n == 0`) and fewer when the copy
-    /// is small; a call made on a Rayon worker runs on the calling thread.
+    /// type when `conj` is set. Under `ExecPolicy::Parallel(n)` strided-perm
+    /// may split the copy over at most `n` threads of the transpose pool that
+    /// [`NativeBackend`] describes; a copy it does not split runs on the
+    /// calling thread. For `n == 0` the limit is the width of the current
+    /// Rayon pool (the global one unless the caller installed another). The
+    /// limit holds for each call, not for concurrent calls together.
+    ///
+    /// Calls made on Rayon workers use the transpose pool one at a time: while
+    /// one does, the others copy on their calling threads. The worker whose
+    /// copy is on the pool blocks until it is done and runs no other job of its
+    /// own pool meanwhile.
     ///
     /// # Errors
     ///

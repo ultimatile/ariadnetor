@@ -217,8 +217,7 @@ fn run_transpose<T: Sample>(
 
 const ORDERS: [MemoryOrder; 2] = [MemoryOrder::RowMajor, MemoryOrder::ColumnMajor];
 /// `Parallel(1)` is a one-slot budget, and `Parallel(64)` exceeds the pool's
-/// width on any host with fewer than 64 Rayon threads, so both edges of the
-/// budget clamp are copied for real there.
+/// width on any host with fewer than 64 Rayon threads.
 const POLICIES: [ExecPolicy; 5] = [
     ExecPolicy::Sequential,
     ExecPolicy::Parallel(0),
@@ -290,8 +289,8 @@ fn c32_matches_reference() {
 }
 
 /// At 1_572_864 elements the copy, plain or conjugating, is large enough to
-/// split on every host class: strided-perm 0.15's per-element copy rate times
-/// the element count clears three times threadteam 0.6's dispatch cost for a
+/// split on every host class: strided-perm's per-element copy rate times
+/// the element count clears three times threadteam's dispatch cost for a
 /// caller outside the pool. How wide it goes still depends on the host, so
 /// only the output is asserted.
 fn check_large<T: Sample>() {
