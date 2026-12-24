@@ -21,6 +21,9 @@ mod svd;
 mod transpose;
 mod tridiag_eigh;
 
+#[cfg(test)]
+mod test_util;
+
 use std::num::NonZeroUsize;
 use std::sync::{Arc, OnceLock};
 
@@ -31,6 +34,8 @@ use ariadnetor_core::backend::{
     SolveDescriptor, SvdDescriptor, TransposeDescriptor, TridiagEighDescriptor,
 };
 use num_complex::Complex;
+
+use performance::{decomposition_size, gemm_size};
 
 pub use performance::{PerformanceManager, ThresholdTable};
 
@@ -296,17 +301,17 @@ impl ComputeBackend for NativeBackend {
     }
 
     fn par_for_svd(&self, m: usize, n: usize) -> ExecPolicy {
-        let work_proxy = (m as f64 * n as f64 * m.min(n) as f64).cbrt() as usize;
+        let work_proxy = decomposition_size(m, n);
         PerformanceManager::policy_by_n(self.perf.thresholds().svd, work_proxy)
     }
 
     fn par_for_qr(&self, m: usize, n: usize) -> ExecPolicy {
-        let work_proxy = (m as f64 * n as f64 * m.min(n) as f64).cbrt() as usize;
+        let work_proxy = decomposition_size(m, n);
         PerformanceManager::policy_by_n(self.perf.thresholds().qr, work_proxy)
     }
 
     fn par_for_lq(&self, m: usize, n: usize) -> ExecPolicy {
-        let work_proxy = (m as f64 * n as f64 * m.min(n) as f64).cbrt() as usize;
+        let work_proxy = decomposition_size(m, n);
         PerformanceManager::policy_by_n(self.perf.thresholds().lq, work_proxy)
     }
 
@@ -319,7 +324,7 @@ impl ComputeBackend for NativeBackend {
     }
 
     fn par_for_gemm(&self, m: usize, n: usize, k: usize) -> ExecPolicy {
-        let work_proxy = (m as f64 * n as f64 * k as f64).cbrt() as usize;
+        let work_proxy = gemm_size(m, n, k);
         PerformanceManager::policy_by_n(self.perf.thresholds().gemm, work_proxy)
     }
 

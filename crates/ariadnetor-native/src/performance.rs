@@ -123,6 +123,18 @@ impl ThresholdTable {
     }
 }
 
+/// The size of a GEMM with an `m` by `n` result and inner extent `k`: the cube
+/// root of `m * n * k`, computed in floating point and truncated.
+pub(crate) fn gemm_size(m: usize, n: usize, k: usize) -> usize {
+    (m as f64 * n as f64 * k as f64).cbrt() as usize
+}
+
+/// The size of an SVD, a QR or an LQ of an `m` by `n` matrix: that of a GEMM with
+/// the same `m` and `n` and the inner extent `min(m, n)`.
+pub(crate) fn decomposition_size(m: usize, n: usize) -> usize {
+    gemm_size(m, n, m.min(n))
+}
+
 /// Pairs a `ThresholdTable` with the comparison logic used by
 /// `NativeBackend::par_for_*` to translate a problem-size key into an
 /// `ExecPolicy`.

@@ -1,16 +1,10 @@
 //! Placement-token and pool-construction tests for the strided-perm route.
 
 use super::*;
+use crate::test_util::rayon_pool;
 
 fn pool_of(threads: usize) -> Pool {
     Pool::builder().threads(threads).build().unwrap()
-}
-
-fn rayon_pool(threads: usize) -> rayon::ThreadPool {
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()
-        .unwrap()
 }
 
 fn budget(exec: Exec<'_>) -> usize {
