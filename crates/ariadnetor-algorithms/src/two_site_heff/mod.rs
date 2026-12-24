@@ -3,9 +3,7 @@
 //! through [`LinearOp`](crate::krylov::LinearOp), so that a Krylov
 //! solver can drive it without materializing it as a dense matrix.
 //!
-//! [`EffectiveHamiltonian2Site`] is the Dense operator and
-//! [`EffectiveHamiltonian2SiteBlockSparse`] the BlockSparse / U(1) one.
-//! Their constructors check that the contracted tensors' shapes and
+//! The constructors check that the contracted tensors' shapes and
 //! sectors fit each other and the block's legs, so an operator that
 //! exists can be applied. They look at no tensor values, which leaves two
 //! requirements to the caller:
@@ -58,9 +56,6 @@ where
     St: Storage + StorageFor<L>,
     L: TensorLayout,
 {
-    /// Look up the operands of the block at `(site, site + 1)`, checking
-    /// the chain lengths, the site, that both environments are present,
-    /// and every operand's rank.
     fn locate(
         envs: &'op BraketEnvs<St, L>,
         mps: &'mps Mps<St, L>,
@@ -106,7 +101,6 @@ where
     }
 }
 
-/// `ShapeMismatch` on `field` unless `actual == expected`.
 fn check_eq(
     site: usize,
     expected: usize,
@@ -125,7 +119,6 @@ fn check_eq(
     }
 }
 
-/// `ShapeMismatch` on `field` unless `actual >= 1`.
 fn check_nonempty(site: usize, actual: usize, field: &'static str) -> Result<(), TwoSiteHeffError> {
     if actual >= 1 {
         Ok(())

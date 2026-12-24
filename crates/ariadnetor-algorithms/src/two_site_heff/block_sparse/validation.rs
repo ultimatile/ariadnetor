@@ -1,6 +1,3 @@
-//! Checks of the BlockSparse operands beyond their ranks, run before the
-//! operator is built.
-
 use ariadnetor_core::Scalar;
 use ariadnetor_tensor::{BlockSparseLayout, BlockSparseStorage, QNIndex, Sector};
 

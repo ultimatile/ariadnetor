@@ -1,10 +1,6 @@
 //! Shared algorithms-level fixtures for this crate's tests, examples, and
-//! benchmarks: U(1) MPS / MPO chains (`fixtures`) and Dense builders and
-//! dense references (`dense_fixtures`), and at the root `PanicCase` and
-//! `panic_message` for tables of panic cases, `other_order`, the memory
-//! order other than a given one, and `envs_at`, the environments of a
-//! two-site block. The tensor-layer densify /
-//! leg helpers live in `ariadnetor_tensor::test_fixtures`.
+//! benchmarks. The tensor-layer densify / leg helpers live in
+//! `ariadnetor_tensor::test_fixtures`.
 //!
 //! The module is gated on `cfg(any(test, feature = "test-fixtures"))`:
 //! this crate's own unit tests reach it as `crate::test_fixtures` under
@@ -33,13 +29,7 @@ pub fn other_order(order: MemoryOrder) -> MemoryOrder {
 }
 
 /// The environments of `⟨bra|mpo|ket⟩` with the left ones advanced to
-/// `site`: `left(site)` is present, and so is `right(site + 2)` where the
-/// chain has a site `site + 1`.
-///
-/// # Panics
-///
-/// Panics if [`BraketEnvs`] rejects the chains, or if they have fewer
-/// than `site` sites.
+/// `site`.
 pub fn envs_at<T, St, L>(
     bra: &Mps<St, L>,
     mpo: &Mpo<St, L>,

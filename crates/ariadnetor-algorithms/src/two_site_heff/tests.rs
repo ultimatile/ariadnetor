@@ -1,10 +1,3 @@
-//! Tests of the effective Hamiltonian constructors and matvecs.
-//!
-//! Unless a test builds its own, the chain has four sites and the block
-//! under test sits at sites 1 and 2, so that both environments are
-//! contractions rather than boundaries and the `site` an error reports
-//! is not 0.
-
 use super::TwoSiteHeffError;
 use crate::test_fixtures::envs_at;
 use ariadnetor_core::Scalar;
@@ -14,10 +7,10 @@ use ariadnetor_tensor::{Storage, StorageFor, TensorLayout};
 mod block_sparse;
 mod dense;
 
-/// Left site of the block under test.
+/// Left site of the block under test, inside the chain so that both
+/// environments are contractions rather than boundaries.
 const SITE: usize = 1;
 
-/// `ShapeMismatch` at `SITE`.
 fn shape(field: &'static str, expected: usize, actual: usize) -> TwoSiteHeffError {
     TwoSiteHeffError::ShapeMismatch {
         site: SITE,
@@ -27,9 +20,7 @@ fn shape(field: &'static str, expected: usize, actual: usize) -> TwoSiteHeffErro
     }
 }
 
-/// Check that a constructor rejects unequal lengths, sites without a
-/// right neighbor and missing environments. `mps` and `mpo` are a valid
-/// four-site chain, and `error_at` is the error the constructor returns.
+/// `mps` and `mpo` must be a valid four-site chain.
 fn assert_rejects_bad_lengths_sites_and_stale_envs<T, St, L>(
     mps: &Mps<St, L>,
     mpo: &Mpo<St, L>,

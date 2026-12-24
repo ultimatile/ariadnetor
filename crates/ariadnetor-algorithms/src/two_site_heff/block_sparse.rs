@@ -1,30 +1,3 @@
-//! The BlockSparse / U(1) 2-site effective Hamiltonian.
-//!
-//! ## Flat-buffer adapter
-//!
-//! [`LinearOp`] works on flat `DenseTensor<T>` vectors, so that the
-//! Krylov solvers need no BlockSparse path of their own. `apply` goes
-//! through three steps:
-//!
-//! 1. **Scatter** the flat input into a clone of the psi template, a
-//!    zero `BlockSparseTensor` whose legs and flux are those of the
-//!    two-site block.
-//! 2. **Contract** it with the env and MPO tensors in four [`tensordot`]
-//!    calls. Their natural output order `lhs_free | rhs_free` ends in
-//!    `[chi_l, d_i, d_{i+1}, chi_r]`, the input's leg order, so no axis
-//!    swap is needed.
-//! 3. **Gather** the rank-4 result back into a flat vector, walking the
-//!    template's blocks and looking each one up in the result by
-//!    coordinate.
-//!
-//! Symmetry preservation is structural: the template only allocates
-//! flux-allowed blocks, and `tensordot` propagates flux as
-//! `lhs.flux().fuse(rhs.flux())`. The constructor requires identity flux
-//! of the env and MPO tensors, so the output's flux equals the block's.
-//!
-//! The operator owns the template, so an `apply` clones it instead of
-//! building it anew.
-
 use std::sync::Arc;
 
 use ariadnetor_core::{ComputeBackend, Scalar};
@@ -63,9 +36,6 @@ where
     /// path (`scatter_flat_to_template`) does not clone the coord
     /// `Vec` on every Lanczos / ARPACK iteration.
     block_coords: Vec<BlockCoord>,
-    /// Host substrate handle; the matvec body's contractions dispatch
-    /// through it. The operator is host-pinned, so this is a concrete
-    /// `Arc<Host>` rather than an erased call-site backend.
     backend: Arc<Host>,
     psi_flux: S,
     dim: usize,
@@ -80,12 +50,6 @@ where
     ///
     /// The MPS only supplies the block's legs and flux; see the
     /// [module docs](super) for what the environments must hold.
-    ///
-    /// # Errors
-    ///
-    /// Any [`TwoSiteHeffError`] variant. `OrderMismatch` covers the four
-    /// contracted operands only: the psi template derived from the MPS
-    /// sites is built in host order whatever theirs is.
     pub(crate) fn new(
         envs: &'a BraketEnvs<BlockSparseStorage<T>, BlockSparseLayout<S>>,
         mps: &Mps<BlockSparseStorage<T>, BlockSparseLayout<S>>,

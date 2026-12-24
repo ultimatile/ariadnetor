@@ -6,8 +6,7 @@
 //! chain charge in `MPS[2].right_bond = U1(1)` (per-site fluxes
 //! identity) so an extended-env path runs without the flux check
 //! overlapping. A complex variant of the n=2 fixture exercises the
-//! `Scalar = Complex<f64>` matvec path. `densify_chain_f64`
-//! turns a U(1) chain into the Dense chain it stands for.
+//! `Scalar = Complex<f64>` matvec path.
 
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain};
 use ariadnetor_tensor::test_fixtures::{densify_bsp_f64, legs};
