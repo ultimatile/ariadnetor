@@ -4,14 +4,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::thread::{self, ThreadId};
 
 use ariadnetor_core::backend::{
-    EigDescriptor, EighDescriptor, GemmDescriptor, LqDescriptor, MemoryOrder, QrDescriptor,
-    SolveDescriptor, SvdDescriptor, TransposeDescriptor, TridiagEighDescriptor,
+    ComputeBackend, EigDescriptor, EighDescriptor, GemmDescriptor, LqDescriptor, MemoryOrder,
+    QrDescriptor, SolveDescriptor, SvdDescriptor, TransposeDescriptor, TridiagEighDescriptor,
 };
 use num_complex::Complex;
 
 use super::*;
-use crate::ThresholdTable;
 use crate::test_util::rayon_pool;
+use crate::{NativeBackend, ThresholdTable};
 
 /// Where a kernel ran.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -319,4 +319,17 @@ fn a_transpose_stays_on_the_calling_thread() {
         policy: POLICY,
     });
     assert_eq!(place_of_op(op), here());
+}
+
+/// The slices are too short for the extents, so the kernel panics. That poisons
+/// the shared turn if the op was handed over, and leaves it alone otherwise.
+#[test]
+fn an_op_of_the_backend_is_handed_over_under_the_shared_turn() {
+    let [(_, OpDesc::Gemm(desc)), ..] = rectangular_ops((64, 512), 256) else {
+        unreachable!("the first op is the GEMM")
+    };
+    let op = || NativeBackend::new().gemm(desc);
+    catch_unwind(AssertUnwindSafe(op)).unwrap_err();
+    assert!(JOB_TURN.is_poisoned());
+    JOB_TURN.clear_poison();
 }

@@ -5,7 +5,7 @@
 //! performs and runs directly on the diagonal / subdiagonal input. Only
 //! real kernels exist: a real symmetric tridiagonal matrix has a fully
 //! real eigensystem, and complex instantiations are rejected at the
-//! dispatch layer in `lib.rs`.
+//! dispatch layer in `dispatch.rs`.
 //!
 //! faer exposes no tridiagonal-specific scratch function (the inner
 //! `tridiag_evd` module is private), so the buffers are sized with
