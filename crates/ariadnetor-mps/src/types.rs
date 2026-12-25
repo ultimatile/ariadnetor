@@ -258,8 +258,9 @@ pub enum ApplyMethod {
     /// site like [`ZipUp`](ApplyMethod::ZipUp), and a `target_trunc_err` cutoff
     /// in the caller's Schmidt-value domain would need a dedicated truncated
     /// eigensolver (forming `ρ` moves truncation into the squared-eigenvalue
-    /// domain). Forming `ρ` also squares the Schmidt spectrum, so this method
-    /// loses Schmidt values below roughly `√ε` relative to the largest.
+    /// domain). Forming `ρ` also squares the Schmidt spectrum, so where
+    /// `chi_max` cuts a bond, Schmidt values below roughly `√ε` relative to the
+    /// largest can be lost even if `chi_max` has room for them.
     /// [`StreamingNaive`](ApplyMethod::StreamingNaive) with
     /// `forward_cap = None` truncates the same product without that floor.
     DensityMatrix,
