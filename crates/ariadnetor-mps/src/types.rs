@@ -259,8 +259,9 @@ pub enum ApplyMethod {
     /// in the caller's Schmidt-value domain would need a dedicated truncated
     /// eigensolver (forming `ρ` moves truncation into the squared-eigenvalue
     /// domain). Forming `ρ` also squares the Schmidt spectrum, so this method
-    /// carries the standard density-matrix `√ε` accuracy floor on very small
-    /// Schmidt values relative to [`ZipUp`](ApplyMethod::ZipUp).
+    /// loses Schmidt values below roughly `√ε` relative to the largest.
+    /// [`StreamingNaive`](ApplyMethod::StreamingNaive) with
+    /// `forward_cap = None` truncates the same product without that floor.
     DensityMatrix,
     /// Variational (fit) compression: minimize `‖φ − Wψ‖` at the fixed bond
     /// set by the initial guess, via single-site DMRG-style sweeps whose local
