@@ -7,10 +7,10 @@ use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction, Sector, U1
 
 use super::eig_block_sparse_with_policy_dense;
 use crate::block_sparse_decomp::BlockScalars;
-use crate::block_sparse_decomp::fused_sector::{
-    assemble_sector_matrix, compute_fused_sector_groups,
+use crate::test_util::{
+    DenseEigen, assert_eigenpairs_in, assert_invalid_argument, expand_block_sparse_eigen,
+    fill_block,
 };
-use crate::test_util::{assert_eigenpairs_in, assert_invalid_argument, fill_block};
 
 fn backend() -> NativeBackend {
     NativeBackend::new()
@@ -34,50 +34,36 @@ fn run<T: Scalar, S: Sector>(
     eig_block_sparse_with_policy_dense(&backend(), tensor, nrow, ExecPolicy::Sequential)
 }
 
-/// Per-sector eigenpair check: each column of `V_q` is a nonzero right
-/// eigenvector, `A_q V_q ≈ V_q diag(w_q)`, by [`assert_eigenpairs_in`], a
-/// failure naming the sector. This holds for the raw eigenpairs regardless
-/// of diagonalizability (no `V⁻¹`), so it covers defective and
-/// repeated-spectrum blocks too.
+/// Eigenpair check: each column of `V` is a nonzero right eigenvector,
+/// `A V ≈ V diag(w)`, by [`assert_eigenpairs_in`] on the operator expanded to
+/// one dense matrix. This holds for the raw eigenpairs regardless of
+/// diagonalizability (no `V⁻¹`), so it covers defective and
+/// repeated-spectrum blocks too. The expansion also pins the layout of `V`
+/// and the sectors of `w` to `bond`.
 fn verify_reconstruction<T, S: Sector>(
     tensor: &BlockSparseTensorData<T, S>,
     w: &BlockScalars<T::Complex, S>,
     v: &BlockSparseTensorData<T::Complex, S>,
-    nrow: usize,
-    order: MemoryOrder,
+    bond: &[(S, usize)],
 ) where
     T: Scalar<Real = f64>,
     T::Complex: Scalar<Real = f64>,
 {
-    let groups = compute_fused_sector_groups(tensor, nrow);
-    let v_groups = compute_fused_sector_groups(v, nrow);
-    // Completeness: eigenvalues and eigenvector bond carry exactly the matched
-    // fused sectors — no sector dropped, none spurious.
-    assert_eq!(w.values.len(), groups.len(), "eigenvalue sector count");
-    assert_eq!(v_groups.len(), groups.len(), "eigenvector sector count");
-    for group in &groups {
-        let original = assemble_sector_matrix(tensor, group, order);
-        let w_q: &[T::Complex] = w
-            .values
-            .iter()
-            .find(|(s, _)| *s == group.sector)
-            .map(|(_, vs)| vs.as_slice())
-            .unwrap();
-        let v_g = v_groups.iter().find(|g| g.sector == group.sector).unwrap();
-        let v_mat = assemble_sector_matrix(v, v_g, order);
-        assert_eigenpairs_in(
-            &format!("sector {:?}", group.sector),
-            &original,
-            w_q,
-            &v_mat,
-            group.n,
-            order,
-            1e-10,
-        );
-    }
+    let DenseEigen { a, w, v, n, order } = expand_block_sparse_eigen(tensor, w, v, bond);
+    assert_eigenpairs_in("operator", &a, &w, &v, n, order, 1e-10);
 }
 
 // -- Fixtures ----------------------------------------------------------------
+
+/// The fused sectors of the rank-2 `f64` fixture's row leg.
+const BOND_RANK2_F64: [(U1Sector, usize); 2] = [(U1Sector(0), 2), (U1Sector(1), 3)];
+
+/// The fused sectors of the rank-2 complex fixture's row leg.
+const BOND_RANK2_C64: [(U1Sector, usize); 2] = [(U1Sector(0), 2), (U1Sector(1), 1)];
+
+/// The fused sectors of the rank-4 fixture's two row legs: charge 1 arises
+/// from the tuples `(0, 1)` and `(1, 0)`, charges 0 and 2 from one tuple each.
+const BOND_RANK4: [(U1Sector, usize); 3] = [(U1Sector(0), 1), (U1Sector(1), 2), (U1Sector(2), 1)];
 
 /// Rank-2 U1, identity flux, non-symmetric real blocks: sector 0 is a 2×2
 /// rotation-like block `[[1, -2], [2, 1]]` with eigenvalues `1 ± 2i` (derived:
@@ -151,21 +137,21 @@ fn general_rank4_f64() -> BlockSparseTensorData<f64, U1Sector> {
 fn reconstruct_rank2_f64() {
     let a = general_rank2_f64();
     let (w, v) = run(&a, 1).unwrap();
-    verify_reconstruction(&a, &w, &v, 1, order());
+    verify_reconstruction(&a, &w, &v, &BOND_RANK2_F64);
 }
 
 #[test]
 fn reconstruct_rank2_complex() {
     let a = general_rank2_c64();
     let (w, v) = run(&a, 1).unwrap();
-    verify_reconstruction(&a, &w, &v, 1, order());
+    verify_reconstruction(&a, &w, &v, &BOND_RANK2_C64);
 }
 
 #[test]
 fn reconstruct_rank4_multi_tuple_nrow2() {
     let a = general_rank4_f64();
     let (w, v) = run(&a, 2).unwrap();
-    verify_reconstruction(&a, &w, &v, 2, order());
+    verify_reconstruction(&a, &w, &v, &BOND_RANK4);
 }
 
 // -- Complex spectrum --------------------------------------------------------
