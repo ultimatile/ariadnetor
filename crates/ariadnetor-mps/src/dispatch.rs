@@ -122,10 +122,10 @@ pub trait MpsOps<T: Scalar>: sealed::Sealed {
     where
         Self: Sized;
 
-    /// Apply an MPO to an MPS via the Stoudenmire-White zip-up algorithm:
-    /// right-canonicalize `psi`, then a single forward sweep with per-site
-    /// SVD truncated directly to `chi_max` (from `params.svd`) and no
-    /// backward pass. `params = None` keeps full rank (lossless).
+    /// Apply an MPO to an MPS via a single-pass form of the Stoudenmire-White
+    /// zip-up algorithm: right-canonicalize `psi`, then a single forward sweep
+    /// with per-site SVD truncated directly to `chi_max` (from `params.svd`)
+    /// and no backward pass. `params = None` keeps full rank (lossless).
     fn apply_zipup_k<B: OpsFor<Self::Storage>>(
         backend: &B,
         op: &Mpo<Self::Storage, Self::Layout>,

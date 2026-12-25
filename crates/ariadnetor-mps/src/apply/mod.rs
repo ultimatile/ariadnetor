@@ -196,8 +196,8 @@ fn finish_dense<T, B>(
     }
 }
 
-/// Apply a Dense MPO to a Dense MPS via the Stoudenmire-White zip-up
-/// algorithm.
+/// Apply a Dense MPO to a Dense MPS via a single-pass form of the
+/// Stoudenmire-White zip-up algorithm.
 ///
 /// Right-canonicalizes `psi` (orthogonality center at site 0), then runs a
 /// single left-to-right sweep. For each non-final site `j`, contracts the
@@ -402,8 +402,8 @@ where
     left_d.min(right)
 }
 
-/// Apply a BlockSparse MPO to a BlockSparse MPS via the Stoudenmire-White
-/// zip-up algorithm.
+/// Apply a BlockSparse MPO to a BlockSparse MPS via a single-pass form of the
+/// Stoudenmire-White zip-up algorithm.
 ///
 /// See [`apply_zipup_dense`] for the algorithm description; the BlockSparse
 /// variant mirrors it via [`local_product_bsp`], `canonicalize_bsp`,

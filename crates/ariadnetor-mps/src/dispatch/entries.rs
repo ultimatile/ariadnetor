@@ -63,8 +63,8 @@ where
 ///
 /// - `ApplyMethod::StreamingNaive` runs the per-site product with a streaming
 ///   forward QR/SVD sweep followed by an optional `canonicalize` + `truncate`.
-/// - `ApplyMethod::ZipUp` selects the Stoudenmire-White single-pass zip-up
-///   algorithm (right-canonicalize the MPS, then one forward sweep with
+/// - `ApplyMethod::ZipUp` selects a single-pass form of the Stoudenmire-White
+///   zip-up algorithm (right-canonicalize the MPS, then one forward sweep with
 ///   per-site truncation to `chi_max` and no backward pass).
 /// - `ApplyMethod::DensityMatrix` materializes the untruncated product,
 ///   accumulates the `⟨φ|φ⟩` right environment, then a single forward sweep

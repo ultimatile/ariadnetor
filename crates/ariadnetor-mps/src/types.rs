@@ -123,7 +123,7 @@ impl From<TruncSvdParams> for TruncateParams {
 /// to `chi_max` sets the fixed bond the variational sweeps then refine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VariationalInit {
-    /// Seed from the Stoudenmire-White zip-up result.
+    /// Seed from the [`ApplyMethod::ZipUp`] result.
     ZipUp,
     /// Seed from the density-matrix result.
     DensityMatrix,
@@ -220,9 +220,9 @@ pub enum ApplyMethod {
         /// once the natural rank exceeds `k * chi_max`.
         forward_cap: Option<std::num::NonZeroUsize>,
     },
-    /// Stoudenmire-White single-pass zip-up algorithm: right-canonicalize
-    /// the MPS, then a forward sweep where each site's SVD bond is
-    /// truncated directly to `chi_max`, with no separate backward
+    /// Single-pass form of the Stoudenmire-White zip-up algorithm:
+    /// right-canonicalize the MPS, then a forward sweep where each site's
+    /// SVD bond is truncated directly to `chi_max`, with no separate backward
     /// truncation pass. Consumes `params.svd` (`chi_max`,
     /// `target_trunc_err`); `params = None` keeps full SVD rank at every
     /// bond (lossless). `params.absorb` and `params.center` are not
@@ -231,6 +231,10 @@ pub enum ApplyMethod {
     /// Distinct from
     /// [`StreamingNaive`](ApplyMethod::StreamingNaive), which keeps a full
     /// `chi_max` backward sweep.
+    ///
+    /// The published algorithm keeps a larger bond in the forward sweep and
+    /// reduces it in a return sweep. To add that sweep here, apply with a
+    /// larger `chi_max` and call [`Mps::truncate`] on the result.
     ///
     /// Only the MPS is right-canonicalized, so a truncated result depends on
     /// the gauge the MPO was built in. The published algorithm also moves the
