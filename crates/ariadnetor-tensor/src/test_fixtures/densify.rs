@@ -1,31 +1,18 @@
-//! BlockSparse densify / template helpers shared across BlockSparse Heff
-//! integration test sub-modules: densify a `BlockSparseTensor<T, U1Sector>`
-//! to a CM `DenseTensor<T>`, build per-template-block flat offset tables, and
-//! convert back and forth between flat-template-aware vectors and Dense rank-4
-//! tensors in the global shape.
+//! BlockSparse densify / template helpers: densify a
+//! `BlockSparseTensor<T, U1Sector>` to a CM `DenseTensor<T>`, build
+//! per-template-block flat offset tables, and convert back and forth between
+//! flat-template-aware vectors and Dense rank-4 tensors in the global shape.
 
 use crate::MemoryOrder;
 use crate::{
     BlockSparseTensor, ComputeBackendTensorExt, DenseTensor, Host, Scalar, Sector, U1Sector,
 };
-use num_complex::Complex;
 
-/// Densify an `f64` BlockSparse U(1) tensor into a column-major `DenseTensor`.
-pub fn densify_bsp_f64(bsp: &BlockSparseTensor<f64, U1Sector>) -> DenseTensor<f64> {
-    densify_bsp_generic(bsp, 0.0)
-}
-
-/// Densify a complex-`f64` BlockSparse U(1) tensor into a column-major `DenseTensor`.
-pub fn densify_bsp_c64(
-    bsp: &BlockSparseTensor<Complex<f64>, U1Sector>,
-) -> DenseTensor<Complex<f64>> {
-    densify_bsp_generic(bsp, Complex::new(0.0, 0.0))
-}
-
-fn densify_bsp_generic<T: Scalar>(bsp: &BlockSparseTensor<T, U1Sector>, zero: T) -> DenseTensor<T> {
+/// Densify a BlockSparse U(1) tensor into a column-major `DenseTensor`.
+pub fn densify_bsp<T: Scalar>(bsp: &BlockSparseTensor<T, U1Sector>) -> DenseTensor<T> {
     let global_dims: Vec<usize> = bsp.shape().to_vec();
     let total: usize = global_dims.iter().product();
-    let mut out = vec![zero; total];
+    let mut out = vec![T::zero(); total];
     let rank = global_dims.len();
     let prefix_offsets: Vec<Vec<usize>> = bsp
         .indices()

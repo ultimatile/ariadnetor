@@ -9,7 +9,7 @@
 //! `Scalar = Complex<f64>` matvec path.
 
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain};
-use ariadnetor_tensor::test_fixtures::{densify_bsp_f64, legs};
+use ariadnetor_tensor::test_fixtures::{densify_bsp, legs};
 use ariadnetor_tensor::{
     BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseLayout,
     DenseStorage, Direction, Sector, U1Sector,
@@ -308,8 +308,8 @@ pub fn densify_chain_f64(
     Mpo<DenseF64Storage, DenseLayout>,
     BraketEnvs<DenseF64Storage, DenseLayout>,
 ) {
-    let mps = Mps::from_sites(mps.sites().iter().map(densify_bsp_f64).collect());
-    let mpo = Mpo::from_sites(mpo.sites().iter().map(densify_bsp_f64).collect());
+    let mps = Mps::from_sites(mps.sites().iter().map(densify_bsp).collect());
+    let mpo = Mpo::from_sites(mpo.sites().iter().map(densify_bsp).collect());
     let envs = envs_at(&mps, &mpo, &mps, site);
     (mps, mpo, envs)
 }
