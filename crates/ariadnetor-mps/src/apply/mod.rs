@@ -1,5 +1,5 @@
 //! MPO-MPS application: apply an MPO to an MPS via the streaming-naive,
-//! Stoudenmire-White zip-up, density-matrix, variational-fitting, or
+//! zip-up, density-matrix, variational-fitting, or
 //! successive-randomized-compression algorithm. The density-matrix kernels
 //! live in the [`density_matrix`] submodule and reuse this module's
 //! per-site `local_product_*` helpers; the variational and randomized
