@@ -204,10 +204,13 @@ fn finish_dense<T, B>(
 /// MPO tensor with the MPS tensor over the physical index, fuses the
 /// boundary bonds, absorbs the carry from site `j-1`, and emits the left
 /// factor via a truncated SVD capped directly at `chi_max` (from
-/// `params.svd`). The `S·Vt` factor carries to site `j+1`. Because `psi` is
-/// right-canonical, each per-site truncation is near-optimal — heuristic
-/// rather than variationally optimal, since applying the MPO breaks exact
-/// right-isometry; there is no separate backward pass.
+/// `params.svd`). The `S·Vt` factor carries to site `j+1`; there is no
+/// separate backward pass.
+///
+/// Each truncation treats the rest of the product, to the right of the bond,
+/// as orthonormal. It is not, even though `psi` is right-canonical, because
+/// the MPO acts on it. See [`ApplyMethod::ZipUp`](crate::ApplyMethod::ZipUp)
+/// for what follows for the result and why the MPO is left in its gauge.
 ///
 /// `params = None` (or both `chi_max` and `target_trunc_err` set to `None`)
 /// keeps the full SVD rank at every bond, making the sweep lossless: the
@@ -234,8 +237,6 @@ where
     assert_eq!(n, op.len(), "MPO and MPS lengths must match");
     assert!(n > 0, "must have at least one site");
 
-    // Zip-up requires psi right-canonical so each forward-sweep truncation
-    // is near-optimal against the right-canonical remainder.
     let mut psi_rc = psi.clone();
     super::canonicalize::canonicalize_dense(backend, &mut psi_rc, 0);
 

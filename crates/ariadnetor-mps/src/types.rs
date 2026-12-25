@@ -231,6 +231,16 @@ pub enum ApplyMethod {
     /// Distinct from
     /// [`StreamingNaive`](ApplyMethod::StreamingNaive), which keeps a full
     /// `chi_max` backward sweep.
+    ///
+    /// Only the MPS is right-canonicalized, so a truncated result depends on
+    /// the gauge the MPO was built in. The published algorithm also moves the
+    /// MPO's orthogonality center to the first site. That is not done here,
+    /// because it weighs each MPO term by its own Frobenius norm and not by
+    /// its effect on the state: in `1 + |1...1><0...0|` on `n` spin-1/2 sites
+    /// the identity has norm `2^(n/2)` and the string has norm 1, so the
+    /// string is cut first even where both contribute equally to the result.
+    /// [`DensityMatrix`](ApplyMethod::DensityMatrix) truncates by the product
+    /// itself, whatever the gauge, and is the choice when accuracy matters.
     ZipUp,
     /// Density-matrix compression: materialize the untruncated product
     /// `φ = Wψ`, accumulate the `⟨φ|φ⟩` right environment, then a single
