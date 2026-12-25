@@ -78,9 +78,10 @@ where
 ///
 /// Forming `ρ = θ · R · θ†` squares the Schmidt spectrum, so Schmidt values
 /// below roughly `√ε` relative to the largest are lost to `ρ`'s null space —
-/// the standard density-matrix accuracy floor. Prefer
-/// [`ZipUp`](crate::ApplyMethod::ZipUp), which decomposes the site directly,
-/// when a bond carries a very wide Schmidt spectrum.
+/// the standard density-matrix accuracy floor. When a bond carries a very wide
+/// Schmidt spectrum, prefer
+/// [`StreamingNaive`](crate::ApplyMethod::StreamingNaive) with
+/// `forward_cap = None`, which truncates the same product without forming `ρ`.
 ///
 /// # Panics
 ///

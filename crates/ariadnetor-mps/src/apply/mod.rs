@@ -208,9 +208,10 @@ fn finish_dense<T, B>(
 /// separate backward pass.
 ///
 /// Each truncation treats the rest of the product, to the right of the bond,
-/// as orthonormal. It is not, even though `psi` is right-canonical, because
-/// the MPO acts on it. See [`ApplyMethod::ZipUp`](crate::ApplyMethod::ZipUp)
-/// for what follows for the result and why the MPO is left in its gauge.
+/// as orthonormal. In general it is not, even though `psi` is
+/// right-canonical, because the MPO acts on it. See
+/// [`ApplyMethod::ZipUp`](crate::ApplyMethod::ZipUp) for what follows for the
+/// result and why the MPO is left in its gauge.
 ///
 /// `params = None` (or both `chi_max` and `target_trunc_err` set to `None`)
 /// keeps the full SVD rank at every bond, making the sweep lossless: the

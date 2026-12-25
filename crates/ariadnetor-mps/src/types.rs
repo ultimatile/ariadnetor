@@ -239,8 +239,10 @@ pub enum ApplyMethod {
     /// its effect on the state: in `1 + |1...1><0...0|` on `n` spin-1/2 sites
     /// the identity has norm `2^(n/2)` and the string has norm 1, so the
     /// string is cut first even where both contribute equally to the result.
-    /// [`DensityMatrix`](ApplyMethod::DensityMatrix) truncates by the product
-    /// itself, whatever the gauge, and is the choice when accuracy matters.
+    /// Where that dependence matters, use
+    /// [`DensityMatrix`](ApplyMethod::DensityMatrix) or
+    /// [`StreamingNaive`](ApplyMethod::StreamingNaive) with
+    /// `forward_cap = None`, which truncate by the product itself.
     ZipUp,
     /// Density-matrix compression: materialize the untruncated product
     /// `φ = Wψ`, accumulate the `⟨φ|φ⟩` right environment, then a single
