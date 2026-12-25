@@ -1,5 +1,5 @@
 //! MPO-MPS application: apply an MPO to an MPS via the streaming-naive,
-//! Stoudenmire-White zip-up, density-matrix, variational-fitting, or
+//! zip-up, density-matrix, variational-fitting, or
 //! successive-randomized-compression algorithm. The density-matrix kernels
 //! live in the [`density_matrix`] submodule and reuse this module's
 //! per-site `local_product_*` helpers; the variational and randomized
@@ -196,8 +196,8 @@ fn finish_dense<T, B>(
     }
 }
 
-/// Apply a Dense MPO to a Dense MPS via the Stoudenmire-White zip-up
-/// algorithm.
+/// Apply a Dense MPO to a Dense MPS via a single-pass form of the
+/// Stoudenmire-White zip-up algorithm.
 ///
 /// Right-canonicalizes `psi` (orthogonality center at site 0), then runs a
 /// single left-to-right sweep. For each non-final site `j`, contracts the
@@ -208,9 +208,10 @@ fn finish_dense<T, B>(
 /// separate backward pass.
 ///
 /// Each truncation treats the rest of the product, to the right of the bond,
-/// as orthonormal. It is not, even though `psi` is right-canonical, because
-/// the MPO acts on it. See [`ApplyMethod::ZipUp`](crate::ApplyMethod::ZipUp)
-/// for what follows for the result and why the MPO is left in its gauge.
+/// as orthonormal. In general it is not, even though `psi` is
+/// right-canonical, because the MPO acts on it. See
+/// [`ApplyMethod::ZipUp`](crate::ApplyMethod::ZipUp) for what follows for the
+/// result and why the MPO is left in its gauge.
 ///
 /// `params = None` (or both `chi_max` and `target_trunc_err` set to `None`)
 /// keeps the full SVD rank at every bond, making the sweep lossless: the
@@ -401,8 +402,8 @@ where
     left_d.min(right)
 }
 
-/// Apply a BlockSparse MPO to a BlockSparse MPS via the Stoudenmire-White
-/// zip-up algorithm.
+/// Apply a BlockSparse MPO to a BlockSparse MPS via a single-pass form of the
+/// Stoudenmire-White zip-up algorithm.
 ///
 /// See [`apply_zipup_dense`] for the algorithm description; the BlockSparse
 /// variant mirrors it via [`local_product_bsp`], `canonicalize_bsp`,

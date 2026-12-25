@@ -123,7 +123,7 @@ impl From<TruncSvdParams> for TruncateParams {
 /// to `chi_max` sets the fixed bond the variational sweeps then refine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VariationalInit {
-    /// Seed from the Stoudenmire-White zip-up result.
+    /// Seed from the [`ApplyMethod::ZipUp`] result.
     ZipUp,
     /// Seed from the density-matrix result.
     DensityMatrix,
@@ -220,9 +220,9 @@ pub enum ApplyMethod {
         /// once the natural rank exceeds `k * chi_max`.
         forward_cap: Option<std::num::NonZeroUsize>,
     },
-    /// Stoudenmire-White single-pass zip-up algorithm: right-canonicalize
-    /// the input, then a forward sweep where each site's SVD bond is
-    /// truncated directly to `chi_max`, with no separate backward
+    /// Single-pass form of the Stoudenmire-White zip-up algorithm:
+    /// right-canonicalize the MPS, then a forward sweep where each site's
+    /// SVD bond is truncated directly to `chi_max`, with no separate backward
     /// truncation pass. Consumes `params.svd` (`chi_max`,
     /// `target_trunc_err`); `params = None` keeps full SVD rank at every
     /// bond (lossless). `params.absorb` and `params.center` are not
@@ -232,6 +232,10 @@ pub enum ApplyMethod {
     /// [`StreamingNaive`](ApplyMethod::StreamingNaive), which keeps a full
     /// `chi_max` backward sweep.
     ///
+    /// The published algorithm keeps a larger bond in the forward sweep and
+    /// reduces it in a return sweep. To add that sweep here, apply with a
+    /// larger `chi_max` and call [`Mps::truncate`] on the result.
+    ///
     /// Only the MPS is right-canonicalized, so a truncated result depends on
     /// the gauge the MPO was built in. The published algorithm also moves the
     /// MPO's orthogonality center to the first site. That is not done here,
@@ -239,8 +243,10 @@ pub enum ApplyMethod {
     /// its effect on the state: in `1 + |1...1><0...0|` on `n` spin-1/2 sites
     /// the identity has norm `2^(n/2)` and the string has norm 1, so the
     /// string is cut first even where both contribute equally to the result.
-    /// [`DensityMatrix`](ApplyMethod::DensityMatrix) truncates by the product
-    /// itself, whatever the gauge, and is the choice when accuracy matters.
+    /// Where that dependence matters, use
+    /// [`DensityMatrix`](ApplyMethod::DensityMatrix) or
+    /// [`StreamingNaive`](ApplyMethod::StreamingNaive) with
+    /// `forward_cap = None`, which truncate by the product itself.
     ZipUp,
     /// Density-matrix compression: materialize the untruncated product
     /// `φ = Wψ`, accumulate the `⟨φ|φ⟩` right environment, then a single
@@ -256,9 +262,11 @@ pub enum ApplyMethod {
     /// site like [`ZipUp`](ApplyMethod::ZipUp), and a `target_trunc_err` cutoff
     /// in the caller's Schmidt-value domain would need a dedicated truncated
     /// eigensolver (forming `ρ` moves truncation into the squared-eigenvalue
-    /// domain). Forming `ρ` also squares the Schmidt spectrum, so this method
-    /// carries the standard density-matrix `√ε` accuracy floor on very small
-    /// Schmidt values relative to [`ZipUp`](ApplyMethod::ZipUp).
+    /// domain). Forming `ρ` also squares the Schmidt spectrum, so with
+    /// `chi_max` set, Schmidt values below roughly `√ε` relative to the largest
+    /// can be lost even if `chi_max` has room for them.
+    /// [`StreamingNaive`](ApplyMethod::StreamingNaive) with
+    /// `forward_cap = None` truncates the same product without forming `ρ`.
     DensityMatrix,
     /// Variational (fit) compression: minimize `‖φ − Wψ‖` at the fixed bond
     /// set by the initial guess, via single-site DMRG-style sweeps whose local

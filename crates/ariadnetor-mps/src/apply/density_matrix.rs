@@ -76,11 +76,12 @@ where
 /// `target_trunc_err` is dropped). The sweep intrinsically carries the
 /// orthogonality center rightward and ends in `Mixed { center: n - 1 }`.
 ///
-/// Forming `ρ = θ · R · θ†` squares the Schmidt spectrum, so Schmidt values
-/// below roughly `√ε` relative to the largest are lost to `ρ`'s null space —
-/// the standard density-matrix accuracy floor. Prefer
-/// [`ZipUp`](crate::ApplyMethod::ZipUp), which decomposes the site directly,
-/// when a bond carries a very wide Schmidt spectrum.
+/// Forming `ρ = θ · R · θ†` squares the Schmidt spectrum. Schmidt values
+/// below roughly `√ε` relative to the largest are then indistinguishable from
+/// `ρ`'s null space, and with `chi_max` set they can be lost even if it has
+/// room for them. When a bond carries a very wide Schmidt spectrum, prefer
+/// [`StreamingNaive`](crate::ApplyMethod::StreamingNaive) with
+/// `forward_cap = None`, which truncates the same product without forming `ρ`.
 ///
 /// # Panics
 ///
