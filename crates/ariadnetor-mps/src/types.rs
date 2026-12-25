@@ -262,7 +262,7 @@ pub enum ApplyMethod {
     /// `chi_max` set, Schmidt values below roughly `√ε` relative to the largest
     /// can be lost even if `chi_max` has room for them.
     /// [`StreamingNaive`](ApplyMethod::StreamingNaive) with
-    /// `forward_cap = None` truncates the same product without that floor.
+    /// `forward_cap = None` truncates the same product without forming `ρ`.
     DensityMatrix,
     /// Variational (fit) compression: minimize `‖φ − Wψ‖` at the fixed bond
     /// set by the initial guess, via single-site DMRG-style sweeps whose local
