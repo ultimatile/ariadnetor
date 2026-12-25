@@ -221,7 +221,7 @@ pub enum ApplyMethod {
         forward_cap: Option<std::num::NonZeroUsize>,
     },
     /// Stoudenmire-White single-pass zip-up algorithm: right-canonicalize
-    /// the input, then a forward sweep where each site's SVD bond is
+    /// the MPS, then a forward sweep where each site's SVD bond is
     /// truncated directly to `chi_max`, with no separate backward
     /// truncation pass. Consumes `params.svd` (`chi_max`,
     /// `target_trunc_err`); `params = None` keeps full SVD rank at every
