@@ -9,13 +9,9 @@ use ariadnetor_tensor::{
 
 use super::{inverse_block_sparse_dense, solve_block_sparse_dense};
 use crate::BlockSparseHostOps;
-use crate::block_sparse_decomp::fused_sector::{
-    assemble_sector_matrix, compute_fused_sector_groups,
-};
-use crate::block_sparse_decomp::to_vec_in_order;
-use crate::solve::{inverse_dense, solve_dense};
 use crate::test_util::{
-    assert_block_sparse_close, assert_close, assert_identity, assert_invalid_argument, fill_block,
+    assert_block_sparse_close, assert_dense_close, assert_identity, assert_invalid_argument,
+    assert_same_block_layout, expand_matrix, fill_block, naive_matmul,
 };
 
 fn backend() -> NativeBackend {
@@ -26,70 +22,29 @@ fn order() -> MemoryOrder {
     backend().preferred_order()
 }
 
-/// Differential per-sector oracle for `solve`: for each fused sector, the
-/// assembled block of the block-sparse result must equal the dense solve of the
-/// assembled operator and RHS blocks. This validates the plumbing (fuse →
-/// assemble → solve → scatter) by reducing it to the dense kernel, which has
-/// its own tests; the sector-count equality guards a dropped or spurious sector.
+/// Assert that `x` has the layout of `b` and that `A X = B` holds on the
+/// expansions to dense matrices.
 fn verify_solve<T: Scalar<Real = f64>, S: Sector>(
     a: &BlockSparseTensorData<T, S>,
     b: &BlockSparseTensorData<T, S>,
     x: &BlockSparseTensorData<T, S>,
     nrow_a: usize,
-    order: MemoryOrder,
 ) {
-    let groups_a = compute_fused_sector_groups(a, nrow_a);
-    let groups_b = compute_fused_sector_groups(b, nrow_a);
-    let groups_x = compute_fused_sector_groups(x, nrow_a);
-    assert_eq!(groups_x.len(), groups_b.len(), "sector count");
-    for b_group in &groups_b {
-        let a_group = groups_a
-            .iter()
-            .find(|g| g.sector() == b_group.sector())
-            .unwrap();
-        let x_group = groups_x
-            .iter()
-            .find(|g| g.sector() == b_group.sector())
-            .unwrap();
-        let m = a_group.m;
-        let nrhs = b_group.n;
-        let a_q = assemble_sector_matrix(a, a_group, order);
-        let b_q = assemble_sector_matrix(b, b_group, order);
-        let expected = solve_dense(
-            &backend(),
-            &ariadnetor_tensor::DenseTensorData::from_raw_parts(a_q, vec![m, m], order),
-            &ariadnetor_tensor::DenseTensorData::from_raw_parts(b_q, vec![m, nrhs], order),
-            1,
-        )
-        .unwrap();
-        let actual = assemble_sector_matrix(x, x_group, order);
-        assert_close(&to_vec_in_order(&expected, order), &actual, 1e-9);
-    }
+    assert_same_block_layout(x, b);
+    let ax = naive_matmul(&expand_matrix(a, nrow_a), &expand_matrix(x, nrow_a));
+    assert_dense_close(&ax, &expand_matrix(b, nrow_a), 1e-9);
 }
 
-/// Differential per-sector oracle for `inverse`: the assembled block of the
-/// result must equal the dense inverse of the assembled operand block.
+/// Assert that `inv` has the layout of `a` and that `A A⁻¹ = 1` holds on the
+/// expansions to dense matrices.
 fn verify_inverse<T: Scalar<Real = f64>, S: Sector>(
     a: &BlockSparseTensorData<T, S>,
     inv: &BlockSparseTensorData<T, S>,
     nrow: usize,
-    order: MemoryOrder,
 ) {
-    let groups = compute_fused_sector_groups(a, nrow);
-    let res_groups = compute_fused_sector_groups(inv, nrow);
-    assert_eq!(res_groups.len(), groups.len(), "sector count");
-    for group in &groups {
-        let m = group.m;
-        let a_q = assemble_sector_matrix(a, group, order);
-        let expected = inverse_dense(
-            &backend(),
-            &ariadnetor_tensor::DenseTensorData::from_raw_parts(a_q, vec![m, m], order),
-            1,
-        )
-        .unwrap();
-        let actual = assemble_sector_matrix(inv, group, order);
-        assert_close(&to_vec_in_order(&expected, order), &actual, 1e-9);
-    }
+    assert_same_block_layout(inv, a);
+    let product = naive_matmul(&expand_matrix(a, nrow), &expand_matrix(inv, nrow));
+    assert_identity("A A⁻¹", product.data_slice(), product.shape()[0], 1e-9);
 }
 
 // -- Fixtures ----------------------------------------------------------------
@@ -229,67 +184,64 @@ fn rhs_rank4_f64() -> BlockSparseTensorData<f64, U1Sector> {
     bs
 }
 
-// -- solve: per-sector oracle ------------------------------------------------
+// -- solve -------------------------------------------------------------------
 
 #[test]
 fn solve_rank2_f64() {
     let (a, b) = (mirrored_rank2_f64(), rhs_rank2_f64());
     let x = solve_block_sparse_dense(&backend(), &a, &b, 1).unwrap();
-    verify_solve(&a, &b, &x, 1, order());
+    verify_solve(&a, &b, &x, 1);
 }
 
 #[test]
 fn solve_rank2_complex() {
     let (a, b) = (mirrored_rank2_c64(), rhs_rank2_c64());
     let x = solve_block_sparse_dense(&backend(), &a, &b, 1).unwrap();
-    verify_solve(&a, &b, &x, 1, order());
+    verify_solve(&a, &b, &x, 1);
 }
 
 #[test]
 fn solve_rank2_nonidentity_b_flux() {
     let (a, b) = (mirrored_rank2_f64(), rhs_rank2_flux1_f64());
     let x = solve_block_sparse_dense(&backend(), &a, &b, 1).unwrap();
-    assert_eq!(x.layout().flux(), b.layout().flux(), "X inherits B's flux");
-    verify_solve(&a, &b, &x, 1, order());
+    verify_solve(&a, &b, &x, 1);
 }
 
 #[test]
 fn solve_rank4_multi_tuple_nrow2() {
     let (a, b) = (mirrored_rank4_f64(), rhs_rank4_f64());
     let x = solve_block_sparse_dense(&backend(), &a, &b, 2).unwrap();
-    verify_solve(&a, &b, &x, 2, order());
+    verify_solve(&a, &b, &x, 2);
 }
 
-// -- inverse: per-sector oracle ----------------------------------------------
+// -- inverse -----------------------------------------------------------------
 
 #[test]
 fn inverse_rank2_f64() {
     let a = mirrored_rank2_f64();
     let inv = inverse_block_sparse_dense(&backend(), &a, 1).unwrap();
-    verify_inverse(&a, &inv, 1, order());
+    verify_inverse(&a, &inv, 1);
 }
 
 #[test]
 fn inverse_rank2_complex() {
     let a = mirrored_rank2_c64();
     let inv = inverse_block_sparse_dense(&backend(), &a, 1).unwrap();
-    verify_inverse(&a, &inv, 1, order());
+    verify_inverse(&a, &inv, 1);
 }
 
 #[test]
 fn inverse_rank4_multi_tuple_nrow2() {
     let a = mirrored_rank4_f64();
     let inv = inverse_block_sparse_dense(&backend(), &a, 2).unwrap();
-    verify_inverse(&a, &inv, 2, order());
+    verify_inverse(&a, &inv, 2);
 }
 
 // -- End-to-end: re-contraction validates the output leg labels --------------
 
 /// `A` contracted with the solved `X` (over `A`'s column legs and `X`'s row
-/// legs) reproduces `B`. This validates that the output legs are labeled so the
-/// result is re-contractable — the property the leg-mirroring precondition
-/// exists to guarantee, which the per-sector oracle (self-consistent in `X`'s
-/// own legs) cannot check.
+/// legs) reproduces `B`: the output legs are labeled so that the result is
+/// re-contractable, which the leg-mirroring precondition exists to guarantee.
 #[test]
 fn solve_reconstructs_b_via_contraction() {
     let a = BlockSparseTensor::from_data(mirrored_rank2_f64());
@@ -300,19 +252,15 @@ fn solve_reconstructs_b_via_contraction() {
     assert_block_sparse_close(ax.data(), b.data(), 1e-9);
 }
 
-/// `A` contracted with its inverse yields the identity on each sector block.
+/// `A` contracted with its inverse yields the identity.
 #[test]
 fn inverse_contracts_to_identity() {
     let a = BlockSparseTensor::from_data(mirrored_rank2_f64());
     let inv = a.inverse(1).unwrap();
     // a_{ab} inv_{bc} -> prod_{ac}: contract A's column leg with the inverse's row leg.
     let prod = a.contract(&inv, "ab,bc->ac").unwrap();
-    let order = order();
-    for group in &compute_fused_sector_groups(prod.data(), 1) {
-        let n = group.n;
-        let block = assemble_sector_matrix(prod.data(), group, order);
-        assert_identity(&format!("sector {:?}", group.sector()), &block, n, 1e-9);
-    }
+    let prod = expand_matrix(prod.data(), 1);
+    assert_identity("A A⁻¹", prod.data_slice(), prod.shape()[0], 1e-9);
 }
 
 // -- Validation --------------------------------------------------------------

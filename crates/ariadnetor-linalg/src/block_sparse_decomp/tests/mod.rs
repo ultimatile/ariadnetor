@@ -1,14 +1,14 @@
 use ariadnetor_core::backend::{ComputeBackend, MemoryOrder};
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::flat_index;
 use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
-use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction};
+use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction, QNIndex};
 use ariadnetor_tensor::{U1Sector, Z2Sector};
 
 use super::*;
 use crate::decomposition::TruncErrTarget;
 use crate::test_util::{
-    assert_close, assert_columns_orthonormal, assert_rows_orthonormal, chi_only,
+    assert_close, assert_columns_orthonormal, assert_dense_close, assert_rows_orthonormal,
+    assert_same_block_layout, chi_only, expand_matrix, frob_dist, naive_matmul, svd_product,
 };
 
 fn backend() -> NativeBackend {
@@ -102,98 +102,77 @@ fn sample_u1_nonzero_flux() -> BlockSparseTensorData<f64, U1Sector> {
 }
 // -- Dense helpers for verification ------------------------------------------
 
-fn matmul(a: &[f64], m: usize, k: usize, b: &[f64], n: usize, order: MemoryOrder) -> Vec<f64> {
-    let mut c = vec![0.0; m * n];
-    for i in 0..m {
-        for j in 0..n {
-            let mut sum = 0.0;
-            for p in 0..k {
-                sum +=
-                    a[flat_index(&[i, p], &[m, k], order)] * b[flat_index(&[p, j], &[k, n], order)];
-            }
-            c[flat_index(&[i, j], &[m, n], order)] = sum;
-        }
-    }
-    c
-}
-
-fn diag_scale_vt(s: &[f64], vt: &[f64], k: usize, n: usize, order: MemoryOrder) -> Vec<f64> {
-    let mut result = vt.to_vec();
-    for (i, &si) in s.iter().enumerate().take(k) {
-        for j in 0..n {
-            let idx = flat_index(&[i, j], &[k, n], order);
-            result[idx] *= si;
-        }
-    }
-    result
-}
-
-/// Fused sector `sector`'s `U diag(S) Vᴴ`, in `order`, from the SVD factors
-/// `u` (whose first `nrow` legs are the row legs) and `vt`, with `s` the
-/// sector's singular values.
-fn svd_sector_product<S: Sector>(
-    u: &BlockSparseTensorData<f64, S>,
-    s: &[f64],
-    vt: &BlockSparseTensorData<f64, S>,
-    sector: &S,
+/// Assert the layouts of the factors of `tensor` split after its first `nrow`
+/// legs: `left` has the row legs and an `In` bond at identity flux, `right` an
+/// `Out` bond and the column legs at `tensor`'s flux, both in `tensor`'s
+/// memory order. `bond` is the caller's expectation, derived by hand: the
+/// fused sectors the bond keeps in ascending order, each with its dimension.
+fn assert_factor_layouts<S: Sector>(
+    tensor: &BlockSparseTensorData<f64, S>,
+    left: &BlockSparseTensorData<f64, S>,
+    right: &BlockSparseTensorData<f64, S>,
     nrow: usize,
-    order: MemoryOrder,
-) -> Vec<f64> {
-    let k = s.len();
-    let u_groups = compute_fused_sector_groups(u, nrow);
-    let u_g = u_groups.iter().find(|g| g.sector == *sector).unwrap();
-    let u_mat = assemble_sector_matrix(u, u_g, order);
-    let vt_groups = compute_fused_sector_groups(vt, 1);
-    let vt_g = vt_groups.iter().find(|g| g.sector == *sector).unwrap();
-    let vt_mat = assemble_sector_matrix(vt, vt_g, order);
-    let sv_vt = diag_scale_vt(s, &vt_mat, k, vt_g.n, order);
-    matmul(&u_mat, u_g.m, k, &sv_vt, vt_g.n, order)
+    bond: &[(S, usize)],
+) {
+    let (rows, cols) = tensor.indices().split_at(nrow);
+    let bond_leg = |direction| [QNIndex::new(bond.to_vec(), direction)];
+    let left_legs = [rows, &bond_leg(Direction::In)].concat();
+    let right_legs = [&bond_leg(Direction::Out), cols].concat();
+    let order = tensor.order();
+    assert_same_block_layout(
+        left,
+        &BlockSparseTensorData::zeros(left_legs, S::identity(), order),
+    );
+    assert_same_block_layout(
+        right,
+        &BlockSparseTensorData::zeros(right_legs, tensor.flux().clone(), order),
+    );
 }
 
-/// Per-sector SVD reconstruction check: U * diag(S) * Vt ≈ original.
-fn verify_svd_reconstruction<S: Sector>(
+/// `‖U diag(S) Vᴴ − A‖_F` of an SVD of `tensor`, full or truncated, on the
+/// expansions to dense matrices, after checking the layouts of `u` and `vt`
+/// and the sectors and counts of `sv` against `bond`.
+fn svd_residual_norm<S: Sector>(
     tensor: &BlockSparseTensorData<f64, S>,
     u: &BlockSparseTensorData<f64, S>,
     sv: &BlockScalars<f64, S>,
     vt: &BlockSparseTensorData<f64, S>,
     nrow: usize,
-    order: MemoryOrder,
-) {
-    let groups = compute_fused_sector_groups(tensor, nrow);
-    for group in &groups {
-        let original = assemble_sector_matrix(tensor, group, order);
-        let s_data: &[f64] = sv
-            .values
-            .iter()
-            .find(|(s, _)| *s == group.sector)
-            .map(|(_, v)| v.as_slice())
-            .unwrap();
-        let reconstructed = svd_sector_product(u, s_data, vt, &group.sector, nrow, order);
-        assert_close(&reconstructed, &original, 1e-10);
-    }
+    bond: &[(S, usize)],
+) -> f64 {
+    assert_factor_layouts(tensor, u, vt, nrow, bond);
+    let counts: Vec<(S, usize)> = sv
+        .values
+        .iter()
+        .map(|(q, s)| (q.clone(), s.len()))
+        .collect();
+    assert_eq!(
+        counts, bond,
+        "singular value sectors or counts differ from bond"
+    );
+    let s: Vec<f64> = sv.values.iter().flat_map(|(_, s)| s.clone()).collect();
+    let dims = vec![s.len()];
+    let s = DenseTensorData::from_raw_parts(s, dims, tensor.order());
+    let product = svd_product(
+        expand_matrix(u, nrow).data(),
+        &s,
+        expand_matrix(vt, 1).data(),
+    );
+    frob_dist(&product, &expand_matrix(tensor, nrow))
 }
 
-/// Per-sector two-factor reconstruction: left * right ≈ original.
+/// Assert that the QR or LQ factors of `tensor` multiply to it, on the
+/// expansions to dense matrices, and that their layouts match `bond`.
 fn verify_two_factor_reconstruction<S: Sector>(
     tensor: &BlockSparseTensorData<f64, S>,
     left: &BlockSparseTensorData<f64, S>,
     right: &BlockSparseTensorData<f64, S>,
     nrow: usize,
-    order: MemoryOrder,
+    bond: &[(S, usize)],
 ) {
-    let groups = compute_fused_sector_groups(tensor, nrow);
-    for group in &groups {
-        let original = assemble_sector_matrix(tensor, group, order);
-        let k = group.m.min(group.n);
-        let l_groups = compute_fused_sector_groups(left, nrow);
-        let l_g = l_groups.iter().find(|g| g.sector == group.sector).unwrap();
-        let l_mat = assemble_sector_matrix(left, l_g, order);
-        let r_groups = compute_fused_sector_groups(right, 1);
-        let r_g = r_groups.iter().find(|g| g.sector == group.sector).unwrap();
-        let r_mat = assemble_sector_matrix(right, r_g, order);
-        let reconstructed = matmul(&l_mat, l_g.m, k, &r_mat, r_g.n, order);
-        assert_close(&reconstructed, &original, 1e-10);
-    }
+    assert_factor_layouts(tensor, left, right, nrow, bond);
+    let product = naive_matmul(&expand_matrix(left, nrow), &expand_matrix(right, 1));
+    assert_dense_close(&product, &expand_matrix(tensor, nrow), 1e-10);
 }
 
 /// Rank-2 with known SVs: sector 0 → identity [1,1], sector 1 → diag(3,2).
@@ -212,6 +191,10 @@ fn sample_known_svs() -> BlockSparseTensorData<f64, U1Sector> {
         .copy_from_slice(&[3.0, 0.0, 0.0, 2.0]);
     bs
 }
+
+/// The bond of an untruncated factorization of [`sample_rank4_multi_tuple`],
+/// whose fused blocks are 1×1, 2×2 and 1×1.
+const BOND_RANK4: [(U1Sector, usize); 3] = [(U1Sector(0), 1), (U1Sector(1), 2), (U1Sector(2), 1)];
 
 /// Rank-4 tensor with nrow=2 producing multi-tuple fused sectors.
 ///
@@ -282,20 +265,14 @@ fn svd_rank2_reconstruction() {
     let bs = sample_u1_rank2();
     let (u, sv, vt) =
         svd_block_sparse_with_policy_dense(&backend(), &bs, 1, ExecPolicy::Sequential).unwrap();
-    // Structure checks
-    assert_eq!(u.rank(), 2);
-    assert_eq!(*u.flux(), U1Sector(0));
-    assert_eq!(vt.rank(), 2);
-    assert_eq!(*vt.flux(), U1Sector(0));
-    assert_eq!(sv.values.len(), 2);
-    assert_eq!(sv.values[0].1.len(), 2); // sector 0: min(2,2)
-    assert_eq!(sv.values[1].1.len(), 3); // sector 1: min(3,3)
     for (_, vals) in &sv.values {
         for w in vals.windows(2) {
             assert!(w[0] >= w[1]);
         }
     }
-    verify_svd_reconstruction(&bs, &u, &sv, &vt, 1, order());
+    // Blocks 2×2 and 3×3.
+    let norm = svd_residual_norm(&bs, &u, &sv, &vt, 1, &[(U1Sector(0), 2), (U1Sector(1), 3)]);
+    assert_close(&[norm], &[0.0], 1e-10);
 }
 
 #[test]
@@ -303,13 +280,9 @@ fn svd_rank3_fused_sectors() {
     let bs = sample_u1_rank3();
     let (u, sv, vt) =
         svd_block_sparse_with_policy_dense(&backend(), &bs, 2, ExecPolicy::Sequential).unwrap();
-    assert_eq!(u.rank(), 3);
-    assert_eq!(*u.flux(), U1Sector(0));
-    assert_eq!(vt.rank(), 2);
-    assert_eq!(sv.values.len(), 2);
-    assert_eq!(sv.values[0].1.len(), 2); // sector 0: m=6, n=2 → k=2
-    assert_eq!(sv.values[1].1.len(), 3); // sector 1: m=7, n=3 → k=3
-    verify_svd_reconstruction(&bs, &u, &sv, &vt, 2, order());
+    // Fused blocks 6×2 and 7×3.
+    let norm = svd_residual_norm(&bs, &u, &sv, &vt, 2, &[(U1Sector(0), 2), (U1Sector(1), 3)]);
+    assert_close(&[norm], &[0.0], 1e-10);
 }
 
 #[test]
@@ -317,12 +290,9 @@ fn svd_nonzero_flux() {
     let bs = sample_u1_nonzero_flux();
     let (u, sv, vt) =
         svd_block_sparse_with_policy_dense(&backend(), &bs, 1, ExecPolicy::Sequential).unwrap();
-    assert_eq!(*u.flux(), U1Sector(0));
-    assert_eq!(*vt.flux(), U1Sector(1));
-    assert_eq!(sv.values.len(), 1);
-    assert_eq!(sv.values[0].0, U1Sector(1));
-    assert_eq!(sv.values[0].1.len(), 3); // 3×4 → k=3
-    verify_svd_reconstruction(&bs, &u, &sv, &vt, 1, order());
+    // One block, 3×4.
+    let norm = svd_residual_norm(&bs, &u, &sv, &vt, 1, &[(U1Sector(1), 3)]);
+    assert_close(&[norm], &[0.0], 1e-10);
 }
 
 // -- Truncated SVD tests -----------------------------------------------------
@@ -361,26 +331,20 @@ fn trunc_svd_no_truncation() {
     assert!(trunc_err.abs() < 1e-15);
 }
 
-/// Assert a QR factor Q is a per-sector isometry with orthonormal columns:
-/// Q^T Q = I on each fused sector block.
-fn assert_orthonormal_columns<S: Sector>(q: &BlockSparseTensorData<f64, S>, order: MemoryOrder) {
-    let q_groups = compute_fused_sector_groups(q, 1);
-    for g in &q_groups {
-        let q_mat = assemble_sector_matrix(q, g, order);
-        let what = format!("sector {:?}", g.sector);
-        assert_columns_orthonormal(&what, &q_mat, (g.m, g.n), order, 1e-10);
-    }
+/// Assert that the columns of the QR factor `q`, expanded to a dense matrix
+/// over the whole bond, are orthonormal.
+fn assert_orthonormal_columns<S: Sector>(q: &BlockSparseTensorData<f64, S>) {
+    let m = expand_matrix(q, q.rank() - 1);
+    let dims = (m.shape()[0], m.shape()[1]);
+    assert_columns_orthonormal("Q", m.data_slice(), dims, m.order(), 1e-10);
 }
 
-/// Assert an LQ factor Q is a per-sector isometry with orthonormal rows:
-/// Q Q^T = I on each fused sector block.
-fn assert_orthonormal_rows<S: Sector>(q: &BlockSparseTensorData<f64, S>, order: MemoryOrder) {
-    let q_groups = compute_fused_sector_groups(q, 1);
-    for g in &q_groups {
-        let q_mat = assemble_sector_matrix(q, g, order);
-        let what = format!("sector {:?}", g.sector);
-        assert_rows_orthonormal(&what, &q_mat, (g.m, g.n), order, 1e-10);
-    }
+/// Assert that the rows of the LQ factor `q`, expanded to a dense matrix over
+/// the whole bond, are orthonormal.
+fn assert_orthonormal_rows<S: Sector>(q: &BlockSparseTensorData<f64, S>) {
+    let m = expand_matrix(q, 1);
+    let dims = (m.shape()[0], m.shape()[1]);
+    assert_rows_orthonormal("Q", m.data_slice(), dims, m.order(), 1e-10);
 }
 
 // -- QR tests ----------------------------------------------------------------
@@ -389,11 +353,8 @@ fn qr_rank2_reconstruction() {
     let bs = sample_u1_rank2();
     let (q, r) =
         qr_block_sparse_with_policy_dense(&backend(), &bs, 1, ExecPolicy::Sequential).unwrap();
-    assert_eq!(q.rank(), 2);
-    assert_eq!(*q.flux(), U1Sector(0));
-    assert_eq!(r.rank(), 2);
-    assert_eq!(*r.flux(), U1Sector(0));
-    verify_two_factor_reconstruction(&bs, &q, &r, 1, order());
+    let bond = [(U1Sector(0), 2), (U1Sector(1), 3)];
+    verify_two_factor_reconstruction(&bs, &q, &r, 1, &bond);
 }
 
 #[test]
@@ -405,7 +366,7 @@ fn qr_orthogonality() {
         ExecPolicy::Sequential,
     )
     .unwrap();
-    assert_orthonormal_columns(&q, order());
+    assert_orthonormal_columns(&q);
 }
 
 /// Block-sparse QR isometry is a per-sector orthogonality condition,
@@ -423,7 +384,7 @@ fn qr_orthogonality_holds_for_nonzero_flux() {
         ExecPolicy::Sequential,
     )
     .unwrap();
-    assert_orthonormal_columns(&q, order());
+    assert_orthonormal_columns(&q);
 }
 
 // -- LQ tests ----------------------------------------------------------------
@@ -432,11 +393,8 @@ fn lq_rank2_reconstruction() {
     let bs = sample_u1_rank2();
     let (l, q) =
         lq_block_sparse_with_policy_dense(&backend(), &bs, 1, ExecPolicy::Sequential).unwrap();
-    assert_eq!(l.rank(), 2);
-    assert_eq!(*l.flux(), U1Sector(0));
-    assert_eq!(q.rank(), 2);
-    assert_eq!(*q.flux(), U1Sector(0));
-    verify_two_factor_reconstruction(&bs, &l, &q, 1, order());
+    let bond = [(U1Sector(0), 2), (U1Sector(1), 3)];
+    verify_two_factor_reconstruction(&bs, &l, &q, 1, &bond);
 }
 
 #[test]
@@ -448,7 +406,7 @@ fn lq_orthogonality() {
         ExecPolicy::Sequential,
     )
     .unwrap();
-    assert_orthonormal_rows(&q, order());
+    assert_orthonormal_rows(&q);
 }
 
 /// Block-sparse LQ isometry is a per-sector orthogonality condition,
@@ -466,7 +424,7 @@ fn lq_orthogonality_holds_for_nonzero_flux() {
         ExecPolicy::Sequential,
     )
     .unwrap();
-    assert_orthonormal_rows(&q, order());
+    assert_orthonormal_rows(&q);
 }
 
 // -- Exact truncation error tests --------------------------------------------
@@ -591,9 +549,8 @@ fn svd_rank4_multi_tuple_reconstruction() {
     let bs = sample_rank4_multi_tuple();
     let (u, sv, vt) =
         svd_block_sparse_with_policy_dense(&backend(), &bs, 2, ExecPolicy::Sequential).unwrap();
-    assert_eq!(u.rank(), 3);
-    assert_eq!(vt.rank(), 3);
-    verify_svd_reconstruction(&bs, &u, &sv, &vt, 2, order());
+    let norm = svd_residual_norm(&bs, &u, &sv, &vt, 2, &BOND_RANK4);
+    assert_close(&[norm], &[0.0], 1e-10);
 }
 
 #[test]
@@ -601,9 +558,7 @@ fn qr_rank4_multi_tuple_reconstruction() {
     let bs = sample_rank4_multi_tuple();
     let (q, r) =
         qr_block_sparse_with_policy_dense(&backend(), &bs, 2, ExecPolicy::Sequential).unwrap();
-    assert_eq!(q.rank(), 3);
-    assert_eq!(r.rank(), 3);
-    verify_two_factor_reconstruction(&bs, &q, &r, 2, order());
+    verify_two_factor_reconstruction(&bs, &q, &r, 2, &BOND_RANK4);
 }
 
 #[test]
@@ -611,9 +566,7 @@ fn lq_rank4_multi_tuple_reconstruction() {
     let bs = sample_rank4_multi_tuple();
     let (l, q) =
         lq_block_sparse_with_policy_dense(&backend(), &bs, 2, ExecPolicy::Sequential).unwrap();
-    assert_eq!(l.rank(), 3);
-    assert_eq!(q.rank(), 3);
-    verify_two_factor_reconstruction(&bs, &l, &q, 2, order());
+    verify_two_factor_reconstruction(&bs, &l, &q, 2, &BOND_RANK4);
 }
 
 #[test]
@@ -628,16 +581,11 @@ fn trunc_svd_rank4_multi_tuple_reconstruction() {
         ExecPolicy::Sequential,
     )
     .unwrap();
-    let total_kept: usize = sv.values.iter().map(|(_, v)| v.len()).sum();
-    assert_eq!(total_kept, 2);
-    assert!(trunc_err > 0.0);
-    // Bond should not have zero-dimension blocks
-    let u_bond = u.indices().last().unwrap();
-    for bi in 0..u_bond.num_blocks() {
-        assert!(u_bond.block_dim(bi) > 0);
-    }
-    assert_eq!(u.rank(), 3);
-    assert_eq!(vt.rank(), 3);
+    // The singular values are 5 in sector 0, about 5.465 and 0.366 in
+    // sector 1, and 6 in sector 2.
+    let bond = [(U1Sector(1), 1), (U1Sector(2), 1)];
+    let norm = svd_residual_norm(&bs, &u, &sv, &vt, 2, &bond);
+    assert_close(&[norm], &[trunc_err], 1e-12);
 }
 // -- Z2 symmetry test --------------------------------------------------------
 
@@ -669,10 +617,10 @@ fn svd_z2_reconstruction() {
     }
     let (u, sv, vt) =
         svd_block_sparse_with_policy_dense(&backend(), &bs, 1, ExecPolicy::Sequential).unwrap();
-    assert_eq!(*u.flux(), Z2Sector::new(0));
-    assert_eq!(*vt.flux(), Z2Sector::new(0));
-    assert_eq!(sv.values.len(), 2);
-    verify_svd_reconstruction(&bs, &u, &sv, &vt, 1, order());
+    // Blocks 2×4 and 3×5.
+    let bond = [(Z2Sector::new(0), 2), (Z2Sector::new(1), 3)];
+    let norm = svd_residual_norm(&bs, &u, &sv, &vt, 1, &bond);
+    assert_close(&[norm], &[0.0], 1e-10);
 }
 // -- Empty tensor test -------------------------------------------------------
 

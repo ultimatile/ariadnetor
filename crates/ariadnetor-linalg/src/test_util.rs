@@ -8,9 +8,9 @@
 //! matrix comparison helpers, comparisons of dense and block-sparse
 //! tensors, per-sector scalars and unordered eigenvalue lists, per sector
 //! too, orthonormality checks, eigenpair residual checks on flat, dense and
-//! block-sparse matrices, an expansion of a block-sparse eigenproblem to
-//! dense matrices that checks the eigenvector tensor's layout, and a
-//! block-sparse block filler.
+//! block-sparse matrices, matrix products summed entry by entry, expansions
+//! of a block-sparse tensor and of a block-sparse eigenproblem to dense
+//! matrices, and a block-sparse block filler.
 //!
 //! The recording backend verifies policy forwarding: BSp default wrappers
 //! hardcode `Sequential` and BSp `_with_policy` wrappers forward the caller's
@@ -29,8 +29,8 @@ use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::test_fixtures::densify_bsp;
 use ariadnetor_tensor::{
     BlockCoord, BlockSparseStorage, BlockSparseTensor, BlockSparseTensorData,
-    ComputeBackendTensorExt, DenseStorage, DenseTensor, Direction, Host, OpsFor, QNIndex, Sector,
-    flat_index,
+    ComputeBackendTensorExt, DenseStorage, DenseTensor, DenseTensorData, Direction, Host, OpsFor,
+    QNIndex, Sector, flat_index,
 };
 use num_traits::{Float, NumCast, One, Zero};
 
@@ -515,6 +515,37 @@ pub(crate) fn assert_block_sparse_eigenpairs<S: Sector>(
     }
 }
 
+/// Expand `t` to a dense matrix in `t`'s memory order: its first `nrow` legs
+/// fuse into the row and the others into the column, each in that order.
+///
+/// The entries are placed by [`densify_bsp`], which does not group blocks by
+/// fused sector, so a check on the expansion shares no assembly code with
+/// the block-sparse kernels.
+pub(crate) fn expand_matrix<T: Scalar, S: Sector>(
+    t: &BlockSparseTensorData<T, S>,
+    nrow: usize,
+) -> DenseTensor<T> {
+    let dense = densify_bsp(&BlockSparseTensor::from_data(t.clone()));
+    let (rows, cols) = dense.shape().split_at(nrow);
+    let dims = vec![rows.iter().product(), cols.iter().product()];
+    dense.reshape(dims)
+}
+
+/// Assert that `a`'s legs are `nrow` row legs followed by as many column
+/// legs, with the same sectors and extents in the same order and opposite
+/// directions. A row and a column of `a`'s expansion by [`expand_matrix`]
+/// then number the same basis.
+pub(crate) fn assert_mirrored_legs<T, S: Sector>(a: &BlockSparseTensorData<T, S>, nrow: usize) {
+    let (rows, cols) = a.indices().split_at(nrow);
+    let mirrors = |(row, col): (&QNIndex<S>, &QNIndex<S>)| {
+        row.blocks() == col.blocks() && row.direction() != col.direction()
+    };
+    assert!(
+        rows.len() == cols.len() && rows.iter().zip(cols).all(mirrors),
+        "a's column legs do not mirror its row legs"
+    );
+}
+
 /// An eigenproblem expanded to dense `n × n` matrices, flat buffers in
 /// `order`: eigenvalue `w[j]` belongs to column `j` of `v`.
 pub(crate) struct DenseEigen<T, W, V> {
@@ -535,15 +566,9 @@ pub(crate) struct DenseEigen<T, W, V> {
 /// then one `In` leg over `bond`, at identity flux, and `w` must list the
 /// sectors of `bond` in order, one eigenvalue per unit of dimension.
 ///
-/// `a` must be at identity flux, and its legs must be row legs followed by
-/// column legs with the same sectors and extents in the same order and
-/// opposite directions. A row and a column of the expansion then number the
-/// same basis, so `A V = V diag(w)` holds for the expansion exactly when it
-/// holds in every fused sector.
-///
-/// The entries are placed by [`densify_bsp`], which does not group blocks by
-/// fused sector, so a check on the expansion shares no assembly code with
-/// the eig and eigh kernels.
+/// `a` must be at identity flux and pass [`assert_mirrored_legs`], so
+/// `A V = V diag(w)` holds for the expansion exactly when it holds in every
+/// fused sector. The matrices are those of [`expand_matrix`].
 pub(crate) fn expand_block_sparse_eigen<T, W, V, S>(
     a: &BlockSparseTensorData<T, S>,
     w: &BlockScalars<W, S>,
@@ -558,14 +583,8 @@ where
 {
     assert_eq!(a.flux(), &S::identity(), "a is not at identity flux");
     let nrow = a.rank() / 2;
-    let (rows, cols) = a.indices().split_at(nrow);
-    let mirrors = |(row, col): (&QNIndex<S>, &QNIndex<S>)| {
-        row.blocks() == col.blocks() && row.direction() != col.direction()
-    };
-    assert!(
-        rows.len() == cols.len() && rows.iter().zip(cols).all(mirrors),
-        "a's column legs do not mirror its row legs"
-    );
+    assert_mirrored_legs(a, nrow);
+    let rows = &a.indices()[..nrow];
 
     let mut v_legs = rows.to_vec();
     v_legs.push(QNIndex::new(bond.to_vec(), Direction::In));
@@ -587,14 +606,10 @@ where
     let bond_dim: usize = bond.iter().map(|(_, d)| d).sum();
     assert_eq!(bond_dim, n, "bond's extents do not add up to a's rows");
 
-    // Each buffer fuses the row legs, and the column legs or the bond, in
-    // `order`, as the `n x n` matrix in that order does.
-    let a_dense = densify_bsp(&BlockSparseTensor::from_data(a.clone()));
-    let v_dense = densify_bsp(&BlockSparseTensor::from_data(v.clone()));
     DenseEigen {
-        a: a_dense.data_slice().to_vec(),
+        a: expand_matrix(a, nrow).data_slice().to_vec(),
         w: w.values.iter().flat_map(|(_, wq)| wq.clone()).collect(),
-        v: v_dense.data_slice().to_vec(),
+        v: expand_matrix(v, nrow).data_slice().to_vec(),
         n,
         order: a.order(),
     }
@@ -661,6 +676,43 @@ pub(crate) fn frob_dist<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> T:
         }
     }
     acc.sqrt()
+}
+
+/// The matrix product `a b` in the memory order of `a`, summed entry by entry
+/// rather than by a kernel. The two matrices may be in different orders.
+pub(crate) fn naive_matmul<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> DenseTensor<T> {
+    assert_eq!(a.shape().len(), 2, "a is not a matrix");
+    assert_eq!(b.shape().len(), 2, "b is not a matrix");
+    assert_eq!(a.shape()[1], b.shape()[0], "inner extents differ");
+    let (m, k, n) = (a.shape()[0], a.shape()[1], b.shape()[1]);
+    let product =
+        DenseTensorData::<T>::zeros_in_order(vec![m, n], a.order()).map_with_index(|ij, _| {
+            (0..k).fold(T::zero(), |acc, l| {
+                acc + a.get([ij[0], l]) * b.get([l, ij[1]])
+            })
+        });
+    DenseTensor::from_data(product)
+}
+
+/// `U diag(S) Vᴴ` of a full or truncated SVD, read through the order-aware
+/// accessor.
+pub(crate) fn svd_product<T: Scalar>(
+    u: &DenseTensorData<T>,
+    s: &DenseTensorData<T::Real>,
+    vt: &DenseTensorData<T>,
+) -> DenseTensor<T> {
+    let (m, n) = (u.shape()[0], vt.shape()[1]);
+    let mut product = DenseTensor::<T>::zeros(vec![m, n]);
+    for i in 0..m {
+        for j in 0..n {
+            let mut acc = T::zero();
+            for (l, &sigma) in s.data().iter().enumerate() {
+                acc = acc + u.get(&[i, l]).scale_real(sigma) * vt.get(&[l, j]);
+            }
+            product.set([i, j], acc);
+        }
+    }
+    product
 }
 
 /// Assert that the columns of the matrix `q` are orthonormal: `q` passes
@@ -1007,13 +1059,15 @@ mod tests {
 
     use ariadnetor_tensor::{DenseTensorData, Tensor};
 
+    use crate::DenseHostOps;
+
     use super::{
         BlockScalars, assert_block_eigvals_close, assert_block_scalars_close,
         assert_block_sparse_close, assert_block_sparse_eigenpairs, assert_block_sparse_eq,
         assert_close, assert_columns_orthonormal, assert_dense_close, assert_dense_eq,
         assert_eigenpairs, assert_eigenpairs_in, assert_eigvals_close, assert_eigvals_close_in,
         assert_identity, assert_orthonormal, assert_rows_orthonormal, expand_block_sparse_eigen,
-        fill_block, host_dense, mat22, mat22_spectrum, mat23,
+        fill_block, frob_dist, host_dense, mat22, mat22_spectrum, mat23, naive_matmul,
     };
 
     /// Tensor of one charge-0 sector per leg, `extents[i]` wide on leg `i`;
@@ -1874,6 +1928,22 @@ mod tests {
         let (a, v) = mat22_buffers(MemoryOrder::RowMajor);
         let order = MemoryOrder::RowMajor;
         assert_eigenpairs_in("case", &a, &mat22_spectrum()[..1], &v, 2, order, 1e-12);
+    }
+
+    // ---- matrix product -------------------------------------------------
+
+    /// The product does not depend on the orders its factors are stored in.
+    #[test]
+    fn naive_matmul_matches_contract_in_every_order_pair() {
+        let (a, b) = (mat22(), mat23());
+        let expected = a.contract(&b, "ab,bc->ac").unwrap();
+        let orders = [MemoryOrder::RowMajor, MemoryOrder::ColumnMajor];
+        for (oa, ob) in orders.iter().flat_map(|&oa| orders.map(|ob| (oa, ob))) {
+            let product = naive_matmul(&a.reordered(oa), &b.reordered(ob));
+            assert_eq!(product.order(), oa);
+            let dist = frob_dist(&product, &expected);
+            assert!(dist < 1e-12, "{oa:?} {ob:?}: {dist}");
+        }
     }
 
     // ---- dense expansion of a block-sparse eigenproblem -----------------

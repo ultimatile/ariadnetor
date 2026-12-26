@@ -2,22 +2,20 @@ use ariadnetor_core::Complex;
 use ariadnetor_core::Scalar;
 use ariadnetor_core::backend::{ComputeBackend, MemoryOrder};
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::flat_index;
 use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
 use ariadnetor_tensor::{
-    BlockCoord, BlockSparseTensorData, DenseTensorData, Direction, Sector, U1Sector,
+    BlockCoord, BlockSparseTensorData, DenseTensor, DenseTensorData, Direction, Sector, U1Sector,
 };
 
 use super::{
     expm_antihermitian_block_sparse_dense, expm_block_sparse_dense,
     expm_hermitian_block_sparse_dense,
 };
-use crate::block_sparse_decomp::fused_sector::{
-    assemble_sector_matrix, compute_fused_sector_groups,
-};
-use crate::block_sparse_decomp::to_vec_in_order;
 use crate::expm::{expm_antihermitian_dense, expm_dense, expm_hermitian_dense};
-use crate::test_util::{assert_close, assert_close_in, assert_invalid_argument, fill_block};
+use crate::test_util::{
+    assert_dense_close, assert_invalid_argument, assert_mirrored_legs, assert_same_block_layout,
+    expand_matrix, fill_block,
+};
 
 fn c(re: f64, im: f64) -> Complex<f64> {
     Complex::new(re, im)
@@ -31,66 +29,49 @@ fn order() -> MemoryOrder {
     backend().preferred_order()
 }
 
-/// Differential per-sector oracle: for each fused sector, the assembled block of
-/// the block-sparse result must equal the dense exponential of the assembled
-/// operand block. This validates the block-sparse plumbing (fuse → assemble →
-/// exponentiate → scatter) by reducing it to the per-sector dense kernel, which
-/// has its own tests; it does not re-test the dense exponential. The sector-count
-/// equality guards against a dropped or spurious sector.
+/// Assert that `result` has the layout of the operator `tensor` and that its
+/// expansion to a dense matrix equals `dense_expm` of the operator's.
+///
+/// The operator's column legs must mirror its row legs, so that the expansion
+/// of the sectors' exponentials is the exponential of the expansion. This
+/// tests how the block-sparse kernel maps blocks to matrices and back, not
+/// the dense exponential, which it calls itself.
 fn verify_expm<T, S, FD>(
     tensor: &BlockSparseTensorData<T, S>,
     result: &BlockSparseTensorData<T, S>,
     nrow: usize,
-    order: MemoryOrder,
     dense_expm: FD,
 ) where
     T: Scalar<Real = f64>,
     S: Sector,
     FD: Fn(&DenseTensorData<T>) -> DenseTensorData<T>,
 {
-    let groups = compute_fused_sector_groups(tensor, nrow);
-    let res_groups = compute_fused_sector_groups(result, nrow);
-    assert_eq!(res_groups.len(), groups.len(), "sector count");
-    for group in &groups {
-        let original = assemble_sector_matrix(tensor, group, order);
-        let dense_in = DenseTensorData::from_raw_parts(original, vec![group.m, group.n], order);
-        let expected = to_vec_in_order(&dense_expm(&dense_in), order);
-        let actual = assemble_sector_matrix(result, group, order);
-        assert_close(&expected, &actual, 1e-10);
-    }
+    assert_mirrored_legs(tensor, nrow);
+    assert_same_block_layout(result, tensor);
+    let expected = dense_expm(expand_matrix(tensor, nrow).data());
+    assert_dense_close(
+        &DenseTensor::from_data(expected),
+        &expand_matrix(result, nrow),
+        1e-10,
+    );
 }
 
-/// Assert a per-sector block equals its own conjugate transpose (Hermitian) or
-/// its negation (anti-Hermitian), so a fixture's claimed structural property is
-/// checked rather than assumed. `sign` is `+1` for Hermitian, `-1` for
-/// anti-Hermitian.
-fn assert_adjoint_structure<T, S>(
-    tensor: &BlockSparseTensorData<T, S>,
-    nrow: usize,
-    order: MemoryOrder,
-    sign: f64,
-) where
+/// Assert that the operator `tensor`, expanded to a dense matrix, equals its
+/// conjugate transpose (Hermitian, `sign = 1`) or its negation
+/// (anti-Hermitian, `sign = -1`), so a fixture's claimed structural property
+/// is checked rather than assumed.
+fn assert_adjoint_structure<T, S>(tensor: &BlockSparseTensorData<T, S>, nrow: usize, sign: f64)
+where
     T: Scalar<Real = f64>,
     S: Sector,
 {
-    for group in &compute_fused_sector_groups(tensor, nrow) {
-        let n = group.n;
-        let what = format!("sector {:?}", group.sector());
-        assert_eq!(
-            group.m, n,
-            "{what}: an adjoint structure needs a square block"
-        );
-        let a = assemble_sector_matrix(tensor, group, order);
-        let mut target = a.clone();
-        for i in 0..n {
-            for j in 0..n {
-                let aji = a[flat_index(&[j, i], &[n, n], order)];
-                target[flat_index(&[i, j], &[n, n], order)] =
-                    T::from_real_imag(sign * aji.re(), -sign * aji.im());
-            }
-        }
-        assert_close_in(&what, &a, &target, 1e-12);
-    }
+    assert_mirrored_legs(tensor, nrow);
+    let a = expand_matrix(tensor, nrow);
+    let signed_adjoint = a.data().map_with_index(|ij, _| {
+        let aji = a.get([ij[1], ij[0]]);
+        T::from_real_imag(sign * aji.re(), -sign * aji.im())
+    });
+    assert_dense_close(&a, &DenseTensor::from_data(signed_adjoint), 1e-12);
 }
 
 // -- Fixtures ----------------------------------------------------------------
@@ -217,27 +198,21 @@ fn antihermitian_rank2_c64() -> BlockSparseTensorData<Complex<f64>, U1Sector> {
 fn expm_rank2_f64() {
     let a = general_rank2_f64();
     let result = expm_block_sparse_dense(&backend(), &a, 1).unwrap();
-    verify_expm(&a, &result, 1, order(), |d| {
-        expm_dense(&backend(), d, 1).unwrap()
-    });
+    verify_expm(&a, &result, 1, |d| expm_dense(&backend(), d, 1).unwrap());
 }
 
 #[test]
 fn expm_rank2_complex() {
     let a = general_rank2_c64();
     let result = expm_block_sparse_dense(&backend(), &a, 1).unwrap();
-    verify_expm(&a, &result, 1, order(), |d| {
-        expm_dense(&backend(), d, 1).unwrap()
-    });
+    verify_expm(&a, &result, 1, |d| expm_dense(&backend(), d, 1).unwrap());
 }
 
 #[test]
 fn expm_rank4_multi_tuple_nrow2() {
     let a = general_rank4_f64();
     let result = expm_block_sparse_dense(&backend(), &a, 2).unwrap();
-    verify_expm(&a, &result, 2, order(), |d| {
-        expm_dense(&backend(), d, 1).unwrap()
-    });
+    verify_expm(&a, &result, 2, |d| expm_dense(&backend(), d, 1).unwrap());
 }
 
 // -- Reconstruction (Hermitian / anti-Hermitian) -----------------------------
@@ -245,9 +220,9 @@ fn expm_rank4_multi_tuple_nrow2() {
 #[test]
 fn expm_hermitian_rank2_f64() {
     let a = hermitian_rank2_f64();
-    assert_adjoint_structure(&a, 1, order(), 1.0);
+    assert_adjoint_structure(&a, 1, 1.0);
     let result = expm_hermitian_block_sparse_dense(&backend(), &a, 1).unwrap();
-    verify_expm(&a, &result, 1, order(), |d| {
+    verify_expm(&a, &result, 1, |d| {
         expm_hermitian_dense(&backend(), d, 1).unwrap()
     });
 }
@@ -255,9 +230,9 @@ fn expm_hermitian_rank2_f64() {
 #[test]
 fn expm_hermitian_rank2_c64() {
     let a = hermitian_rank2_c64();
-    assert_adjoint_structure(&a, 1, order(), 1.0);
+    assert_adjoint_structure(&a, 1, 1.0);
     let result = expm_hermitian_block_sparse_dense(&backend(), &a, 1).unwrap();
-    verify_expm(&a, &result, 1, order(), |d| {
+    verify_expm(&a, &result, 1, |d| {
         expm_hermitian_dense(&backend(), d, 1).unwrap()
     });
 }
@@ -265,20 +240,12 @@ fn expm_hermitian_rank2_c64() {
 #[test]
 fn expm_antihermitian_rank2_c64() {
     let a = antihermitian_rank2_c64();
-    assert_adjoint_structure(&a, 1, order(), -1.0);
+    assert_adjoint_structure(&a, 1, -1.0);
     let result = expm_antihermitian_block_sparse_dense(&backend(), &a, 1).unwrap();
-    verify_expm(&a, &result, 1, order(), |d| {
+    verify_expm(&a, &result, 1, |d| {
         expm_antihermitian_dense(&backend(), d, 1).unwrap()
     });
 }
-
-// Order invariance: block-sparse kernels run only under the backend's
-// `preferred_order` (the `NativeBackend` is fixed to `ColumnMajor`), and the
-// op-entry layout-order gate rejects a mismatched tensor — so there is no
-// `RowMajor` native backend to exercise here. The `RowMajor` branch of
-// `build_square_tensor` (and of the shared `assemble_sector_matrix`) is covered
-// by `cargo make litmus`, which re-runs the host-pinned crates against an
-// alternate substrate, exactly as for the sibling decomposition builders.
 
 // -- Validation --------------------------------------------------------------
 
@@ -400,10 +367,10 @@ fn rank4_nonsquare_subblocks(
 fn multi_tuple_sector_with_nonsquare_subblocks() {
     let (one, i) = (c(1.0, 0.0), c(0.0, 1.0));
     let herm = rank4_nonsquare_subblocks(one, 0.0);
-    assert_adjoint_structure(&herm, 2, order(), 1.0);
+    assert_adjoint_structure(&herm, 2, 1.0);
     assert!(expm_hermitian_block_sparse_dense(&backend(), &herm, 2).is_ok());
     let anti = rank4_nonsquare_subblocks(i, 0.0);
-    assert_adjoint_structure(&anti, 2, order(), -1.0);
+    assert_adjoint_structure(&anti, 2, -1.0);
     assert!(expm_antihermitian_block_sparse_dense(&backend(), &anti, 2).is_ok());
 
     assert_invalid_argument(
