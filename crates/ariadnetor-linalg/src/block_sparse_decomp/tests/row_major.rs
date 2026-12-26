@@ -61,8 +61,6 @@ fn trunc_svd_row_major_spectrum_and_residual_match_native() {
     assert_close(&[err], &[err_ref], 1e-12);
 
     let bond = [(U1Sector(0), 2), (U1Sector(1), 1)];
-    let norm = svd_residual_norm(&t_rm, &u, &sv, &vt, 2, &bond);
-    assert_close(&[norm], &[err], 1e-12);
-    let norm_ref = svd_residual_norm(&t_cm, &u_ref, &sv_ref, &vt_ref, 2, &bond);
-    assert_close(&[norm_ref], &[err_ref], 1e-12);
+    verify_svd(&t_rm, &(u, sv, vt), 2, &bond, err, 1e-12);
+    verify_svd(&t_cm, &(u_ref, sv_ref, vt_ref), 2, &bond, err_ref, 1e-12);
 }

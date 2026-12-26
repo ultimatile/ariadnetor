@@ -30,12 +30,14 @@ fn order() -> MemoryOrder {
 }
 
 /// Assert that `result` has the layout of the operator `tensor` and that its
-/// expansion to a dense matrix equals `dense_expm` of the operator's.
+/// expansion to a dense matrix equals `dense_expm` of the operator's up to
+/// rounding.
 ///
-/// The operator's column legs must mirror its row legs, so that the expansion
-/// of the sectors' exponentials is the exponential of the expansion. This
-/// tests how the block-sparse kernel maps blocks to matrices and back, not
-/// the dense exponential, which it calls itself.
+/// The kernels accept identity flux only. With column legs that mirror the
+/// row legs, which this function requires, the expansion of the sectors'
+/// exponentials is then the exponential of the expansion. This tests how the
+/// block-sparse kernel maps blocks to matrices and back, not the dense
+/// exponential, which it calls itself.
 fn verify_expm<T, S, FD>(
     tensor: &BlockSparseTensorData<T, S>,
     result: &BlockSparseTensorData<T, S>,
@@ -56,10 +58,10 @@ fn verify_expm<T, S, FD>(
     );
 }
 
-/// Assert that the operator `tensor`, expanded to a dense matrix, equals its
-/// conjugate transpose (Hermitian, `sign = 1`) or its negation
-/// (anti-Hermitian, `sign = -1`), so a fixture's claimed structural property
-/// is checked rather than assumed.
+/// Assert that the operator `tensor`, expanded to a dense matrix, equals up to
+/// rounding its conjugate transpose (Hermitian, `sign = 1`) or the negation of
+/// that (anti-Hermitian, `sign = -1`), so a fixture's claimed structural
+/// property is checked rather than assumed.
 fn assert_adjoint_structure<T, S>(tensor: &BlockSparseTensorData<T, S>, nrow: usize, sign: f64)
 where
     T: Scalar<Real = f64>,

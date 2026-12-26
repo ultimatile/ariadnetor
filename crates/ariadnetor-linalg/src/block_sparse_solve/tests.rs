@@ -22,8 +22,8 @@ fn order() -> MemoryOrder {
     backend().preferred_order()
 }
 
-/// Assert that `x` has the layout of `b` and that `A X = B` holds on the
-/// expansions to dense matrices.
+/// Assert that `x` has the layout of `b` and that `A X = B` holds up to
+/// rounding on the expansions to dense matrices.
 fn verify_solve<T: Scalar<Real = f64>, S: Sector>(
     a: &BlockSparseTensorData<T, S>,
     b: &BlockSparseTensorData<T, S>,
@@ -35,8 +35,8 @@ fn verify_solve<T: Scalar<Real = f64>, S: Sector>(
     assert_dense_close(&ax, &expand_matrix(b, nrow_a), 1e-9);
 }
 
-/// Assert that `inv` has the layout of `a` and that `A A⁻¹ = 1` holds on the
-/// expansions to dense matrices.
+/// Assert that `inv` has the layout of `a` and that `A A⁻¹ = 1` holds up to
+/// rounding on the expansions to dense matrices.
 fn verify_inverse<T: Scalar<Real = f64>, S: Sector>(
     a: &BlockSparseTensorData<T, S>,
     inv: &BlockSparseTensorData<T, S>,

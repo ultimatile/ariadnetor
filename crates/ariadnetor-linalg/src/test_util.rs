@@ -2,15 +2,8 @@
 //! `NativeBackend`: `RecordingBackend` records the descriptor `ExecPolicy`
 //! values and the svd / qr / lq / eigh / eig / solve `par_for_*` queries,
 //! and `RowMajorBackend` forces the row-major branch. The module also
-//! holds an error-message assertion, test-tensor builders (a Host dense
-//! tensor from data, a ramp, small fixed matrices, and a 2 x 2 matrix with
-//! its known spectrum), a truncated-SVD parameter builder, scalar and
-//! matrix comparison helpers, comparisons of dense and block-sparse
-//! tensors, per-sector scalars and unordered eigenvalue lists, per sector
-//! too, orthonormality checks, eigenpair residual checks on flat, dense and
-//! block-sparse matrices, matrix products summed entry by entry, expansions
-//! of a block-sparse tensor and of a block-sparse eigenproblem to dense
-//! matrices, and a block-sparse block filler.
+//! holds builders for test tensors and parameters, assertions on dense and
+//! block-sparse values and layouts, and reference computations.
 //!
 //! The recording backend verifies policy forwarding: BSp default wrappers
 //! hardcode `Sequential` and BSp `_with_policy` wrappers forward the caller's
@@ -681,8 +674,6 @@ pub(crate) fn frob_dist<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> T:
 /// The matrix product `a b` in the memory order of `a`, summed entry by entry
 /// rather than by a kernel. The two matrices may be in different orders.
 pub(crate) fn naive_matmul<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> DenseTensor<T> {
-    assert_eq!(a.shape().len(), 2, "a is not a matrix");
-    assert_eq!(b.shape().len(), 2, "b is not a matrix");
     assert_eq!(a.shape()[1], b.shape()[0], "inner extents differ");
     let (m, k, n) = (a.shape()[0], a.shape()[1], b.shape()[1]);
     let product =
@@ -701,6 +692,8 @@ pub(crate) fn svd_product<T: Scalar>(
     s: &DenseTensorData<T::Real>,
     vt: &DenseTensorData<T>,
 ) -> DenseTensor<T> {
+    assert_eq!(u.shape()[1], s.len(), "U's columns do not match S");
+    assert_eq!(vt.shape()[0], s.len(), "Vᴴ's rows do not match S");
     let (m, n) = (u.shape()[0], vt.shape()[1]);
     let mut product = DenseTensor::<T>::zeros(vec![m, n]);
     for i in 0..m {
@@ -1067,7 +1060,7 @@ mod tests {
         assert_close, assert_columns_orthonormal, assert_dense_close, assert_dense_eq,
         assert_eigenpairs, assert_eigenpairs_in, assert_eigvals_close, assert_eigvals_close_in,
         assert_identity, assert_orthonormal, assert_rows_orthonormal, expand_block_sparse_eigen,
-        fill_block, frob_dist, host_dense, mat22, mat22_spectrum, mat23, naive_matmul,
+        fill_block, frob_dist, host_dense, mat22, mat22_spectrum, mat23, naive_matmul, svd_product,
     };
 
     /// Tensor of one charge-0 sector per leg, `extents[i]` wide on leg `i`;
@@ -1944,6 +1937,27 @@ mod tests {
             let dist = frob_dist(&product, &expected);
             assert!(dist < 1e-12, "{oa:?} {ob:?}: {dist}");
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "inner extents differ")]
+    fn naive_matmul_rejects_differing_inner_extents() {
+        naive_matmul(&mat23(), &mat23());
+    }
+
+    #[test]
+    #[should_panic(expected = "U's columns do not match S")]
+    fn svd_product_rejects_a_wider_u() {
+        let s = host_dense(vec![1.0; 2], vec![2]);
+        svd_product(mat23().data(), s.data(), mat23().data());
+    }
+
+    #[test]
+    #[should_panic(expected = "Vᴴ's rows do not match S")]
+    fn svd_product_rejects_a_taller_vt() {
+        let s = host_dense(vec![1.0; 2], vec![2]);
+        let vt = host_dense(vec![1.0; 3], vec![3, 1]);
+        svd_product(mat22().data(), s.data(), vt.data());
     }
 
     // ---- dense expansion of a block-sparse eigenproblem -----------------

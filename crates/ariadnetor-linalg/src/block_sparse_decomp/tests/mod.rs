@@ -7,7 +7,7 @@ use ariadnetor_tensor::{U1Sector, Z2Sector};
 use super::*;
 use crate::decomposition::TruncErrTarget;
 use crate::test_util::{
-    assert_close, assert_columns_orthonormal, assert_dense_close, assert_rows_orthonormal,
+    assert_close, assert_dense_close, assert_orthonormal, assert_rows_orthonormal,
     assert_same_block_layout, chi_only, expand_matrix, frob_dist, naive_matmul, svd_product,
 };
 
@@ -27,6 +27,9 @@ fn target_only(target: TruncErrTarget) -> TruncSvdParams {
     }
 }
 // -- Test tensor constructors ------------------------------------------------
+
+/// The bond of an untruncated factorization of [`sample_u1_rank2`].
+const BOND_U1_RANK2: [(U1Sector, usize); 2] = [(U1Sector(0), 2), (U1Sector(1), 3)];
 
 /// Rank-2 U1, identity flux, blocks (0,0): 2×2 and (1,1): 3×3.
 fn sample_u1_rank2() -> BlockSparseTensorData<f64, U1Sector> {
@@ -129,17 +132,18 @@ fn assert_factor_layouts<S: Sector>(
     );
 }
 
-/// `‖U diag(S) Vᴴ − A‖_F` of an SVD of `tensor`, full or truncated, on the
-/// expansions to dense matrices, after checking the layouts of `u` and `vt`
-/// and the sectors and counts of `sv` against `bond`.
-fn svd_residual_norm<S: Sector>(
+/// Assert that the factors `(u, sv, vt)` of an SVD of `tensor`, expanded to
+/// dense matrices, leave the residual `‖U diag(S) Vᴴ − A‖_F` within `atol` of
+/// `trunc_err`, which is zero for a full SVD. The layouts of `u` and `vt` and
+/// the sectors and counts of `sv` must match `bond`.
+fn verify_svd<S: Sector>(
     tensor: &BlockSparseTensorData<f64, S>,
-    u: &BlockSparseTensorData<f64, S>,
-    sv: &BlockScalars<f64, S>,
-    vt: &BlockSparseTensorData<f64, S>,
+    (u, sv, vt): &BlockSparseSvdResultBsp<f64, S>,
     nrow: usize,
     bond: &[(S, usize)],
-) -> f64 {
+    trunc_err: f64,
+    atol: f64,
+) {
     assert_factor_layouts(tensor, u, vt, nrow, bond);
     let counts: Vec<(S, usize)> = sv
         .values
@@ -158,11 +162,12 @@ fn svd_residual_norm<S: Sector>(
         &s,
         expand_matrix(vt, 1).data(),
     );
-    frob_dist(&product, &expand_matrix(tensor, nrow))
+    let residual = frob_dist(&product, &expand_matrix(tensor, nrow));
+    assert_close(&[residual], &[trunc_err], atol);
 }
 
-/// Assert that the QR or LQ factors of `tensor` multiply to it, on the
-/// expansions to dense matrices, and that their layouts match `bond`.
+/// Assert that the QR or LQ factors of `tensor` multiply to it up to rounding,
+/// on the expansions to dense matrices, and that their layouts match `bond`.
 fn verify_two_factor_reconstruction<S: Sector>(
     tensor: &BlockSparseTensorData<f64, S>,
     left: &BlockSparseTensorData<f64, S>,
@@ -270,29 +275,32 @@ fn svd_rank2_reconstruction() {
             assert!(w[0] >= w[1]);
         }
     }
-    // Blocks 2×2 and 3×3.
-    let norm = svd_residual_norm(&bs, &u, &sv, &vt, 1, &[(U1Sector(0), 2), (U1Sector(1), 3)]);
-    assert_close(&[norm], &[0.0], 1e-10);
+    verify_svd(&bs, &(u, sv, vt), 1, &BOND_U1_RANK2, 0.0, 1e-10);
 }
 
 #[test]
 fn svd_rank3_fused_sectors() {
     let bs = sample_u1_rank3();
-    let (u, sv, vt) =
+    let svd =
         svd_block_sparse_with_policy_dense(&backend(), &bs, 2, ExecPolicy::Sequential).unwrap();
     // Fused blocks 6×2 and 7×3.
-    let norm = svd_residual_norm(&bs, &u, &sv, &vt, 2, &[(U1Sector(0), 2), (U1Sector(1), 3)]);
-    assert_close(&[norm], &[0.0], 1e-10);
+    verify_svd(
+        &bs,
+        &svd,
+        2,
+        &[(U1Sector(0), 2), (U1Sector(1), 3)],
+        0.0,
+        1e-10,
+    );
 }
 
 #[test]
 fn svd_nonzero_flux() {
     let bs = sample_u1_nonzero_flux();
-    let (u, sv, vt) =
+    let svd =
         svd_block_sparse_with_policy_dense(&backend(), &bs, 1, ExecPolicy::Sequential).unwrap();
     // One block, 3×4.
-    let norm = svd_residual_norm(&bs, &u, &sv, &vt, 1, &[(U1Sector(1), 3)]);
-    assert_close(&[norm], &[0.0], 1e-10);
+    verify_svd(&bs, &svd, 1, &[(U1Sector(1), 3)], 0.0, 1e-10);
 }
 
 // -- Truncated SVD tests -----------------------------------------------------
@@ -332,15 +340,13 @@ fn trunc_svd_no_truncation() {
 }
 
 /// Assert that the columns of the QR factor `q`, expanded to a dense matrix
-/// over the whole bond, are orthonormal.
+/// over the whole bond, are orthonormal up to rounding.
 fn assert_orthonormal_columns<S: Sector>(q: &BlockSparseTensorData<f64, S>) {
-    let m = expand_matrix(q, q.rank() - 1);
-    let dims = (m.shape()[0], m.shape()[1]);
-    assert_columns_orthonormal("Q", m.data_slice(), dims, m.order(), 1e-10);
+    assert_orthonormal(&expand_matrix(q, q.rank() - 1), "Q");
 }
 
 /// Assert that the rows of the LQ factor `q`, expanded to a dense matrix over
-/// the whole bond, are orthonormal.
+/// the whole bond, are orthonormal up to rounding.
 fn assert_orthonormal_rows<S: Sector>(q: &BlockSparseTensorData<f64, S>) {
     let m = expand_matrix(q, 1);
     let dims = (m.shape()[0], m.shape()[1]);
@@ -353,8 +359,7 @@ fn qr_rank2_reconstruction() {
     let bs = sample_u1_rank2();
     let (q, r) =
         qr_block_sparse_with_policy_dense(&backend(), &bs, 1, ExecPolicy::Sequential).unwrap();
-    let bond = [(U1Sector(0), 2), (U1Sector(1), 3)];
-    verify_two_factor_reconstruction(&bs, &q, &r, 1, &bond);
+    verify_two_factor_reconstruction(&bs, &q, &r, 1, &BOND_U1_RANK2);
 }
 
 #[test]
@@ -393,8 +398,7 @@ fn lq_rank2_reconstruction() {
     let bs = sample_u1_rank2();
     let (l, q) =
         lq_block_sparse_with_policy_dense(&backend(), &bs, 1, ExecPolicy::Sequential).unwrap();
-    let bond = [(U1Sector(0), 2), (U1Sector(1), 3)];
-    verify_two_factor_reconstruction(&bs, &l, &q, 1, &bond);
+    verify_two_factor_reconstruction(&bs, &l, &q, 1, &BOND_U1_RANK2);
 }
 
 #[test]
@@ -547,10 +551,9 @@ fn trunc_svd_zero_sector_bond_structure() {
 #[test]
 fn svd_rank4_multi_tuple_reconstruction() {
     let bs = sample_rank4_multi_tuple();
-    let (u, sv, vt) =
+    let svd =
         svd_block_sparse_with_policy_dense(&backend(), &bs, 2, ExecPolicy::Sequential).unwrap();
-    let norm = svd_residual_norm(&bs, &u, &sv, &vt, 2, &BOND_RANK4);
-    assert_close(&[norm], &[0.0], 1e-10);
+    verify_svd(&bs, &svd, 2, &BOND_RANK4, 0.0, 1e-10);
 }
 
 #[test]
@@ -584,8 +587,7 @@ fn trunc_svd_rank4_multi_tuple_reconstruction() {
     // The singular values are 5 in sector 0, about 5.465 and 0.366 in
     // sector 1, and 6 in sector 2.
     let bond = [(U1Sector(1), 1), (U1Sector(2), 1)];
-    let norm = svd_residual_norm(&bs, &u, &sv, &vt, 2, &bond);
-    assert_close(&[norm], &[trunc_err], 1e-12);
+    verify_svd(&bs, &(u, sv, vt), 2, &bond, trunc_err, 1e-12);
 }
 // -- Z2 symmetry test --------------------------------------------------------
 
@@ -615,12 +617,11 @@ fn svd_z2_reconstruction() {
     {
         *v = (i + 9) as f64;
     }
-    let (u, sv, vt) =
+    let svd =
         svd_block_sparse_with_policy_dense(&backend(), &bs, 1, ExecPolicy::Sequential).unwrap();
     // Blocks 2×4 and 3×5.
     let bond = [(Z2Sector::new(0), 2), (Z2Sector::new(1), 3)];
-    let norm = svd_residual_norm(&bs, &u, &sv, &vt, 1, &bond);
-    assert_close(&[norm], &[0.0], 1e-10);
+    verify_svd(&bs, &svd, 1, &bond, 0.0, 1e-10);
 }
 // -- Empty tensor test -------------------------------------------------------
 
