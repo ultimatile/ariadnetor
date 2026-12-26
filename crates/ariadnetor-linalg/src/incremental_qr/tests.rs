@@ -114,16 +114,52 @@ impl ComputeBackend for FlippedOrderBackend {
 impl<T: Scalar> OpsFor<DenseStorage<T>> for FlippedOrderBackend {}
 
 /// `Q (Q^H Y) = Y` — every appended column lies in the span of `Q`.
+///
+/// The products are summed entry by entry rather than by `tensordot`, which
+/// `IncrementalQr` projects with: a check sharing it could miss its defects.
 fn assert_spans<T: Scalar>(q: &DenseTensor<T>, y: &DenseTensor<T>, msg: &str) {
-    let backend = Host::shared();
-    let backend = backend.as_ref();
-    let coeff = tensordot(backend, &q.conj(), y, &[0], &[0]).expect("span projection");
-    let proj = tensordot(backend, q, &coeff, &[1], &[0]).expect("span reconstruction");
+    let (rows, rank) = (q.shape()[0], q.shape()[1]);
+    assert_eq!(y.shape()[0], rows, "{msg}: Q and Y differ in row count");
+    let mut proj = DenseTensor::<T>::zeros(y.shape().to_vec());
+    for j in 0..y.shape()[1] {
+        for k in 0..rank {
+            let coeff = (0..rows).fold(T::zero(), |acc, i| {
+                acc + q.get([i, k]).conj() * y.get([i, j])
+            });
+            for i in 0..rows {
+                proj.set([i, j], proj.get([i, j]) + q.get([i, k]) * coeff);
+            }
+        }
+    }
     let scale = y.norm().max(T::Real::one());
     assert!(
         frob_dist(&proj, y) <= tol::<T>() * scale,
         "{msg}: projection residual exceeds tolerance"
     );
+}
+
+/// The `3 x 2` basis of the first two axes against the column holding axis
+/// `axis` of `rows`.
+fn assert_first_axes_span(rows: usize, axis: usize) {
+    let mut q = DenseTensor::<f64>::zeros(vec![3, 2]);
+    q.set([0, 0], 1.0);
+    q.set([1, 1], 1.0);
+    let mut y = DenseTensor::<f64>::zeros(vec![rows, 1]);
+    y.set([axis, 0], 1.0);
+    assert_spans(&q, &y, "case");
+}
+
+#[test]
+#[should_panic(expected = "case: projection residual exceeds tolerance")]
+fn spans_rejects_a_column_outside_the_basis() {
+    assert_first_axes_span(3, 2);
+}
+
+/// The fourth row is zero, so the residual alone would not reject it.
+#[test]
+#[should_panic(expected = "case: Q and Y differ in row count")]
+fn spans_rejects_a_column_with_another_row_count() {
+    assert_first_axes_span(4, 0);
 }
 
 /// Multi-append equivalence against one full QR of the stacked blocks:

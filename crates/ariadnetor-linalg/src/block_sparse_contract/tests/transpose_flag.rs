@@ -63,6 +63,18 @@ fn rank3_single_sector(
     t
 }
 
+/// Assert that `out` is the rank-2 output of a contraction whose free legs
+/// both point `Out`, holding the conceptual RM-flat `2 × 2` values `rm_data`.
+fn assert_free_out_legs_output(out: &BlockSparseTensorData<f64, U1Sector>, rm_data: &[f64]) {
+    let free = || (vec![(U1Sector(0), 2)], Direction::Out);
+    assert_output(
+        out,
+        legs([free(), free()]),
+        U1Sector(0),
+        &[(&[0, 0], rm_data)],
+    );
+}
+
 #[test]
 fn lhs_non_prefix_axes_pin_physical_transpose_path() {
     // Config A (LHS): axes_lhs=[1, 0] (non-prefix), free_lhs=[2] (auto).
@@ -106,9 +118,7 @@ fn lhs_non_prefix_axes_pin_physical_transpose_path() {
             expected[k * 2 + m] = acc;
         }
     }
-    let expected_in_order = to_order(&expected, &[2, 2]);
-    let actual = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    assert_close(actual, &expected_in_order, 1e-10);
+    assert_free_out_legs_output(&out, &expected);
 }
 
 #[test]
@@ -151,9 +161,7 @@ fn lhs_prefix_axes_pin_trans_flag_path() {
             expected[k * 2 + m] = acc;
         }
     }
-    let expected_in_order = to_order(&expected, &[2, 2]);
-    let actual = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    assert_close(actual, &expected_in_order, 1e-10);
+    assert_free_out_legs_output(&out, &expected);
 }
 
 #[test]
@@ -199,9 +207,7 @@ fn rhs_non_prefix_axes_pin_physical_transpose_path() {
             expected[i * 2 + m] = acc;
         }
     }
-    let expected_in_order = to_order(&expected, &[2, 2]);
-    let actual = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    assert_close(actual, &expected_in_order, 1e-10);
+    assert_free_out_legs_output(&out, &expected);
 }
 
 #[test]
@@ -244,7 +250,5 @@ fn rhs_suffix_axes_pin_trans_flag_path() {
             expected[i * 2 + m] = acc;
         }
     }
-    let expected_in_order = to_order(&expected, &[2, 2]);
-    let actual = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    assert_close(actual, &expected_in_order, 1e-10);
+    assert_free_out_legs_output(&out, &expected);
 }

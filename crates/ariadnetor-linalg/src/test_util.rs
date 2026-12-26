@@ -8,7 +8,9 @@
 //! matrix comparison helpers, comparisons of dense and block-sparse
 //! tensors, per-sector scalars and unordered eigenvalue lists, per sector
 //! too, orthonormality checks, eigenpair residual checks on flat, dense and
-//! block-sparse matrices, and a block-sparse block filler.
+//! block-sparse matrices, an expansion of a block-sparse eigenproblem to
+//! dense matrices that checks the eigenvector tensor's layout, and a
+//! block-sparse block filler.
 //!
 //! The recording backend verifies policy forwarding: BSp default wrappers
 //! hardcode `Sequential` and BSp `_with_policy` wrappers forward the caller's
@@ -24,9 +26,11 @@ use ariadnetor_core::backend::{
 };
 use ariadnetor_core::{Complex, Scalar};
 use ariadnetor_native::NativeBackend;
+use ariadnetor_tensor::test_fixtures::densify_bsp;
 use ariadnetor_tensor::{
-    BlockCoord, BlockSparseStorage, BlockSparseTensorData, ComputeBackendTensorExt, DenseStorage,
-    DenseTensor, Direction, Host, OpsFor, Sector, flat_index,
+    BlockCoord, BlockSparseStorage, BlockSparseTensor, BlockSparseTensorData,
+    ComputeBackendTensorExt, DenseStorage, DenseTensor, Direction, Host, OpsFor, QNIndex, Sector,
+    flat_index,
 };
 use num_traits::{Float, NumCast, One, Zero};
 
@@ -511,6 +515,91 @@ pub(crate) fn assert_block_sparse_eigenpairs<S: Sector>(
     }
 }
 
+/// An eigenproblem expanded to dense `n × n` matrices, flat buffers in
+/// `order`: eigenvalue `w[j]` belongs to column `j` of `v`.
+pub(crate) struct DenseEigen<T, W, V> {
+    pub a: Vec<T>,
+    pub w: Vec<W>,
+    pub v: Vec<V>,
+    pub n: usize,
+    pub order: MemoryOrder,
+}
+
+/// Expand the block-sparse operator `a`, the eigenvalues `w` and the
+/// eigenvector tensor `v` that its eig or eigh returns to dense matrices,
+/// after checking the layout of `v` and the sectors of `w`.
+///
+/// `bond` is the caller's expectation, derived by hand: the fused sectors of
+/// `a`'s row legs in ascending order, each with its total dimension. Only the
+/// sum of its dimensions is checked against `a`. `v` must have `a`'s memory order and row legs,
+/// then one `In` leg over `bond`, at identity flux, and `w` must list the
+/// sectors of `bond` in order, one eigenvalue per unit of dimension.
+///
+/// `a` must be at identity flux, and its legs must be row legs followed by
+/// column legs with the same sectors and extents in the same order and
+/// opposite directions. A row and a column of the expansion then number the
+/// same basis, so `A V = V diag(w)` holds for the expansion exactly when it
+/// holds in every fused sector.
+///
+/// The entries are placed by [`densify_bsp`], which does not group blocks by
+/// fused sector, so a check on the expansion shares no assembly code with
+/// the eig and eigh kernels.
+pub(crate) fn expand_block_sparse_eigen<T, W, V, S>(
+    a: &BlockSparseTensorData<T, S>,
+    w: &BlockScalars<W, S>,
+    v: &BlockSparseTensorData<V, S>,
+    bond: &[(S, usize)],
+) -> DenseEigen<T, W, V>
+where
+    T: Scalar,
+    W: Clone,
+    V: Scalar,
+    S: Sector,
+{
+    assert_eq!(a.flux(), &S::identity(), "a is not at identity flux");
+    let nrow = a.rank() / 2;
+    let (rows, cols) = a.indices().split_at(nrow);
+    let mirrors = |(row, col): (&QNIndex<S>, &QNIndex<S>)| {
+        row.blocks() == col.blocks() && row.direction() != col.direction()
+    };
+    assert!(
+        rows.len() == cols.len() && rows.iter().zip(cols).all(mirrors),
+        "a's column legs do not mirror its row legs"
+    );
+
+    let mut v_legs = rows.to_vec();
+    v_legs.push(QNIndex::new(bond.to_vec(), Direction::In));
+    assert_same_block_layout(
+        v,
+        &BlockSparseTensorData::zeros(v_legs, S::identity(), a.order()),
+    );
+    let w_dims: Vec<(S, usize)> = w
+        .values
+        .iter()
+        .map(|(q, wq)| (q.clone(), wq.len()))
+        .collect();
+    assert_eq!(
+        w_dims, bond,
+        "eigenvalue sectors or counts differ from bond"
+    );
+
+    let n = rows.iter().map(QNIndex::total_dim).product();
+    let bond_dim: usize = bond.iter().map(|(_, d)| d).sum();
+    assert_eq!(bond_dim, n, "bond's extents do not add up to a's rows");
+
+    // Each buffer fuses the row legs, and the column legs or the bond, in
+    // `order`, as the `n x n` matrix in that order does.
+    let a_dense = densify_bsp(&BlockSparseTensor::from_data(a.clone()));
+    let v_dense = densify_bsp(&BlockSparseTensor::from_data(v.clone()));
+    DenseEigen {
+        a: a_dense.data_slice().to_vec(),
+        w: w.values.iter().flat_map(|(_, wq)| wq.clone()).collect(),
+        v: v_dense.data_slice().to_vec(),
+        n,
+        order: a.order(),
+    }
+}
+
 /// Write the block at `coord` from `logical_rowmajor`, a `rows × cols`
 /// matrix in row-major order, into the tensor's storage order.
 ///
@@ -913,7 +1002,7 @@ mod tests {
     use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
     use ariadnetor_tensor::{
         BlockCoord, BlockSparseTensorData, ComputeBackendTensorExt, DenseTensor, Direction, Host,
-        U1Sector,
+        U1Sector, flat_index,
     };
 
     use ariadnetor_tensor::{DenseTensorData, Tensor};
@@ -923,8 +1012,8 @@ mod tests {
         assert_block_sparse_close, assert_block_sparse_eigenpairs, assert_block_sparse_eq,
         assert_close, assert_columns_orthonormal, assert_dense_close, assert_dense_eq,
         assert_eigenpairs, assert_eigenpairs_in, assert_eigvals_close, assert_eigvals_close_in,
-        assert_identity, assert_orthonormal, assert_rows_orthonormal, fill_block, host_dense,
-        mat22, mat22_spectrum, mat23,
+        assert_identity, assert_orthonormal, assert_rows_orthonormal, expand_block_sparse_eigen,
+        fill_block, host_dense, mat22, mat22_spectrum, mat23,
     };
 
     /// Tensor of one charge-0 sector per leg, `extents[i]` wide on leg `i`;
@@ -1785,6 +1874,135 @@ mod tests {
         let (a, v) = mat22_buffers(MemoryOrder::RowMajor);
         let order = MemoryOrder::RowMajor;
         assert_eigenpairs_in("case", &a, &mat22_spectrum()[..1], &v, 2, order, 1e-12);
+    }
+
+    // ---- dense expansion of a block-sparse eigenproblem -----------------
+
+    #[test]
+    fn expanded_eigen_lists_eigenvalues_along_the_bond() {
+        let c = Complex::<f64>::from;
+        for order in [MemoryOrder::RowMajor, MemoryOrder::ColumnMajor] {
+            let (a, w, v) = bs_eigen_fixture(order);
+            let dense = expand_block_sparse_eigen(&a, &w, &v, &two_sectors());
+            assert_eq!(dense.n, 3, "{order:?}");
+            assert_eq!(dense.order, order);
+            let row_major = [4.0, 2.0, 0.0, 1.0, 3.0, 0.0, 0.0, 0.0, 3.0];
+            let vectors = [1.0, 2.0, 0.0, -1.0, 1.0, 0.0, 0.0, 0.0, 1.0].map(c);
+            for (i, j) in (0..9).map(|k| (k / 3, k % 3)) {
+                let at = flat_index(&[i, j], &[3, 3], order);
+                assert_eq!(dense.a[at], row_major[3 * i + j], "{order:?} a[{i}, {j}]");
+                assert_eq!(dense.v[at], vectors[3 * i + j], "{order:?} v[{i}, {j}]");
+            }
+            assert_eq!(dense.w, [2.0, 5.0, 3.0].map(c), "{order:?}");
+        }
+    }
+
+    /// An `Out` bond in place of the `In` one, over the same sectors.
+    #[test]
+    #[should_panic(expected = "leg 1 direction mismatch")]
+    fn expanded_eigen_rejects_an_outgoing_bond() {
+        let (a, w, _) = bs_eigen_fixture(MemoryOrder::ColumnMajor);
+        let v = BlockSparseTensorData::<Complex<f64>, U1Sector>::zeros(
+            legs([
+                (two_sectors(), Direction::Out),
+                (two_sectors(), Direction::Out),
+            ]),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        expand_block_sparse_eigen(&a, &w, &v, &two_sectors());
+    }
+
+    #[test]
+    #[should_panic(expected = "eigenvalue sectors or counts differ from bond")]
+    fn expanded_eigen_rejects_a_missing_eigenvalue_sector() {
+        let (a, mut w, v) = bs_eigen_fixture(MemoryOrder::ColumnMajor);
+        w.values.pop();
+        expand_block_sparse_eigen(&a, &w, &v, &two_sectors());
+    }
+
+    #[test]
+    #[should_panic(expected = "eigenvalue sectors or counts differ from bond")]
+    fn expanded_eigen_rejects_a_missing_eigenvalue() {
+        let (a, mut w, v) = bs_eigen_fixture(MemoryOrder::ColumnMajor);
+        w.values[0].1.pop();
+        expand_block_sparse_eigen(&a, &w, &v, &two_sectors());
+    }
+
+    /// `w`, `v` and `bond` agree on charge 2, which `a`'s row leg lacks.
+    #[test]
+    #[should_panic(expected = "bond's extents do not add up to a's rows")]
+    fn expanded_eigen_rejects_a_bond_with_an_extra_sector() {
+        let (a, mut w, _) = bs_eigen_fixture(MemoryOrder::ColumnMajor);
+        w.values.push((U1Sector(2), vec![Complex::new(0.0, 0.0)]));
+        let mut bond = two_sectors();
+        bond.push((U1Sector(2), 1));
+        let v = BlockSparseTensorData::<Complex<f64>, U1Sector>::zeros(
+            out_in_legs(two_sectors(), bond.clone()),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        expand_block_sparse_eigen(&a, &w, &v, &bond);
+    }
+
+    /// Expand the fixture's `w` and `v` with a zero operator at `flux` that has
+    /// one leg over [`two_sectors`] per entry of `directions`.
+    fn expand_with_operator(directions: &[Direction], flux: i32) {
+        let (_, w, v) = bs_eigen_fixture(MemoryOrder::ColumnMajor);
+        let a = BlockSparseTensorData::<f64, U1Sector>::zeros(
+            legs(directions.iter().map(|&dir| (two_sectors(), dir))),
+            U1Sector(flux),
+            MemoryOrder::ColumnMajor,
+        );
+        expand_block_sparse_eigen(&a, &w, &v, &two_sectors());
+    }
+
+    #[test]
+    #[should_panic(expected = "a is not at identity flux")]
+    fn expanded_eigen_rejects_a_nonidentity_flux() {
+        expand_with_operator(&[Direction::Out, Direction::In], 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "a's column legs do not mirror its row legs")]
+    fn expanded_eigen_rejects_legs_of_one_direction() {
+        expand_with_operator(&[Direction::Out, Direction::Out], 0);
+    }
+
+    /// The first two legs mirror each other; the third has no partner.
+    #[test]
+    #[should_panic(expected = "a's column legs do not mirror its row legs")]
+    fn expanded_eigen_rejects_an_odd_number_of_legs() {
+        expand_with_operator(&[Direction::Out, Direction::In, Direction::In], 0);
+    }
+
+    /// Row legs of widths 1 and 2 against column legs of widths 2 and 1. The
+    /// operator is zero, so its eigenpair equation holds under any numbering
+    /// of the basis and only the leg check can reject it.
+    #[test]
+    #[should_panic(expected = "a's column legs do not mirror its row legs")]
+    fn expanded_eigen_rejects_swapped_column_legs() {
+        let a = one_block(&[1, 2, 2, 1], 2, MemoryOrder::ColumnMajor);
+        let leg = |width, dir| (vec![(U1Sector(0), width)], dir);
+        let mut v = BlockSparseTensorData::<Complex<f64>, U1Sector>::zeros(
+            legs([
+                leg(1, Direction::Out),
+                leg(2, Direction::Out),
+                leg(2, Direction::In),
+            ]),
+            U1Sector(0),
+            MemoryOrder::ColumnMajor,
+        );
+        let one = Complex::new(1.0, 0.0);
+        let zero = Complex::new(0.0, 0.0);
+        v.block_data_mut(&BlockCoord(vec![0, 0, 0]))
+            .unwrap()
+            .copy_from_slice(&[one, zero, zero, one]);
+        let w = BlockScalars {
+            values: vec![(U1Sector(0), vec![zero; 2])],
+        };
+        let e = expand_block_sparse_eigen(&a, &w, &v, &[(U1Sector(0), 2)]);
+        assert_eigenpairs_in("case", &e.a, &e.w, &e.v, e.n, e.order, 1e-12);
     }
 
     // ---- block-sparse eigenpairs ----------------------------------------

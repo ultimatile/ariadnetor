@@ -3,11 +3,11 @@ use ariadnetor_core::backend::{ComputeBackend, MemoryOrder};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
 use ariadnetor_tensor::{
-    BlockCoord, BlockSparseTensorData, DenseTensorData, Direction, flat_index,
+    BlockCoord, BlockSparseTensorData, DenseTensorData, Direction, QNIndex, Sector,
 };
 
 use crate::block_sparse_decomp::to_vec_in_order;
-use crate::test_util::{assert_close, assert_close_in};
+use crate::test_util::assert_block_sparse_eq;
 use ariadnetor_tensor::{U1Sector, Z2Sector};
 
 mod predicates;
@@ -27,6 +27,33 @@ fn to_order(data: &[f64], shape: &[usize]) -> Vec<f64> {
     let row_major =
         DenseTensorData::from_raw_parts(data.to_vec(), shape.to_vec(), MemoryOrder::RowMajor);
     to_vec_in_order(&row_major, order())
+}
+
+/// Assert that the contraction output `out` has the legs `indices` and flux
+/// `flux`, holds each `(coordinate, entries)` of `blocks`, the entries in
+/// row-major order, and is zero in every other block.
+///
+/// The comparison is exact: the tests here contract small integers, whose
+/// products and sums `f64` represents without rounding in any order.
+fn assert_output<S: Sector>(
+    out: &BlockSparseTensorData<f64, S>,
+    indices: Vec<QNIndex<S>>,
+    flux: S,
+    blocks: &[(&[usize], &[f64])],
+) {
+    let mut expected = BlockSparseTensorData::zeros(indices, flux, order());
+    for &(coord, entries) in blocks {
+        let coord = BlockCoord(coord.to_vec());
+        let shape = expected
+            .layout()
+            .block_shape(&coord)
+            .expect("an expected block lies within the output's legs");
+        expected
+            .block_data_mut(&coord)
+            .expect("the flux allows an expected block")
+            .copy_from_slice(&to_order(entries, &shape));
+    }
+    assert_block_sparse_eq(out, &expected);
 }
 
 // ---------------------------------------------------------------------------
@@ -176,10 +203,13 @@ fn rank2_single_block_matmul() {
     let out =
         contract_block_sparse_with_policy_dense(&b(), &a, &c, &[1], &[0], ExecPolicy::Sequential)
             .unwrap();
-    let d = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
     // [[1,2],[3,4]] × [[5,6],[7,8]] = [[19,22],[43,50]]
-    let expected = to_order(&[19.0, 22.0, 43.0, 50.0], &[2, 2]);
-    assert_close_in("block [0, 0]", d, &expected, 1e-10);
+    assert_output(
+        &out,
+        square_legs(vec![(U1Sector(0), 2)]),
+        U1Sector(0),
+        &[(&[0, 0], &[19.0, 22.0, 43.0, 50.0])],
+    );
 }
 
 #[test]
@@ -212,12 +242,13 @@ fn rank2_multi_block_matmul() {
         contract_block_sparse_with_policy_dense(&b(), &a, &c, &[1], &[0], ExecPolicy::Sequential)
             .unwrap();
     // Block (0,0): [[1,2],[3,4]]×[[6,7],[8,9]] = [[22,25],[50,57]]
-    let e00 = to_order(&[22.0, 25.0, 50.0, 57.0], &[2, 2]);
-    let d00 = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    assert_close_in("block [0, 0]", d00, &e00, 1e-10);
     // Block (1,1): [5]×[10] = [50]
-    let d11 = out.block_data(&BlockCoord(vec![1, 1])).unwrap();
-    assert_close_in("block [1, 1]", d11, &[50.0], 1e-10);
+    assert_output(
+        &out,
+        square_legs(vec![(U1Sector(0), 2), (U1Sector(1), 1)]),
+        U1Sector(0),
+        &[(&[0, 0], &[22.0, 25.0, 50.0, 57.0]), (&[1, 1], &[50.0])],
+    );
 }
 
 #[test]
@@ -254,14 +285,14 @@ fn rank2_nonzero_flux() {
     let out =
         contract_block_sparse_with_policy_dense(&b(), &a, &c, &[1], &[0], ExecPolicy::Sequential)
             .unwrap();
-    assert_eq!(out.flux(), &U1Sector(0)); // 1 + (-1) = 0
-    // Output block (1,1): 3×3, each element = 4 (inner product of 4 ones)
-    let d11 = out.block_data(&BlockCoord(vec![1, 1])).unwrap();
-    assert_eq!(d11.len(), 9);
-    assert_close(d11, &[4.0; 9], 1e-10);
-    // Block (0,0) stays zero (no contributing pairs)
-    let d00 = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    assert!(d00.iter().all(|&v| v == 0.0));
+    // Flux 1 + (-1) = 0. Block (1,1) is 3×3, each entry an inner product of
+    // 4 ones; block (0,0) has no contributing pairs and stays zero.
+    assert_output(
+        &out,
+        square_legs(vec![(U1Sector(0), 2), (U1Sector(1), 3)]),
+        U1Sector(0),
+        &[(&[1, 1], &[4.0; 9])],
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -387,12 +418,14 @@ fn accumulation_multiple_pairs_to_same_block() {
         ExecPolicy::Sequential,
     )
     .unwrap();
-    assert_eq!(out.num_blocks(), 1);
-    let d = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
     // C = [[1],[2]]×[[3,4]] + [[5],[6]]×[[7,8]]
     //   = [[3,4],[6,8]] + [[35,40],[42,48]] = [[38,44],[48,56]]
-    let expected = to_order(&[38.0, 44.0, 48.0, 56.0], &[2, 2]);
-    assert_close_in("block [0, 0]", d, &expected, 1e-10);
+    assert_output(
+        &out,
+        square_legs(vec![(U1Sector(0), 2)]),
+        U1Sector(0),
+        &[(&[0, 0], &[38.0, 44.0, 48.0, 56.0])],
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -433,23 +466,29 @@ fn contraction_with_axis_transpose() {
     let out =
         contract_block_sparse_with_policy_dense(&b(), &a, &c, &[0], &[1], ExecPolicy::Sequential)
             .unwrap();
-    assert_eq!(out.rank(), 3); // [a1, a2, b0]
-    let d = out.block_data(&BlockCoord(vec![0, 0, 0])).unwrap();
-    assert_eq!(d.len(), 18); // 3×2×3
-
-    // C[j,k,l] = Σ_i A[i,j,k] * B[l,i]
-    // A[0,0,0]=1, A[1,0,0]=7, B[0,0]=1, B[0,1]=2
-    // C[0,0,0] = 1*1 + 7*2 = 15
-    assert_close(
-        &[d[flat_index(&[0, 0, 0], &[3, 2, 3], order())]],
-        &[15.0],
-        1e-10,
-    );
-    // C[2,1,2] = A[0,2,1]*B[2,0] + A[1,2,1]*B[2,1] = 6*5 + 12*6 = 102
-    assert_close(
-        &[d[flat_index(&[2, 1, 2], &[3, 2, 3], order())]],
-        &[102.0],
-        1e-10,
+    // C[j,k,l] = Σ_i A[i,j,k] * B[l,i], e.g.
+    // C[0,0,0] = 1*1 + 7*2 = 15 and C[2,1,2] = 6*5 + 12*6 = 102
+    let mut expected = Vec::with_capacity(18);
+    for j in 0..3 {
+        for k in 0..2 {
+            for l in 0..3 {
+                expected.push(
+                    (0..2)
+                        .map(|i| a_rm[i * 6 + j * 2 + k] * b_rm[l * 2 + i])
+                        .sum(),
+                );
+            }
+        }
+    }
+    assert_output(
+        &out,
+        legs([
+            (vec![(U1Sector(0), 3)], Direction::Out),
+            (vec![(U1Sector(0), 2)], Direction::In),
+            (vec![(U1Sector(0), 3)], Direction::Out),
+        ]),
+        U1Sector(0),
+        &[(&[0, 0, 0], &expected)],
     );
 }
 
@@ -572,10 +611,13 @@ fn contraction_rank2_with_rank1() {
     let out =
         contract_block_sparse_with_policy_dense(&b(), &a, &v, &[1], &[0], ExecPolicy::Sequential)
             .unwrap();
-    assert_eq!(out.rank(), 1);
-    let d = out.block_data(&BlockCoord(vec![0])).unwrap();
     // [[1,2,3],[4,5,6]] × [1,0,1] = [1+0+3, 4+0+6] = [4, 10]
-    assert_close_in("block [0]", d, &[4.0, 10.0], 1e-10);
+    assert_output(
+        &out,
+        legs([(vec![(U1Sector(0), 2)], Direction::Out)]),
+        U1Sector(0),
+        &[(&[0], &[4.0, 10.0])],
+    );
 }
 
 #[test]
@@ -603,17 +645,13 @@ fn outer_product_of_two_vectors() {
     let out =
         contract_block_sparse_with_policy_dense(&b(), &a, &v, &[], &[], ExecPolicy::Sequential)
             .unwrap();
-    assert_eq!(out.rank(), 2);
-    let d = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    for (i, x) in [1.0, 2.0].into_iter().enumerate() {
-        for (j, y) in [3.0, 4.0, 5.0].into_iter().enumerate() {
-            assert_eq!(
-                d[flat_index(&[i, j], &[2, 3], order())],
-                x * y,
-                "out[{i},{j}]"
-            );
-        }
-    }
+    // [1,2] ⊗ [3,4,5] = [[3,4,5],[6,8,10]]
+    assert_output(
+        &out,
+        out_in_legs(vec![(U1Sector(0), 2)], vec![(U1Sector(0), 3)]),
+        U1Sector(0),
+        &[(&[0, 0], &[3.0, 4.0, 5.0, 6.0, 8.0, 10.0])],
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -650,12 +688,13 @@ fn z2_rank2_matmul() {
         contract_block_sparse_with_policy_dense(&b(), &a, &c, &[1], &[0], ExecPolicy::Sequential)
             .unwrap();
     // (0,0): [[1,2],[3,4]]×2I = [[2,4],[6,8]]
-    let e00 = to_order(&[2.0, 4.0, 6.0, 8.0], &[2, 2]);
-    let d00 = out.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    assert_close(d00, &e00, 1e-10);
     // (1,1): [5]×[3] = [15]
-    let d11 = out.block_data(&BlockCoord(vec![1, 1])).unwrap();
-    assert_close_in("block [1, 1]", d11, &[15.0], 1e-10);
+    assert_output(
+        &out,
+        square_legs(vec![(Z2Sector::new(0), 2), (Z2Sector::new(1), 1)]),
+        Z2Sector::new(0),
+        &[(&[0, 0], &[2.0, 4.0, 6.0, 8.0]), (&[1, 1], &[15.0])],
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -696,20 +735,21 @@ fn contract_permuted_axes_rank2() {
     // Verify: (A^T B^T)_{jk} = (B A)^T_{jk} = (A A)^T_{jk}
     // Standard block (0,0) = A×A block (0,0) = [[1,2],[3,4]]×[[1,2],[3,4]] = [[7,10],[15,22]]
     // Permuted block (0,0) = (A×A)^T block (0,0) = [[7,15],[10,22]]
-    let s00 = standard.block_data(&BlockCoord(vec![0, 0])).unwrap();
-    let p00 = permuted.block_data(&BlockCoord(vec![0, 0])).unwrap();
-
-    // Standard in RM: [7, 10, 15, 22]. Permuted (transpose) in RM: [7, 15, 10, 22].
-    let s00_rm = to_order(&[7.0, 10.0, 15.0, 22.0], &[2, 2]);
-    let p00_rm = to_order(&[7.0, 15.0, 10.0, 22.0], &[2, 2]);
-    assert_close_in("standard", s00, &s00_rm, 1e-10);
-    assert_close_in("permuted", p00, &p00_rm, 1e-10);
-
     // Block (1,1): scalar 5*5=25 for both
-    let s11 = standard.block_data(&BlockCoord(vec![1, 1])).unwrap();
-    let p11 = permuted.block_data(&BlockCoord(vec![1, 1])).unwrap();
-    assert_close_in("standard block [1, 1]", s11, &[25.0], 1e-10);
-    assert_close_in("permuted block [1, 1]", p11, &[25.0], 1e-10);
+    let sectors = vec![(U1Sector(0), 2), (U1Sector(1), 1)];
+    assert_output(
+        &standard,
+        square_legs(sectors.clone()),
+        U1Sector(0),
+        &[(&[0, 0], &[7.0, 10.0, 15.0, 22.0]), (&[1, 1], &[25.0])],
+    );
+    // The free legs of the permuted contraction are A's In leg, then B's Out leg.
+    assert_output(
+        &permuted,
+        legs([(sectors.clone(), Direction::In), (sectors, Direction::Out)]),
+        U1Sector(0),
+        &[(&[0, 0], &[7.0, 15.0, 10.0, 22.0]), (&[1, 1], &[25.0])],
+    );
 }
 
 mod policy_forwarding;

@@ -7,11 +7,9 @@ use ariadnetor_tensor::test_fixtures::{legs, out_in_legs, square_legs};
 use ariadnetor_tensor::{BlockCoord, BlockSparseTensorData, Direction, Sector, U1Sector};
 
 use super::eigh_block_sparse_with_policy_dense;
-use crate::block_sparse_decomp::fused_sector::{
-    assemble_sector_matrix, compute_fused_sector_groups,
-};
 use crate::test_util::{
-    assert_close, assert_columns_orthonormal, assert_invalid_argument, fill_block,
+    DenseEigen, assert_close, assert_columns_orthonormal, assert_invalid_argument,
+    expand_block_sparse_eigen, fill_block,
 };
 
 fn backend() -> NativeBackend {
@@ -37,7 +35,7 @@ fn run<T: Scalar, S: Sector>(
     eigh_block_sparse_with_policy_dense(&backend(), tensor, nrow, ExecPolicy::Sequential)
 }
 
-/// Reconstruct `V diag(w) V†` for one sector block (`n × n`, in `order`).
+/// Reconstruct `V diag(w) V†` from the `n × n` matrix `v` in `order`.
 fn reconstruct_eigh<T: Scalar>(v: &[T], w: &[T::Real], n: usize, order: MemoryOrder) -> Vec<T> {
     let mut h = vec![T::zero(); n * n];
     for i in 0..n {
@@ -51,36 +49,31 @@ fn reconstruct_eigh<T: Scalar>(v: &[T], w: &[T::Real], n: usize, order: MemoryOr
     h
 }
 
-/// Per-sector reconstruction check: `V_q diag(w_q) V_q† ≈ H_q`.
+/// Reconstruction check: `V diag(w) V† ≈ H` on the operator expanded to one
+/// dense matrix. The expansion also pins the layout of `V` and the sectors
+/// of `w` to `bond`.
 fn verify_reconstruction<T: Scalar<Real = f64>, S: Sector>(
     tensor: &BlockSparseTensorData<T, S>,
     w: &crate::block_sparse_decomp::BlockScalars<T::Real, S>,
     v: &BlockSparseTensorData<T, S>,
-    nrow: usize,
-    order: MemoryOrder,
+    bond: &[(S, usize)],
 ) {
-    let groups = compute_fused_sector_groups(tensor, nrow);
-    let v_groups = compute_fused_sector_groups(v, nrow);
-    // Completeness: eigenvalues and eigenvector bond carry exactly the matched
-    // fused sectors — no sector dropped, none spurious.
-    assert_eq!(w.values.len(), groups.len(), "eigenvalue sector count");
-    assert_eq!(v_groups.len(), groups.len(), "eigenvector sector count");
-    for group in &groups {
-        let original = assemble_sector_matrix(tensor, group, order);
-        let w_q: &[f64] = w
-            .values
-            .iter()
-            .find(|(s, _)| *s == group.sector)
-            .map(|(_, vs)| vs.as_slice())
-            .unwrap();
-        let v_g = v_groups.iter().find(|g| g.sector == group.sector).unwrap();
-        let v_mat = assemble_sector_matrix(v, v_g, order);
-        let recon = reconstruct_eigh(&v_mat, w_q, group.n, order);
-        assert_close(&recon, &original, 1e-10);
-    }
+    let DenseEigen { a, w, v, n, order } = expand_block_sparse_eigen(tensor, w, v, bond);
+    let recon = reconstruct_eigh(&v, &w, n, order);
+    assert_close(&recon, &a, 1e-10);
 }
 
 // -- Fixtures ----------------------------------------------------------------
+
+/// The fused sectors of the rank-2 `f64` fixture's row leg.
+const BOND_RANK2_F64: [(U1Sector, usize); 2] = [(U1Sector(0), 2), (U1Sector(1), 3)];
+
+/// The fused sectors of the rank-2 complex fixture's row leg.
+const BOND_RANK2_C64: [(U1Sector, usize); 2] = [(U1Sector(0), 2), (U1Sector(1), 1)];
+
+/// The fused sectors of the rank-4 fixture's two row legs: charge 1 arises
+/// from the tuples `(0, 1)` and `(1, 0)`, charges 0 and 2 from one tuple each.
+const BOND_RANK4: [(U1Sector, usize); 3] = [(U1Sector(0), 1), (U1Sector(1), 2), (U1Sector(2), 1)];
 
 /// Rank-2 U1, identity flux, symmetric blocks: sector 0 is 2×2, sector 1 is 3×3.
 fn hermitian_rank2_f64() -> BlockSparseTensorData<f64, U1Sector> {
@@ -152,21 +145,21 @@ fn hermitian_rank4_f64() -> BlockSparseTensorData<f64, U1Sector> {
 fn reconstruct_rank2_f64() {
     let h = hermitian_rank2_f64();
     let (w, v) = run(&h, 1).unwrap();
-    verify_reconstruction(&h, &w, &v, 1, order());
+    verify_reconstruction(&h, &w, &v, &BOND_RANK2_F64);
 }
 
 #[test]
 fn reconstruct_rank2_complex() {
     let h = hermitian_rank2_c64();
     let (w, v) = run(&h, 1).unwrap();
-    verify_reconstruction(&h, &w, &v, 1, order());
+    verify_reconstruction(&h, &w, &v, &BOND_RANK2_C64);
 }
 
 #[test]
 fn reconstruct_rank4_multi_tuple_nrow2() {
     let h = hermitian_rank4_f64();
     let (w, v) = run(&h, 2).unwrap();
-    verify_reconstruction(&h, &w, &v, 2, order());
+    verify_reconstruction(&h, &w, &v, &BOND_RANK4);
 }
 
 // -- Eigenvalue ordering -----------------------------------------------------
@@ -190,16 +183,11 @@ fn eigenvalues_ascending_within_sector() {
 #[test]
 fn eigenvectors_orthonormal_complex() {
     let h = hermitian_rank2_c64();
-    let (_w, v) = run(&h, 1).unwrap();
-    let v_groups = compute_fused_sector_groups(&v, 1);
-    for g in &v_groups {
-        let mat = assemble_sector_matrix(&v, g, order());
-        let what = format!("sector {:?}", g.sector);
-        // A full eigenbasis is square; a dropped eigenvector would leave
-        // fewer, still orthonormal, columns.
-        assert_eq!(g.m, g.n, "{what}: eigenvector block is not square");
-        assert_columns_orthonormal(&what, &mat, (g.m, g.n), order(), 1e-10);
-    }
+    let (w, v) = run(&h, 1).unwrap();
+    // The check reads `V` as `n x n`, so a dropped eigenvector cannot leave
+    // fewer, still orthonormal, columns.
+    let DenseEigen { v, n, order, .. } = expand_block_sparse_eigen(&h, &w, &v, &BOND_RANK2_C64);
+    assert_columns_orthonormal("eigenvectors", &v, (n, n), order, 1e-10);
 }
 
 // -- Validation --------------------------------------------------------------

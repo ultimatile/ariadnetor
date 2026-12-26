@@ -1,15 +1,22 @@
-//! BlockSparse densify / template helpers: densify a
-//! `BlockSparseTensor<T, U1Sector>` to a CM `DenseTensor<T>`, build
-//! per-template-block flat offset tables, and convert back and forth between
-//! flat-template-aware vectors and Dense rank-4 tensors in the global shape.
+//! BlockSparse densify / template helpers: densify a `BlockSparseTensor` to a
+//! `DenseTensor`, build per-template-block flat offset tables, and convert
+//! back and forth between flat-template-aware vectors and Dense rank-4
+//! tensors in the global shape.
 
 use crate::MemoryOrder;
 use crate::{
-    BlockSparseTensor, ComputeBackendTensorExt, DenseTensor, Host, Scalar, Sector, U1Sector,
+    BlockSparseTensor, ComputeBackendTensorExt, DenseTensor, DenseTensorData, Host, Scalar, Sector,
+    U1Sector, flat_index,
 };
 
-/// Densify a BlockSparse U(1) tensor into a column-major `DenseTensor`.
-pub fn densify_bsp<T: Scalar>(bsp: &BlockSparseTensor<T, U1Sector>) -> DenseTensor<T> {
+/// Densify a BlockSparse tensor into a `DenseTensor` of the same shape and
+/// memory order, zero wherever no block is stored.
+///
+/// Along each leg the sectors keep their stored order, so an entry of a
+/// block lies at its index within the block plus the extents of the leg's
+/// earlier sectors.
+pub fn densify_bsp<T: Scalar, S: Sector>(bsp: &BlockSparseTensor<T, S>) -> DenseTensor<T> {
+    let order = bsp.data().order();
     let global_dims: Vec<usize> = bsp.shape().to_vec();
     let total: usize = global_dims.iter().product();
     let mut out = vec![T::zero(); total];
@@ -38,23 +45,9 @@ pub fn densify_bsp<T: Scalar>(bsp: &BlockSparseTensor<T, U1Sector>) -> DenseTens
         let block_total: usize = block_shape.iter().product();
         let mut local = vec![0_usize; rank];
         for _ in 0..block_total {
-            // Per-block CM flat index (matches the BlockSparse
-            // backend's preferred order on this platform).
-            let mut cm_flat = 0_usize;
-            let mut stride = 1_usize;
-            for axis in 0..rank {
-                cm_flat += local[axis] * stride;
-                stride *= block_shape[axis];
-            }
-            // CM global index for the scatter buffer, matching the
-            // backend's preferred order so no reorder is needed.
-            let mut g = 0_usize;
-            let mut g_stride = 1_usize;
-            for axis in 0..rank {
-                g += (offsets[axis] + local[axis]) * g_stride;
-                g_stride *= global_dims[axis];
-            }
-            out[g] = block_data[cm_flat];
+            let global: Vec<usize> = offsets.iter().zip(&local).map(|(o, l)| o + l).collect();
+            out[flat_index(&global, &global_dims, order)] =
+                block_data[flat_index(&local, &block_shape, order)];
             for axis in (0..rank).rev() {
                 local[axis] += 1;
                 if local[axis] < block_shape[axis] {
@@ -64,7 +57,7 @@ pub fn densify_bsp<T: Scalar>(bsp: &BlockSparseTensor<T, U1Sector>) -> DenseTens
             }
         }
     }
-    Host::shared().dense(out, global_dims)
+    DenseTensor::from_data(DenseTensorData::from_raw_parts(out, global_dims, order))
 }
 
 /// Prefix-sum offsets into a template-flat buffer: one entry per block
@@ -220,4 +213,63 @@ pub fn build_dense_psi_from_flat(
         }
     }
     Host::shared().dense(cm_data, global_dims)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::densify_bsp;
+    use crate::test_fixtures::legs;
+    use crate::{BlockCoord, BlockSparseTensor, BlockSparseTensorData, Direction, U1Sector};
+    use crate::{MemoryOrder, flat_index};
+
+    /// Legs `Out (0:1, 1:2)`, `Out (0:2)`, `In (0:2, 1:3)` at flux 0 store
+    /// `(0, 0, 0)` of shape `[1, 2, 2]` at the origin and `(1, 0, 1)` of
+    /// shape `[2, 2, 3]` at `[1, 0, 2]`. The entry of the dense tensor at
+    /// `[i, j, k]` is written as `1000 + 100 i + 10 j + k`, so a misplaced entry
+    /// shows, and is zero where `i` and `k` lie in different sectors.
+    #[test]
+    fn densify_places_wide_blocks_in_both_orders() {
+        let entry = |[i, j, k]: [usize; 3]| (1000 + 100 * i + 10 * j + k) as f64;
+        for order in [MemoryOrder::RowMajor, MemoryOrder::ColumnMajor] {
+            let mut t = BlockSparseTensorData::<f64, U1Sector>::zeros(
+                legs([
+                    (vec![(U1Sector(0), 1), (U1Sector(1), 2)], Direction::Out),
+                    (vec![(U1Sector(0), 2)], Direction::Out),
+                    (vec![(U1Sector(0), 2), (U1Sector(1), 3)], Direction::In),
+                ]),
+                U1Sector(0),
+                order,
+            );
+            for (coord, shape, start) in [
+                ([0, 0, 0], [1, 2, 2], [0, 0, 0]),
+                ([1, 0, 1], [2, 2, 3], [1, 0, 2]),
+            ] {
+                let block = t.block_data_mut(&BlockCoord(coord.to_vec())).unwrap();
+                assert_eq!(block.len(), shape.iter().product::<usize>());
+                for i in 0..shape[0] {
+                    for j in 0..shape[1] {
+                        for k in 0..shape[2] {
+                            block[flat_index(&[i, j, k], &shape, order)] =
+                                entry([start[0] + i, start[1] + j, start[2] + k]);
+                        }
+                    }
+                }
+            }
+            let dense = densify_bsp(&BlockSparseTensor::from_data(t));
+            assert_eq!(dense.shape(), [3, 2, 5], "{order:?}");
+            assert_eq!(dense.data().order(), order);
+            for i in 0..3 {
+                for j in 0..2 {
+                    for k in 0..5 {
+                        let expected = if (i < 1) == (k < 2) {
+                            entry([i, j, k])
+                        } else {
+                            0.0
+                        };
+                        assert_eq!(dense.get([i, j, k]), expected, "{order:?} [{i}, {j}, {k}]");
+                    }
+                }
+            }
+        }
+    }
 }
