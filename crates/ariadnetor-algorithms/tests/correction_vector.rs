@@ -1,0 +1,840 @@
+//! Tests of the correction-vector sweep against exact diagonalization.
+//!
+//! The exact solution `X = ((H − z)² + η²)⁻¹ b` is evaluated in the
+//! eigenbasis of the dense `H`, which is assembled from bond terms. States
+//! and operators enter the sweep as chains decomposed from their dense form.
+
+use ariadnetor_algorithms::correction_vector::{
+    CorrectionVectorError, CorrectionVectorParams, CorrectionVectorResult, DEFAULT_H_TARGET_WEIGHT,
+    correction_vector_2site,
+};
+use ariadnetor_algorithms::dmrg::SweepDirection;
+use ariadnetor_algorithms::krylov::{CgError, CgParams};
+use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
+    bond_term_hamiltonian, heisenberg_mpo_f64, matvec, product_state_mps, random_bond_terms_c64,
+    random_mps_c64, random_mps_unknown_f64,
+};
+use ariadnetor_algorithms::test_fixtures::other_order;
+use ariadnetor_core::{Scalar, try_real_from_f64};
+use ariadnetor_linalg::{DenseHostOps, eigh_with_backend, trunc_svd};
+use ariadnetor_mps::{
+    BraketEnvError, CanonicalForm, Mpo, Mps, TensorChain, TruncErrTarget, TruncSvdParams, apply,
+    inner,
+};
+use ariadnetor_native::NativeBackend;
+use ariadnetor_tensor::{ComputeBackendTensorExt, DenseLayout, DenseStorage, DenseTensor, Host};
+use num_complex::Complex;
+use num_traits::ToPrimitive;
+
+type C64 = Complex<f64>;
+type DenseMps<T> = Mps<DenseStorage<T>, DenseLayout>;
+type DenseMpo<T> = Mpo<DenseStorage<T>, DenseLayout>;
+
+// ---------------------------------------------------------------------------
+// Dense reference
+// ---------------------------------------------------------------------------
+
+fn real<T: Scalar>(x: f64) -> T {
+    let part = |x| try_real_from_f64::<T>(x).expect("representable");
+    T::from_real_imag(part(x), part(0.0))
+}
+
+fn to_f64<R: ToPrimitive>(x: R) -> f64 {
+    x.to_f64().expect("a real number")
+}
+
+/// Exact MPS of a state vector flattened row-major over `phys`.
+fn mps_from_vector<T: Scalar>(v: &DenseTensor<T>, phys: &[usize]) -> DenseMps<T> {
+    // Drops the null directions of a bond, which rounding fills.
+    let trunc = TruncSvdParams {
+        chi_max: None,
+        target_trunc_err: Some(TruncErrTarget::Relative(1e-14)),
+    };
+    let (last, body) = phys.split_last().expect("at least one site");
+    let mut rest = v.reshape_logical(vec![1, v.len()]);
+    let mut sites = Vec::new();
+    for &d in body {
+        let [chi, len] = [rest.shape()[0], rest.shape()[1]];
+        let matrix = rest.reshape_logical(vec![chi * d, len / d]);
+        let (u, s, vt, _) = trunc_svd(&NativeBackend::new(), &matrix, 1, &trunc).expect("svd");
+        sites.push(u.split_leg(0, &[chi, d]));
+        rest = vt;
+        for k in 0..s.len() {
+            for j in 0..len / d {
+                let scaled = rest.get([k, j]).scale_real(s.get([k]));
+                rest.set([k, j], scaled);
+            }
+        }
+    }
+    sites.push(rest.reshape_logical(vec![rest.shape()[0], *last, 1]));
+    Mps::from_sites(sites)
+}
+
+/// Exact MPO of a matrix over the row-major flattening of `phys`, rows being
+/// outputs.
+fn mpo_from_matrix<T: Scalar>(h: &DenseTensor<T>, phys: &[usize]) -> DenseMpo<T> {
+    let n = phys.len();
+    // Pair the input leg of every site with its output leg.
+    let perm: Vec<usize> = (0..n).flat_map(|i| [n + i, i]).collect();
+    let paired = h
+        .reshape_logical([phys, phys].concat())
+        .permute(&perm)
+        .expect("permute");
+    let squares: Vec<usize> = phys.iter().map(|d| d * d).collect();
+    let chain = mps_from_vector(&paired.reshape_logical(vec![h.len()]), &squares);
+    Mpo::from_sites(
+        chain
+            .sites()
+            .iter()
+            .zip(phys)
+            .map(|(site, &d)| site.split_leg(1, &[d, d]))
+            .collect(),
+    )
+}
+
+struct Exact<T: Scalar> {
+    /// Ascending.
+    energies: Vec<f64>,
+    /// Eigenvectors in columns.
+    vectors: DenseTensor<T>,
+}
+
+impl<T: Scalar> Exact<T> {
+    fn new(h: &DenseTensor<T>) -> Self {
+        let (energies, vectors) = eigh_with_backend(&NativeBackend::new(), h, 1).expect("eigh");
+        Self {
+            energies: energies.data_slice().iter().map(|&e| to_f64(e)).collect(),
+            vectors,
+        }
+    }
+
+    fn state(&self, n: usize) -> DenseTensor<T> {
+        let dim = self.energies.len();
+        let data = (0..dim).map(|i| self.vectors.get([i, n])).collect();
+        Host::shared().dense(data, vec![dim])
+    }
+
+    /// `⟨n|v⟩` for every eigenstate `n`.
+    fn components(&self, v: &DenseTensor<T>) -> Vec<T> {
+        let dim = self.energies.len();
+        (0..dim)
+            .map(|n| {
+                (0..dim).fold(real(0.0), |sum: T, i| {
+                    sum + self.vectors.get([i, n]).conj() * v.get([i])
+                })
+            })
+            .collect()
+    }
+
+    fn solution(&self, b: &DenseTensor<T>, z: f64, eta: f64) -> DenseTensor<T> {
+        let coefficients = self
+            .components(b)
+            .iter()
+            .zip(&self.energies)
+            .map(|(&c, e)| c * real::<T>(1.0 / ((e - z).powi(2) + eta * eta)))
+            .collect();
+        let dim = self.energies.len();
+        matvec(
+            &self.vectors,
+            &Host::shared().dense(coefficients, vec![dim]),
+        )
+    }
+
+    fn overlap(&self, b: &DenseTensor<T>, z: f64, eta: f64) -> f64 {
+        self.components(b)
+            .iter()
+            .zip(&self.energies)
+            .map(|(c, e)| to_f64(c.abs()).powi(2) / ((e - z).powi(2) + eta * eta))
+            .sum()
+    }
+}
+
+/// `‖x − expected‖ / ‖expected‖`. The squared distance comes from overlaps,
+/// so rounding leaves a floor of about 1e-8.
+fn state_error<T: Scalar>(x: &DenseMps<T>, expected: &DenseTensor<T>) -> f64 {
+    let phys: Vec<usize> = x.sites().iter().map(|s| s.shape()[1]).collect();
+    let expected = mps_from_vector(expected, &phys);
+    let backend = NativeBackend::new();
+    let overlap = |a, b| to_f64(inner::<T, _, _, _>(&backend, a, b).re());
+    let norm_sq = overlap(&expected, &expected);
+    assert!(norm_sq > 0.0);
+    let squared = overlap(x, x) - 2.0 * overlap(&expected, x) + norm_sq;
+    (squared.max(0.0) / norm_sq).sqrt()
+}
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+const ETA: f64 = 0.2;
+
+/// Bond dimension that loses nothing on 8 spins: the full space of the four
+/// sites on either side of the center, and room for both targets elsewhere.
+const FULL_BOND_8: usize = 16;
+
+/// `S^z` at site `c` applied to the ground state of the `n`-site chain
+/// `Σ_i S_i · S_{i+1}`.
+struct Heisenberg<T: Scalar> {
+    exact: Exact<T>,
+    phys: Vec<usize>,
+    b: DenseTensor<T>,
+}
+
+fn heisenberg<T: Scalar>(n: usize, c: usize) -> Heisenberg<T> {
+    let mut term = DenseTensor::<T>::zeros(vec![2, 2, 2, 2]);
+    for [o1, o2, i1, i2, quarters] in [
+        [0, 0, 0, 0, 1],
+        [1, 1, 1, 1, 1],
+        [0, 1, 0, 1, -1],
+        [1, 0, 1, 0, -1],
+        [0, 1, 1, 0, 2],
+        [1, 0, 0, 1, 2],
+    ] {
+        let legs = [o1, o2, i1, i2].map(|leg: i32| leg as usize);
+        term.set(legs, real(f64::from(quarters) / 4.0));
+    }
+    let phys = vec![2; n];
+    let exact = Exact::new(&bond_term_hamiltonian(&vec![term; n - 1], &phys));
+    let mut b = exact.state(0);
+    for s in 0..b.len() {
+        let sz = if (s >> (n - 1 - c)) & 1 == 0 {
+            0.5
+        } else {
+            -0.5
+        };
+        let scaled = b.get([s]) * real::<T>(sz);
+        b.set([s], scaled);
+    }
+    Heisenberg { exact, phys, b }
+}
+
+fn heisenberg_8() -> (Heisenberg<f64>, DenseMpo<f64>, DenseMps<f64>) {
+    let chain = heisenberg(8, 4);
+    let b = mps_from_vector(&chain.b, &chain.phys);
+    // The fixture is written in Pauli matrices, `σ · σ = 4 S · S`.
+    (chain, heisenberg_mpo_f64(8, 0.25), b)
+}
+
+fn params(chi_max: Option<usize>) -> CorrectionVectorParams {
+    CorrectionVectorParams {
+        max_sweeps: 6,
+        overlap_tol: 1e-9,
+        h_target_weight: DEFAULT_H_TARGET_WEIGHT,
+        cg: CgParams {
+            max_iter: 1000,
+            tol: 1e-12,
+        },
+        trunc: TruncSvdParams {
+            chi_max,
+            target_trunc_err: None,
+        },
+    }
+}
+
+fn relative_error(result: &CorrectionVectorResult<f64>, expected: f64) -> f64 {
+    ((result.overlap - expected) / expected).abs()
+}
+
+/// A complex Hermitian chain with unequal physical dimensions, whose `H` is
+/// not symmetric, and a random `b`.
+struct ComplexChain {
+    phys: [usize; 4],
+    exact: Exact<C64>,
+    mpo: DenseMpo<C64>,
+    b: DenseTensor<C64>,
+}
+
+fn complex_chain() -> ComplexChain {
+    let phys = [2, 3, 2, 3];
+    let h = bond_term_hamiltonian(&random_bond_terms_c64(&phys, 40), &phys);
+    let b = random_bond_terms_c64(&[6, 6], 50)[0].reshape_logical(vec![36, 36]);
+    let b = Host::shared().dense((0..36).map(|i| b.get([i, 0])).collect(), vec![36]);
+    ComplexChain {
+        phys,
+        exact: Exact::new(&h),
+        mpo: mpo_from_matrix(&h, &phys),
+        b,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Accuracy
+// ---------------------------------------------------------------------------
+
+#[test]
+fn overlap_matches_exact_diagonalization_on_and_off_resonance() {
+    let (chain, mpo, b) = heisenberg_8();
+    let e0 = chain.exact.energies[0];
+    let weights: Vec<f64> = chain
+        .exact
+        .components(&chain.b)
+        .iter()
+        .map(|c| c * c)
+        .collect();
+    // The two strongest lines, the midpoint between them, and a frequency
+    // below and one above the whole spectrum.
+    let mut lines: Vec<usize> = (0..weights.len()).collect();
+    lines.sort_by(|&i, &j| weights[j].total_cmp(&weights[i]));
+    let [first, second] = [lines[0], lines[1]].map(|n| chain.exact.energies[n]);
+    let top = *chain.exact.energies.last().expect("levels");
+    for z in [first, second, 0.5 * (first + second), e0 - 0.5, top + 0.5] {
+        let (result, x) = correction_vector_2site(&mpo, &b, z, ETA, &b, &params(Some(FULL_BOND_8)))
+            .expect("sweep");
+        assert!(result.converged, "z = {z}");
+        let error = relative_error(&result, chain.exact.overlap(&chain.b, z, ETA));
+        assert!(error < 1e-9, "z = {z}: relative error {error:e}");
+        let error = state_error(&x, &chain.exact.solution(&chain.b, z, ETA));
+        assert!(error < 1e-6, "z = {z}: state error {error:e}");
+        assert!(
+            result.sweeps.iter().all(|s| s.max_rel_trunc_err < 1e-12),
+            "nothing is truncated"
+        );
+    }
+}
+
+#[test]
+fn solution_matches_for_a_complex_hermitian_chain() {
+    let chain = complex_chain();
+    let b = mps_from_vector(&chain.b, &chain.phys);
+    // A start with other bonds than b, in no canonical form.
+    let x0 = random_mps_c64(&chain.phys, &[1, 2, 3, 2, 1], 60);
+    let z = 0.3;
+    let (result, x) =
+        correction_vector_2site(&chain.mpo, &b, z, ETA, &x0, &params(None)).expect("sweep");
+    assert!(result.converged);
+    assert!(relative_error(&result, chain.exact.overlap(&chain.b, z, ETA)) < 1e-9);
+    let error = state_error(&x, &chain.exact.solution(&chain.b, z, ETA));
+    assert!(error < 1e-6, "state error {error:e}");
+}
+
+#[test]
+fn two_site_chain_is_solved_in_one_block() {
+    let chain = heisenberg::<f64>(2, 0);
+    let b = mps_from_vector(&chain.b, &chain.phys);
+    let z = chain.exact.energies[0] + 0.7;
+    let (result, x) =
+        correction_vector_2site(&heisenberg_mpo_f64(2, 0.25), &b, z, ETA, &b, &params(None))
+            .expect("sweep");
+    assert!(result.converged);
+    assert!(relative_error(&result, chain.exact.overlap(&chain.b, z, ETA)) < 1e-12);
+    assert!(state_error(&x, &chain.exact.solution(&chain.b, z, ETA)) < 1e-7);
+}
+
+#[test]
+fn single_precision_reaches_its_working_precision() {
+    let chain = heisenberg::<f32>(6, 3);
+    let b = mps_from_vector(&chain.b, &chain.phys);
+    let w = heisenberg_mpo_f64(6, 0.25);
+    let mpo = Mpo::from_sites(
+        w.sites()
+            .iter()
+            .map(|s| {
+                let data = s.data_slice().iter().map(|&v| v as f32).collect();
+                Host::shared().dense(data, s.shape().to_vec())
+            })
+            .collect(),
+    );
+    let z = chain.exact.energies[0] + 1.0;
+    let params = CorrectionVectorParams {
+        overlap_tol: 1e-4,
+        cg: CgParams {
+            max_iter: 500,
+            tol: 1e-4,
+        },
+        ..params(None)
+    };
+    let (result, _) = correction_vector_2site(&mpo, &b, z, 0.5, &b, &params).expect("sweep");
+    assert!(result.converged);
+    let expected = chain.exact.overlap(&chain.b, z, 0.5);
+    let error = (f64::from(result.overlap) / expected - 1.0).abs();
+    assert!(error < 1e-3, "relative error {error:e}");
+}
+
+// ---------------------------------------------------------------------------
+// Truncation
+// ---------------------------------------------------------------------------
+
+/// The basis of `X` alone settles on a wrong overlap, which the default
+/// weight avoids.
+#[test]
+fn the_second_target_controls_the_error_of_a_truncated_sweep() {
+    let (chain, mpo, b) = heisenberg_8();
+    let e0 = chain.exact.energies[0];
+    for omega in [1.0, 1.7] {
+        let z = e0 + omega;
+        let expected = chain.exact.overlap(&chain.b, z, ETA);
+        let run = |h_target_weight| {
+            let params = CorrectionVectorParams {
+                h_target_weight,
+                max_sweeps: 3,
+                cg: CgParams {
+                    max_iter: 200,
+                    tol: 1e-8,
+                },
+                ..params(Some(10))
+            };
+            let (result, x) =
+                correction_vector_2site(&mpo, &b, z, ETA, &b, &params).expect("sweep");
+            assert!(x.max_bond_dim() <= 10);
+            result
+        };
+        let result = run(DEFAULT_H_TARGET_WEIGHT);
+        let with_h = relative_error(&result, expected);
+        let without_h = relative_error(&run(0.0), expected);
+        assert!(
+            with_h < 0.05 && without_h > 10.0 * with_h,
+            "omega = {omega}: {with_h:e} with the target, {without_h:e} without"
+        );
+        let last = result.sweeps.last().expect("a sweep");
+        assert!(last.max_rel_trunc_err > 1e-6);
+    }
+}
+
+/// `b` an eigenvector and `z` its eigenvalue: `X = b / η²`, and
+/// `(H_eff − z) X` is rounding error.
+#[test]
+fn an_eigenvector_at_its_eigenvalue_keeps_its_own_basis() {
+    let (chain, mpo, _) = heisenberg_8();
+    let psi0 = mps_from_vector(&chain.exact.state(0), &chain.phys);
+    let z = chain.exact.energies[0];
+    let (result, _) =
+        correction_vector_2site(&mpo, &psi0, z, ETA, &psi0, &params(Some(8))).expect("sweep");
+    // Truncating the ground state itself to 8 states costs this much.
+    let mut truncated = psi0.clone();
+    truncated.truncate(&NativeBackend::new(), &params(Some(8)).trunc.into());
+    let kept: f64 = inner(&NativeBackend::new(), &psi0, &truncated);
+    let floor = (1.0 - kept).abs();
+    let error = relative_error(&result, 1.0 / (ETA * ETA));
+    assert!(error < 10.0 * floor, "error {error:e}, floor {floor:e}");
+}
+
+// ---------------------------------------------------------------------------
+// Starting state and diagnostics
+// ---------------------------------------------------------------------------
+
+#[test]
+fn the_solution_at_another_frequency_is_a_valid_start() {
+    let (chain, mpo, b) = heisenberg_8();
+    let e0 = chain.exact.energies[0];
+    let (_, previous) =
+        correction_vector_2site(&mpo, &b, e0 + 0.9, ETA, &b, &params(Some(FULL_BOND_8)))
+            .expect("sweep");
+    let before = previous.clone();
+    let z = e0 + 1.0;
+    let (result, x) =
+        correction_vector_2site(&mpo, &b, z, ETA, &previous, &params(Some(FULL_BOND_8)))
+            .expect("sweep");
+    assert!(result.converged);
+    assert!(relative_error(&result, chain.exact.overlap(&chain.b, z, ETA)) < 1e-9);
+
+    // The starting state is untouched, and the solution is centered at site 0.
+    for (a, b) in previous.sites().iter().zip(before.sites()) {
+        assert_eq!(a.data_slice(), b.data_slice());
+    }
+    assert_eq!(*x.canonical_form(), CanonicalForm::Mixed { center: 0 });
+    let backend = NativeBackend::new();
+    let norm: f64 = inner(&backend, &x, &x);
+    assert!((x.site(0).norm().powi(2) / norm - 1.0).abs() < 1e-12);
+}
+
+#[test]
+fn the_memory_order_of_the_sites_does_not_matter() {
+    fn flipped<T: Scalar>(sites: &[DenseTensor<T>]) -> Vec<DenseTensor<T>> {
+        sites
+            .iter()
+            .map(|s| s.reordered(other_order(s.order())))
+            .collect()
+    }
+    let chain = complex_chain();
+    let b = mps_from_vector(&chain.b, &chain.phys);
+    let run = |mpo: &DenseMpo<C64>, b: &DenseMps<C64>| {
+        correction_vector_2site(mpo, b, 0.3, ETA, b, &params(Some(4)))
+            .expect("sweep")
+            .0
+            .overlap
+    };
+    let expected = run(&chain.mpo, &b);
+    let overlap = run(
+        &Mpo::from_sites(flipped(chain.mpo.sites())),
+        &Mps::from_sites(flipped(b.sites())),
+    );
+    assert!((overlap / expected - 1.0).abs() < 1e-10);
+}
+
+#[test]
+fn records_follow_the_sweeps() {
+    let (chain, mpo, mut b) = heisenberg_8();
+    b.site_mut(0).scale(10.0);
+    let z = chain.exact.energies[0] + 1.0;
+    let run = |max_sweeps, overlap_tol| {
+        let params = CorrectionVectorParams {
+            max_sweeps,
+            overlap_tol,
+            ..params(Some(6))
+        };
+        correction_vector_2site(&mpo, &b, z, ETA, &b, &params).expect("sweep")
+    };
+
+    let (one, _) = run(1, 1e300);
+    assert_eq!(one.sweeps.len(), 1);
+    assert_eq!(one.sweeps[0].overlap_change, None);
+    assert!(!one.converged, "one sweep has nothing to compare with");
+
+    let (all, x) = run(3, 0.0);
+    assert_eq!(all.sweeps.len(), 3);
+    for pair in all.sweeps.windows(2) {
+        let change = (pair[1].overlap - pair[0].overlap).abs();
+        assert_eq!(pair[1].overlap_change, Some(change));
+    }
+    let last = all.sweeps.last().expect("a sweep");
+    assert_eq!(all.overlap, last.overlap);
+    assert_eq!(all.overlap, inner(&NativeBackend::new(), &b, &x));
+    assert_eq!(last.max_bond, x.max_bond_dim());
+
+    // The tolerance is relative to the overlap, which is far from 1 here.
+    let change = all.sweeps[1].overlap_change.expect("a second sweep");
+    let ratio = change / all.sweeps[1].overlap;
+    assert!(change > 0.0 && all.sweeps[1].overlap > 10.0);
+    let (met, _) = run(2, ratio * 1.001);
+    assert!(met.converged);
+    let (missed, _) = run(2, ratio * 0.999);
+    assert!(!missed.converged);
+    let (stopped, _) = run(3, ratio * 1.001);
+    assert_eq!(stopped.sweeps.len(), 2);
+}
+
+#[test]
+fn an_unconverged_solve_prevents_convergence() {
+    let (chain, mpo, b) = heisenberg_8();
+    let z = chain.exact.energies[0] + 1.0;
+    let params = CorrectionVectorParams {
+        max_sweeps: 2,
+        overlap_tol: 1e300,
+        cg: CgParams {
+            max_iter: 2,
+            tol: 1e-12,
+        },
+        ..params(Some(8))
+    };
+    let (result, _) = correction_vector_2site(&mpo, &b, z, ETA, &b, &params).expect("sweep");
+    assert!(result.sweeps.iter().all(|s| !s.all_solves_converged));
+    assert_eq!(result.sweeps.len(), 2);
+    assert!(!result.converged);
+}
+
+#[test]
+fn only_the_square_of_eta_enters() {
+    let chain = heisenberg::<f64>(4, 1);
+    let mpo = heisenberg_mpo_f64(4, 0.25);
+    let b = mps_from_vector(&chain.b, &chain.phys);
+    let z = chain.exact.energies[0] + 1.0;
+    let run = |eta| {
+        correction_vector_2site(&mpo, &b, z, eta, &b, &params(Some(3)))
+            .expect("sweep")
+            .0
+            .overlap
+    };
+    assert_eq!(run(ETA), run(-ETA));
+}
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+/// The error of a run on a 4-site chain with `b` as the starting state.
+fn error_with(z: f64, eta: f64, params: &CorrectionVectorParams) -> CorrectionVectorError {
+    let b = random_mps_unknown_f64(4, 2, 2, 70);
+    correction_vector_2site(&heisenberg_mpo_f64(4, 0.25), &b, z, eta, &b, params)
+        .map(drop)
+        .expect_err("invalid input")
+}
+
+fn invalid_detail(err: CorrectionVectorError) -> &'static str {
+    match err {
+        CorrectionVectorError::InvalidParams { detail } => detail,
+        other => panic!("expected InvalidParams, got {other:?}"),
+    }
+}
+
+#[test]
+fn rejects_invalid_parameters() {
+    let valid = params(Some(4));
+    for z in [f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            invalid_detail(error_with(z, ETA, &valid)),
+            "z must be finite in the real scalar type"
+        );
+    }
+    for eta in [0.0, f64::NAN, f64::INFINITY, 1e-160, 1e160] {
+        assert_eq!(
+            invalid_detail(error_with(0.0, eta, &valid)),
+            "eta squared must be a normal number of the real scalar type",
+            "eta = {eta}"
+        );
+    }
+    let cases: Vec<(CorrectionVectorParams, &str)> = vec![
+        (
+            CorrectionVectorParams {
+                max_sweeps: 0,
+                ..valid.clone()
+            },
+            "max_sweeps must be at least 1",
+        ),
+        (
+            CorrectionVectorParams {
+                overlap_tol: -1e-9,
+                ..valid.clone()
+            },
+            "overlap_tol must be finite and non-negative",
+        ),
+        (
+            CorrectionVectorParams {
+                overlap_tol: f64::NAN,
+                ..valid.clone()
+            },
+            "overlap_tol must be finite and non-negative",
+        ),
+        (
+            CorrectionVectorParams {
+                h_target_weight: -1.0,
+                ..valid.clone()
+            },
+            "h_target_weight must be finite and non-negative",
+        ),
+        (
+            CorrectionVectorParams {
+                h_target_weight: f64::INFINITY,
+                ..valid.clone()
+            },
+            "h_target_weight must be finite and non-negative",
+        ),
+        (
+            CorrectionVectorParams {
+                cg: CgParams {
+                    max_iter: 0,
+                    tol: 1e-10,
+                },
+                ..valid.clone()
+            },
+            "cg.max_iter must be at least 1",
+        ),
+        (
+            CorrectionVectorParams {
+                cg: CgParams {
+                    max_iter: 10,
+                    tol: -1.0,
+                },
+                ..valid.clone()
+            },
+            "cg.tol must be finite and non-negative",
+        ),
+        (
+            CorrectionVectorParams {
+                trunc: TruncSvdParams {
+                    chi_max: Some(0),
+                    target_trunc_err: None,
+                },
+                ..valid.clone()
+            },
+            "trunc.chi_max must be > 0 if Some",
+        ),
+    ];
+    for (params, detail) in cases {
+        assert_eq!(invalid_detail(error_with(0.0, ETA, &params)), detail);
+    }
+}
+
+/// A value inside the range of `f64` but outside that of `f32` is rejected
+/// for an `f32` chain.
+#[test]
+fn rejects_an_eta_whose_square_underflows_in_f32() {
+    let site = DenseTensor::<f32>::ones(vec![1, 2, 1]);
+    let b = Mps::from_sites(vec![site.clone(), site]);
+    let mpo = Mpo::identity(&[2, 2]);
+    let err = correction_vector_2site(&mpo, &b, 0.0, 1e-25, &b, &params(None))
+        .map(drop)
+        .expect_err("eta squared underflows");
+    assert_eq!(
+        invalid_detail(err),
+        "eta squared must be a normal number of the real scalar type"
+    );
+}
+
+#[test]
+fn rejects_chains_that_do_not_fit() {
+    let run = |mpo: &DenseMpo<f64>, b: &DenseMps<f64>, x0: &DenseMps<f64>| {
+        correction_vector_2site(mpo, b, 0.0, ETA, x0, &params(Some(4)))
+            .map(drop)
+            .expect_err("misfit")
+    };
+    let chain = |n| random_mps_unknown_f64(n, 2, 2, 71);
+    let mpo = heisenberg_mpo_f64(4, 0.25);
+
+    let one = chain(1);
+    let err = run(&Mpo::identity(&[2]), &one, &one);
+    assert!(
+        matches!(err, CorrectionVectorError::TooFewSites { n_sites: 1 }),
+        "{err:?}"
+    );
+
+    let err = run(&mpo, &chain(3), &chain(4));
+    assert!(
+        matches!(
+            err,
+            CorrectionVectorError::LengthMismatch {
+                mpo: 4,
+                b: 3,
+                x0: 4
+            }
+        ),
+        "{err:?}"
+    );
+    let err = run(&mpo, &chain(5), &chain(5));
+    assert!(
+        matches!(
+            err,
+            CorrectionVectorError::LengthMismatch {
+                mpo: 4,
+                b: 5,
+                x0: 5
+            }
+        ),
+        "{err:?}"
+    );
+
+    // A physical dimension that only site 0, or only a later site, gets wrong.
+    for site in [0, 2] {
+        let mut b = chain(4);
+        let shape = b.site(site).shape().to_vec();
+        *b.site_mut(site) = DenseTensor::ones(vec![shape[0], 3, shape[2]]);
+        let err = run(&mpo, &b, &chain(4));
+        assert!(
+            matches!(
+                err,
+                CorrectionVectorError::ShapeMismatch {
+                    site: found,
+                    field: "b.physical vs x0.physical",
+                    expected: 2,
+                    actual: 3
+                } if found == site
+            ),
+            "site {site}: {err:?}"
+        );
+    }
+
+    // An MPO site of another physical dimension fails while the environments
+    // are built, or in the first block for site 0.
+    let mut wide = heisenberg_mpo_f64(4, 0.25);
+    *wide.site_mut(2) = DenseTensor::ones(vec![5, 3, 3, 5]);
+    let err = run(&wide, &chain(4), &chain(4));
+    assert!(
+        matches!(err, CorrectionVectorError::Env(BraketEnvError::Contract(_))),
+        "{err:?}"
+    );
+    let mut wide = heisenberg_mpo_f64(4, 0.25);
+    *wide.site_mut(0) = DenseTensor::ones(vec![1, 3, 3, 5]);
+    let err = run(&wide, &chain(4), &chain(4));
+    assert!(
+        matches!(
+            err,
+            CorrectionVectorError::ShapeMismatch {
+                site: 0,
+                field: "W[i].d_ket vs MPS[i].physical",
+                expected: 3,
+                actual: 2
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+/// `|↑↑↑↑⟩` and a state orthogonal to it on the last site, which lies outside
+/// the first block.
+#[test]
+fn reports_a_zero_projection() {
+    let up = product_state_mps(4, 2);
+    let mut b = up.clone();
+    let mut down = DenseTensor::zeros(vec![1, 2, 1]);
+    down.set([0, 1, 0], 1.0);
+    *b.site_mut(3) = down;
+    let err = correction_vector_2site(
+        &heisenberg_mpo_f64(4, 0.25),
+        &b,
+        0.0,
+        ETA,
+        &up,
+        &params(Some(4)),
+    )
+    .map(drop)
+    .expect_err("orthogonal outside the block");
+    assert!(
+        matches!(
+            err,
+            CorrectionVectorError::ZeroProjection {
+                sweep: 0,
+                direction: SweepDirection::LeftToRight,
+                site: 0
+            }
+        ),
+        "{err:?}"
+    );
+    assert_eq!(
+        err.to_string(),
+        "the projection of b is zero at sweep 0, LeftToRight, site 0; \
+         start from another state, such as b itself"
+    );
+}
+
+#[test]
+fn reports_a_failed_local_solve() {
+    let x0 = random_mps_unknown_f64(4, 2, 2, 72);
+    let mut b = x0.clone();
+    b.site_mut(0).fill(f64::NAN);
+    let err = correction_vector_2site(
+        &heisenberg_mpo_f64(4, 0.25),
+        &b,
+        0.0,
+        ETA,
+        &x0,
+        &params(Some(4)),
+    )
+    .map(drop)
+    .expect_err("a NaN right-hand side");
+    assert!(
+        matches!(
+            err,
+            CorrectionVectorError::LocalSolve {
+                sweep: 0,
+                direction: SweepDirection::LeftToRight,
+                site: 0,
+                source: CgError::NonFiniteRhs { .. }
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+/// The chain builders of this file against the dense operator and state.
+#[test]
+fn decomposed_chains_reproduce_their_dense_form() {
+    let chain = complex_chain();
+    let apply_dense = |v: &DenseTensor<C64>| {
+        let scaled = chain
+            .exact
+            .components(v)
+            .iter()
+            .zip(&chain.exact.energies)
+            .map(|(c, e)| c * e)
+            .collect();
+        matvec(
+            &chain.exact.vectors,
+            &Host::shared().dense(scaled, vec![36]),
+        )
+    };
+    let psi = mps_from_vector(&chain.b, &chain.phys);
+    let applied = apply::<C64, _, _, _>(&NativeBackend::new(), &chain.mpo, &psi, None);
+    assert!(state_error(&applied, &apply_dense(&chain.b)) < 1e-7);
+    // `H^T b`, which an MPO with swapped physical legs would give.
+    let transposed = apply_dense(&chain.b.conj()).conj();
+    assert!(state_error(&applied, &transposed) > 0.1);
+}

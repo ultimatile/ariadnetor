@@ -11,7 +11,9 @@
 
 use std::error::Error;
 
+use ariadnetor_algorithms::correction_vector::CorrectionVectorError;
 use ariadnetor_algorithms::dmrg::{DmrgError, DmrgHeffError, DmrgSweepError, SweepDirection};
+use ariadnetor_algorithms::krylov::CgError;
 use ariadnetor_algorithms::tebd::TebdError;
 use ariadnetor_linalg::LinalgError;
 use ariadnetor_mps::BraketEnvError;
@@ -151,4 +153,48 @@ fn tebd_error_gate_construction_forwards_to_source() {
         source: child,
     };
     assert_forwards(&err, "building the gate of bond 2 failed", &child_display);
+}
+
+#[test]
+fn correction_vector_error_env_forwards_to_source() {
+    let child = BraketEnvError::EmptyChain;
+    let child_display = child.to_string();
+    let err = CorrectionVectorError::from(child);
+    assert_forwards(&err, "contracting the environments failed", &child_display);
+}
+
+#[test]
+fn correction_vector_error_local_solve_forwards_to_source() {
+    let child = CgError::NonFiniteRhs {
+        norm: f64::INFINITY,
+    };
+    let child_display = child.to_string();
+    let err = CorrectionVectorError::LocalSolve {
+        sweep: 1,
+        direction: SweepDirection::RightToLeft,
+        site: 2,
+        source: child,
+    };
+    assert_forwards(
+        &err,
+        "the local solve failed at sweep 1, RightToLeft, site 2",
+        &child_display,
+    );
+}
+
+#[test]
+fn correction_vector_error_trunc_svd_forwards_to_source() {
+    let child = marker_linalg_error();
+    let child_display = child.to_string();
+    let err = CorrectionVectorError::TruncSvd {
+        sweep: 0,
+        direction: SweepDirection::LeftToRight,
+        site: 3,
+        source: child,
+    };
+    assert_forwards(
+        &err,
+        "the truncated SVD failed at sweep 0, LeftToRight, site 3",
+        &child_display,
+    );
 }

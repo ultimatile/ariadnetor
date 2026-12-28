@@ -37,11 +37,11 @@ cargo make litmus          # pluggability litmus: host-pinned crates against the
 
 Run `cargo make litmus` when changing the host-pinned surface (the
 `Host` alias, `host_order()` constructors, the `host_ops` extension
-traits, or the DMRG / Krylov / TEBD host-pinned paths) or before opening a PR
-that touches it. It rebuilds those crates with `Host` aliased to a
-distinct backend and runs their tests, confirming the call-site-backend
-design still holds against a non-native substrate. The cheaper per-diff
-regression guards live in the pre-commit hooks.
+traits, or the DMRG / correction-vector / Krylov / TEBD host-pinned paths) or
+before opening a PR that touches it. It rebuilds those crates with `Host`
+aliased to a distinct backend and runs their tests, confirming the
+call-site-backend design still holds against a non-native substrate. The
+cheaper per-diff regression guards live in the pre-commit hooks.
 
 Run `cargo make external-types` when changing a gated crate's public
 surface. It verifies, per crate, that no type outside the crate's

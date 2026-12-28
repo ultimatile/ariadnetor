@@ -1,0 +1,117 @@
+use ariadnetor_linalg::LinalgError;
+use ariadnetor_mps::BraketEnvError;
+
+use crate::dmrg::SweepDirection;
+use crate::krylov::CgError;
+use crate::two_site_heff::TwoSiteHeffError;
+
+/// Errors returned by [`correction_vector_2site`](super::correction_vector_2site).
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum CorrectionVectorError {
+    /// The starting state has fewer than 2 sites.
+    #[error("the correction-vector sweep requires at least 2 sites, got {n_sites}")]
+    TooFewSites {
+        /// The site count supplied.
+        n_sites: usize,
+    },
+    /// The MPO, `b` and the starting state differ in length.
+    #[error("chain length mismatch: mpo = {mpo}, b = {b}, x0 = {x0}")]
+    LengthMismatch {
+        /// Site count of the MPO.
+        mpo: usize,
+        /// Site count of `b`.
+        b: usize,
+        /// Site count of the starting state.
+        x0: usize,
+    },
+    /// `z`, `eta` or a field of
+    /// [`CorrectionVectorParams`](super::CorrectionVectorParams) failed
+    /// validation. `detail` names the constraint that fired.
+    #[error("invalid correction-vector parameters: {detail}")]
+    InvalidParams {
+        /// Names the validation constraint that failed.
+        detail: &'static str,
+    },
+    /// Contracting the environments failed, for example because the physical
+    /// dimensions of the MPO and the starting state differ.
+    #[error("contracting the environments failed")]
+    Env(#[from] BraketEnvError),
+    /// A site of the MPO or of `b` does not fit the starting state, or an MPO
+    /// site its neighbors. `field` names the constraint that failed.
+    #[error("shape mismatch at site {site}, {field}: expected {expected}, got {actual}")]
+    ShapeMismatch {
+        /// Site of `b`, or left site of the two-site block.
+        site: usize,
+        /// Names the constraint that failed.
+        field: &'static str,
+        /// Rank or extent the constraint asks for.
+        expected: usize,
+        /// Rank or extent found.
+        actual: usize,
+    },
+    /// The projection of `b` onto a two-site block is exactly zero, so the
+    /// local solution is zero and the sweep cannot go on. Either `b` is
+    /// zero, or the starting state is orthogonal to it on the sites outside
+    /// the block.
+    #[error(
+        "the projection of b is zero at sweep {sweep}, {direction:?}, site {site}; \
+         start from another state, such as b itself"
+    )]
+    ZeroProjection {
+        /// Index of the sweep.
+        sweep: usize,
+        /// Direction of the half-sweep.
+        direction: SweepDirection,
+        /// Left site of the two-site block.
+        site: usize,
+    },
+    /// The conjugate-gradient solve of a two-site block failed.
+    #[error("the local solve failed at sweep {sweep}, {direction:?}, site {site}")]
+    LocalSolve {
+        /// Index of the sweep.
+        sweep: usize,
+        /// Direction of the half-sweep.
+        direction: SweepDirection,
+        /// Left site of the two-site block.
+        site: usize,
+        /// The solver's error.
+        #[source]
+        source: CgError,
+    },
+    /// The truncated SVD that selects the new bond basis failed.
+    #[error("the truncated SVD failed at sweep {sweep}, {direction:?}, site {site}")]
+    TruncSvd {
+        /// Index of the sweep.
+        sweep: usize,
+        /// Direction of the half-sweep.
+        direction: SweepDirection,
+        /// Left site of the two-site block.
+        site: usize,
+        /// The underlying decomposition error.
+        #[source]
+        source: LinalgError,
+    },
+}
+
+impl From<TwoSiteHeffError> for CorrectionVectorError {
+    fn from(err: TwoSiteHeffError) -> Self {
+        match err {
+            TwoSiteHeffError::ShapeMismatch {
+                site,
+                field,
+                expected,
+                actual,
+            } => Self::ShapeMismatch {
+                site,
+                field,
+                expected,
+                actual,
+            },
+            // The sweep checks the lengths and advances the environments
+            // ahead of every block, and a Dense operator reports neither a
+            // sector nor a layout-order mismatch.
+            other => unreachable!("the correction-vector sweep cannot cause {other:?}"),
+        }
+    }
+}

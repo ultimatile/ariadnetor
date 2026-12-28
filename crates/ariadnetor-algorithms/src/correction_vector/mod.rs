@@ -1,0 +1,374 @@
+//! Correction vectors of dynamical DMRG on a Dense MPS.
+//!
+//! For a state `|b⟩`, typically a local operator applied to the ground state,
+//! and a frequency `ω`, [`correction_vector_2site`] finds the MPS `|X⟩` that
+//! solves
+//!
+//! ```text
+//! ((H − z)² + η²) |X⟩ = |b⟩,   z = E₀ + ω.
+//! ```
+//!
+//! Two quantities follow from it:
+//!
+//! - the correction vector `(z + iη − H)⁻¹ |b⟩ = (z − iη − H) |X⟩`,
+//! - the spectral function of `|b⟩` at `ω`, broadened by a Lorentzian of half
+//!   width `η`, `(η/π) ⟨b|X⟩`.
+//!
+//! The sweep solves the equation on two neighboring sites at a time, with `H`
+//! replaced by the effective Hamiltonian `H_eff` of the block. Applying
+//! `H_eff` twice drops the part of `H|X⟩` outside the bond bases of the MPS.
+//! Bases chosen from `X` alone do not control that part, and the sweep then
+//! settles on a wrong solution, whatever the bond dimension. Each truncation
+//! therefore keeps the dominant eigenvectors of a density matrix that mixes
+//! `X` with `(H_eff − z) X`;
+//! [`CorrectionVectorParams::h_target_weight`] sets the mixture.
+//!
+//! Block-sparse chains are not supported.
+
+use ariadnetor_core::{Scalar, try_real_from_f64};
+use ariadnetor_linalg::TruncSvdParams;
+use ariadnetor_mps::{BraketEnvError, BraketEnvs, CanonicalForm, Mpo, Mps, TensorChain, inner};
+use ariadnetor_tensor::{DenseLayout, DenseStorage, Host};
+use num_traits::{Float, Zero};
+
+use crate::dmrg::SweepDirection;
+use crate::krylov::{CgParams, conjugate_gradient};
+use crate::trunc_params::validate_trunc_params;
+use crate::two_site_heff::EffectiveHamiltonian2Site;
+
+mod error;
+mod local;
+
+pub use error::CorrectionVectorError;
+use local::{LocalOperator, block_vector, project, split_block};
+
+/// Default of [`CorrectionVectorParams::h_target_weight`].
+pub const DEFAULT_H_TARGET_WEIGHT: f64 = 1.0;
+
+/// Caller-supplied parameters for [`correction_vector_2site`].
+#[derive(Debug, Clone)]
+pub struct CorrectionVectorParams {
+    /// Maximum number of sweeps, each a left-to-right and a right-to-left
+    /// pass. Must be at least 1.
+    pub max_sweeps: usize,
+    /// Tolerance on the change of `⟨b|X⟩` from one sweep to the next,
+    /// relative to `⟨b|X⟩`. Must be finite and non-negative.
+    pub overlap_tol: f64,
+    /// Weight of `(H_eff − z) X`, divided by the norm of the correction
+    /// vector, in the density matrix that selects the bond bases; `X`,
+    /// normalized, has weight 1. Must be finite and non-negative. With a
+    /// weight of zero the sweep generally converges to a wrong solution (see
+    /// the [module docs](self)).
+    pub h_target_weight: f64,
+    /// Parameters of the local solves: `max_iter` must be at least 1, and
+    /// `tol` finite and non-negative. The number of iterations a solve needs
+    /// grows as `η` shrinks. A tolerance below the working precision of the
+    /// scalar type is never met, and the sweep then never converges; the
+    /// default tolerance is below that of `f32`.
+    pub cg: CgParams,
+    /// Truncation of every new bond. Without a `chi_max` the bonds grow up to
+    /// the full dimension of the chain. An
+    /// [`Absolute`](ariadnetor_linalg::TruncErrTarget::Absolute)
+    /// `target_trunc_err` bounds the relative truncation error of `X` in each
+    /// step, unless `chi_max` discards more.
+    pub trunc: TruncSvdParams,
+}
+
+/// Diagnostics of one sweep.
+#[derive(Debug, Clone)]
+pub struct CorrectionVectorSweepRecord<R> {
+    /// Real part of `⟨b|X⟩` after the sweep.
+    pub overlap: R,
+    /// `|overlap − previous overlap|`, `None` for the first sweep.
+    pub overlap_change: Option<R>,
+    /// Whether every local solve met the tolerance of
+    /// [`CorrectionVectorParams::cg`].
+    pub all_solves_converged: bool,
+    /// Largest relative truncation error `‖X − X_truncated‖ / ‖X‖` of a step.
+    pub max_rel_trunc_err: R,
+    /// Largest bond dimension after the sweep.
+    pub max_bond: usize,
+}
+
+/// Outcome of [`correction_vector_2site`].
+#[derive(Debug, Clone)]
+pub struct CorrectionVectorResult<R> {
+    /// Real part of `⟨b|X⟩` after the last sweep. The exact value is real and
+    /// positive, and `η/π` times it is the broadened spectral function.
+    pub overlap: R,
+    /// Whether, in the last sweep, `⟨b|X⟩` changed by at most
+    /// [`CorrectionVectorParams::overlap_tol`] and every local solve
+    /// converged. It says nothing about the error the truncation causes; see
+    /// [`CorrectionVectorSweepRecord::max_rel_trunc_err`].
+    pub converged: bool,
+    /// One record per sweep.
+    pub sweeps: Vec<CorrectionVectorSweepRecord<R>>,
+}
+
+/// The diagnostics and the solution `|X⟩`.
+type CorrectionVectorOutput<T> = (
+    CorrectionVectorResult<<T as Scalar>::Real>,
+    Mps<DenseStorage<T>, DenseLayout>,
+);
+
+/// Solve `((H − z)² + η²) |X⟩ = |b⟩` by 2-site sweeps from the starting state
+/// `x0`.
+///
+/// `mpo` is `H` and must be Hermitian, which is not checked. Only `η²` enters,
+/// so the sign of `eta` has no effect. `x0` is left as it is and need not be
+/// normalized or in a canonical form; `b` itself is a good choice, and so is,
+/// in a scan over frequencies, the solution at the previous one. The returned
+/// `|X⟩` is not normalized and has the form `Mixed { center: 0 }`.
+///
+/// Every kernel runs on the substrate [`Host::shared`] returns.
+///
+/// # Errors
+///
+/// - [`CorrectionVectorError::TooFewSites`] if `x0` has fewer than 2 sites.
+/// - [`CorrectionVectorError::LengthMismatch`] if `mpo`, `b` and `x0` differ
+///   in length.
+/// - [`CorrectionVectorError::InvalidParams`] if `z` is not finite or `eta²`
+///   is not a normal number in the real scalar type, or if a field of
+///   `params` violates its documented constraint.
+/// - [`CorrectionVectorError::Env`] or
+///   [`CorrectionVectorError::ShapeMismatch`] if the site shapes of `mpo`,
+///   `b` and `x0` do not fit each other.
+/// - [`CorrectionVectorError::ZeroProjection`] if `b` projects to zero on a
+///   two-site block.
+/// - [`CorrectionVectorError::LocalSolve`] if a local solve fails. One that
+///   only misses its tolerance is recorded instead.
+/// - [`CorrectionVectorError::TruncSvd`] if a truncated SVD fails.
+///
+/// # Panics
+///
+/// Panics if `x0` or `b` is not a well-formed chain (every site rank 3,
+/// adjacent bond dimensions equal).
+pub fn correction_vector_2site<T: Scalar>(
+    mpo: &Mpo<DenseStorage<T>, DenseLayout>,
+    b: &Mps<DenseStorage<T>, DenseLayout>,
+    z: f64,
+    eta: f64,
+    x0: &Mps<DenseStorage<T>, DenseLayout>,
+    params: &CorrectionVectorParams,
+) -> Result<CorrectionVectorOutput<T>, CorrectionVectorError> {
+    let n_sites = x0.len();
+    if n_sites < 2 {
+        return Err(CorrectionVectorError::TooFewSites { n_sites });
+    }
+    if mpo.len() != n_sites || b.len() != n_sites {
+        return Err(CorrectionVectorError::LengthMismatch {
+            mpo: mpo.len(),
+            b: b.len(),
+            x0: n_sites,
+        });
+    }
+    let constants = Constants::<T>::new(z, eta, params)?;
+    let phys: Vec<usize> = x0.sites().iter().map(|s| s.shape()[1]).collect();
+    for (site, (&expected, b_site)) in phys.iter().zip(b.sites()).enumerate() {
+        let actual = b_site.shape()[1];
+        if actual != expected {
+            return Err(CorrectionVectorError::ShapeMismatch {
+                site,
+                field: "b.physical vs x0.physical",
+                expected,
+                actual,
+            });
+        }
+    }
+
+    let backend = Host::shared();
+    let mut x = x0.clone();
+    x.canonicalize(backend.as_ref(), 0);
+    let mut sweeper = Sweeper {
+        h_envs: BraketEnvs::build::<T>(&x, mpo, &x)?,
+        b_envs: BraketEnvs::build::<T>(&x, &Mpo::identity(&phys), b)?,
+        identity: Mpo::identity(&phys),
+        x,
+        mpo,
+        b,
+        constants,
+        params,
+    };
+
+    let mut sweeps: Vec<CorrectionVectorSweepRecord<T::Real>> = Vec::new();
+    let mut converged = false;
+    while sweeps.len() < params.max_sweeps && !converged {
+        let (all_solves_converged, max_rel_trunc_err) = sweeper.sweep(sweeps.len())?;
+        let overlap = inner(backend.as_ref(), b, &sweeper.x).re();
+        let overlap_change = sweeps.last().map(|prev| Float::abs(overlap - prev.overlap));
+        converged = all_solves_converged
+            && overlap_change.is_some_and(|change| {
+                change <= sweeper.constants.overlap_tol * Float::abs(overlap)
+            });
+        sweeps.push(CorrectionVectorSweepRecord {
+            overlap,
+            overlap_change,
+            all_solves_converged,
+            max_rel_trunc_err,
+            max_bond: sweeper.x.max_bond_dim(),
+        });
+    }
+    let overlap = sweeps.last().expect("max_sweeps is at least 1").overlap;
+    Ok((
+        CorrectionVectorResult {
+            overlap,
+            converged,
+            sweeps,
+        },
+        sweeper.x,
+    ))
+}
+
+/// The validated numbers of a run, in the real scalar type.
+struct Constants<T: Scalar> {
+    z: T::Real,
+    eta: T::Real,
+    overlap_tol: T::Real,
+    /// Square root of the weight of `(H_eff − z) X`.
+    h_amplitude: T::Real,
+}
+
+impl<T: Scalar> Constants<T> {
+    fn new(
+        z: f64,
+        eta: f64,
+        params: &CorrectionVectorParams,
+    ) -> Result<Self, CorrectionVectorError> {
+        let invalid = |detail| CorrectionVectorError::InvalidParams { detail };
+        if params.max_sweeps == 0 {
+            return Err(invalid("max_sweeps must be at least 1"));
+        }
+        if params.cg.max_iter == 0 {
+            return Err(invalid("cg.max_iter must be at least 1"));
+        }
+        let non_negative = |x: f64| try_real_from_f64::<T>(x).filter(|x| *x >= T::Real::zero());
+        non_negative(params.cg.tol).ok_or(invalid("cg.tol must be finite and non-negative"))?;
+        validate_trunc_params(&params.trunc).map_err(invalid)?;
+        Ok(Self {
+            z: try_real_from_f64::<T>(z)
+                .ok_or(invalid("z must be finite in the real scalar type"))?,
+            eta: try_real_from_f64::<T>(eta)
+                .filter(|eta| (*eta * *eta).is_normal())
+                .ok_or(invalid(
+                    "eta squared must be a normal number of the real scalar type",
+                ))?,
+            overlap_tol: non_negative(params.overlap_tol)
+                .ok_or(invalid("overlap_tol must be finite and non-negative"))?,
+            h_amplitude: try_real_from_f64::<T>(params.h_target_weight.sqrt())
+                .ok_or(invalid("h_target_weight must be finite and non-negative"))?,
+        })
+    }
+}
+
+/// The state of a run between two blocks.
+struct Sweeper<'a, T: Scalar> {
+    x: Mps<DenseStorage<T>, DenseLayout>,
+    /// Environments of `⟨X|H|X⟩`.
+    h_envs: BraketEnvs<DenseStorage<T>, DenseLayout>,
+    /// Environments of `⟨X|1|b⟩`.
+    b_envs: BraketEnvs<DenseStorage<T>, DenseLayout>,
+    identity: Mpo<DenseStorage<T>, DenseLayout>,
+    mpo: &'a Mpo<DenseStorage<T>, DenseLayout>,
+    b: &'a Mps<DenseStorage<T>, DenseLayout>,
+    constants: Constants<T>,
+    params: &'a CorrectionVectorParams,
+}
+
+impl<T: Scalar> Sweeper<'_, T> {
+    /// One left-to-right and one right-to-left pass, starting and ending with
+    /// the orthogonality center at site 0. Returns whether every local solve
+    /// converged, and the largest relative truncation error.
+    fn sweep(&mut self, sweep: usize) -> Result<(bool, T::Real), CorrectionVectorError> {
+        let mut all_converged = true;
+        let mut max_rel_trunc_err = T::Real::zero();
+        let last = self.x.len() - 2;
+        let passes = (0..=last)
+            .map(|site| (SweepDirection::LeftToRight, site))
+            .chain(
+                (0..=last)
+                    .rev()
+                    .map(|site| (SweepDirection::RightToLeft, site)),
+            );
+        for (direction, site) in passes {
+            let (converged, trunc_err) = self.step(sweep, direction, site)?;
+            all_converged &= converged;
+            max_rel_trunc_err = max_rel_trunc_err.max(trunc_err);
+            match direction {
+                // The right-to-left pass starts at the same block, which needs
+                // the environments as they are.
+                SweepDirection::LeftToRight if site == last => {}
+                SweepDirection::LeftToRight => {
+                    self.h_envs
+                        .advance_left::<T>(&self.x, self.mpo, &self.x, site)?;
+                    self.b_envs
+                        .advance_left::<T>(&self.x, &self.identity, self.b, site)?;
+                }
+                SweepDirection::RightToLeft => {
+                    self.h_envs
+                        .advance_right::<T>(&self.x, self.mpo, &self.x, site + 1)?;
+                    self.b_envs
+                        .advance_right::<T>(&self.x, &self.identity, self.b, site + 1)?;
+                }
+            }
+        }
+        self.x
+            .set_canonical_form(CanonicalForm::Mixed { center: 0 });
+        Ok((all_converged, max_rel_trunc_err))
+    }
+
+    /// Solve the block at `(site, site + 1)` and write its two new sites.
+    /// Returns whether the solve converged, and the relative truncation error.
+    fn step(
+        &mut self,
+        sweep: usize,
+        direction: SweepDirection,
+        site: usize,
+    ) -> Result<(bool, T::Real), CorrectionVectorError> {
+        let Constants {
+            z,
+            eta,
+            h_amplitude,
+            ..
+        } = self.constants;
+        let op = LocalOperator {
+            heff: EffectiveHamiltonian2Site::new(&self.h_envs, &self.x, self.mpo, site)?,
+            z,
+            eta,
+        };
+        let rhs = project(&self.b_envs, self.b, site).map_err(BraketEnvError::from)?;
+        if rhs.norm() == T::Real::zero() {
+            return Err(CorrectionVectorError::ZeroProjection {
+                sweep,
+                direction,
+                site,
+            });
+        }
+        let guess = block_vector(&self.x, site);
+        let solve =
+            conjugate_gradient(&op, &rhs, Some(&guess), &self.params.cg).map_err(|source| {
+                CorrectionVectorError::LocalSolve {
+                    sweep,
+                    direction,
+                    site,
+                    source,
+                }
+            })?;
+        let split = split_block(
+            &op.heff.two_site_tensor(&solve.solution),
+            &op.heff.two_site_tensor(&op.shifted_heff(&solve.solution)),
+            eta,
+            h_amplitude,
+            direction,
+            &self.params.trunc,
+        )
+        .map_err(|source| CorrectionVectorError::TruncSvd {
+            sweep,
+            direction,
+            site,
+            source,
+        })?;
+        *self.x.site_mut(site) = split.site_i;
+        *self.x.site_mut(site + 1) = split.site_ip1;
+        Ok((solve.converged, split.trunc_err))
+    }
+}
