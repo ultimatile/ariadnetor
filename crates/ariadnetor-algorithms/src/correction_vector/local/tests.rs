@@ -3,13 +3,9 @@ use ariadnetor_linalg::{DenseHostOps, eigh_with_backend};
 use ariadnetor_mps::{Mpo, TruncErrTarget};
 use ariadnetor_tensor::linear_combine;
 use num_complex::Complex;
-use rand::SeedableRng;
-use rand::rngs::StdRng;
 
 use super::*;
-use crate::test_fixtures::dense_fixtures::{
-    NO_TRUNC, distance, matmul, random_c64, random_mps_c64,
-};
+use crate::test_fixtures::dense_fixtures::{NO_TRUNC, distance, matmul, random_mps_c64};
 use crate::test_fixtures::{envs_at, other_order};
 
 type C64 = Complex<f64>;
@@ -17,13 +13,9 @@ type C64 = Complex<f64>;
 const DIRECTIONS: [SweepDirection; 2] = [SweepDirection::LeftToRight, SweepDirection::RightToLeft];
 
 fn random_block(shape: [usize; 4], seed: u64) -> DenseTensor<C64> {
-    let mut rng = StdRng::seed_from_u64(seed);
-    let mut block = DenseTensor::zeros(shape.to_vec());
-    block
-        .data_slice_mut()
-        .iter_mut()
-        .for_each(|v| *v = random_c64(&mut rng));
-    block
+    random_mps_c64(&[shape.iter().product()], &[1, 1], seed)
+        .site(0)
+        .reshape_logical(shape.to_vec())
 }
 
 fn as_matrix(block: &DenseTensor<C64>) -> DenseTensor<C64> {

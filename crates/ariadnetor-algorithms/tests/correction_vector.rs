@@ -765,8 +765,6 @@ fn rejects_chains_that_do_not_fit() {
         );
     }
 
-    // The environments never absorb site 0, so an outer bond of `b` that is
-    // not 1 shows only in the projection.
     let mut b = chain(4);
     let shape = b.site(0).shape().to_vec();
     *b.site_mut(0) = DenseTensor::ones(vec![2, shape[1], shape[2]]);

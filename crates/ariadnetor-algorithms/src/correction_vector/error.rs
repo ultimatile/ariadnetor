@@ -50,8 +50,7 @@ pub enum CorrectionVectorError {
         /// Rank or extent found.
         actual: usize,
     },
-    /// Projecting `b` onto a two-site block failed, for example because its
-    /// outer bonds are not 1.
+    /// Projecting `b` onto a two-site block failed.
     #[error("projecting b onto a two-site block failed")]
     Projection(#[source] LinalgError),
     /// The projection of `b` onto a two-site block is exactly zero, so the
