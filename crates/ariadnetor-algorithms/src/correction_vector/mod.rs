@@ -19,8 +19,8 @@
 //! `H_eff` twice drops the part of `H|X⟩` outside the bond bases of the MPS.
 //! Bases chosen from `X` alone do not control that part, and the sweep then
 //! generally settles on a wrong solution, even if the bond dimension suffices
-//! for `X`. Each truncation therefore keeps the dominant eigenvectors of a density matrix that mixes
-//! `X` with `(H_eff − z) X`;
+//! for `X`. Each truncation therefore keeps the dominant eigenvectors of a
+//! density matrix that mixes `X` with `(H_eff − z) X`;
 //! [`CorrectionVectorParams::h_target_weight`] sets the mixture.
 //!
 //! Block-sparse chains are not supported.
@@ -46,25 +46,27 @@ use local::{LocalOperator, block_vector, project, split_block};
 pub const DEFAULT_H_TARGET_WEIGHT: f64 = 1.0;
 
 /// Caller-supplied parameters for [`correction_vector_2site`].
+///
+/// Every `f64` must be finite, also after conversion to the real scalar type
+/// of the chain.
 #[derive(Debug, Clone)]
 pub struct CorrectionVectorParams {
     /// Maximum number of sweeps, each a left-to-right and a right-to-left
     /// pass. Must be at least 1.
     pub max_sweeps: usize,
     /// Tolerance on the change of `⟨b|X⟩` from one sweep to the next,
-    /// relative to `⟨b|X⟩`. Must be finite and non-negative.
+    /// relative to `⟨b|X⟩`. Must be non-negative.
     pub overlap_tol: f64,
     /// Weight of `(H_eff − z) X`, divided by the norm of the correction
     /// vector, in the density matrix that selects the bond bases; `X`,
-    /// normalized, has weight 1. Must be finite and non-negative. With a
+    /// normalized, has weight 1. Must be non-negative. With a
     /// weight of zero the sweep generally converges to a wrong solution (see
     /// the [module docs](self)).
     pub h_target_weight: f64,
     /// Parameters of the local solves: `max_iter` must be at least 1, and
-    /// `tol` finite and non-negative. The number of iterations a solve needs
-    /// grows as `η` shrinks. A solve generally misses a tolerance below the
-    /// working precision of the scalar type, and the sweep then does not
-    /// converge; the default tolerance is below that of `f32`.
+    /// `tol` non-negative. The number of iterations a solve needs grows as `η`
+    /// shrinks. The run converges only if every solve meets `tol`, so `tol`
+    /// must be within reach of the scalar type; see [`conjugate_gradient`].
     pub cg: CgParams,
     /// Truncation of every new bond. Without a `chi_max` the bonds grow up to
     /// the full dimension of the chain. An
@@ -246,7 +248,9 @@ impl<T: Scalar> Constants<T> {
             return Err(invalid("cg.max_iter must be at least 1"));
         }
         let non_negative = |x: f64| try_real_from_f64::<T>(x).filter(|x| *x >= T::Real::zero());
-        non_negative(params.cg.tol).ok_or(invalid("cg.tol must be finite and non-negative"))?;
+        non_negative(params.cg.tol).ok_or(invalid(
+            "cg.tol must be non-negative and finite in the real scalar type",
+        ))?;
         validate_trunc_params(&params.trunc).map_err(invalid)?;
         Ok(Self {
             z: try_real_from_f64::<T>(z)
@@ -256,10 +260,12 @@ impl<T: Scalar> Constants<T> {
                 .ok_or(invalid(
                     "eta squared must be a normal number of the real scalar type",
                 ))?,
-            overlap_tol: non_negative(params.overlap_tol)
-                .ok_or(invalid("overlap_tol must be finite and non-negative"))?,
-            h_amplitude: try_real_from_f64::<T>(params.h_target_weight.sqrt())
-                .ok_or(invalid("h_target_weight must be finite and non-negative"))?,
+            overlap_tol: non_negative(params.overlap_tol).ok_or(invalid(
+                "overlap_tol must be non-negative and finite in the real scalar type",
+            ))?,
+            h_amplitude: try_real_from_f64::<T>(params.h_target_weight.sqrt()).ok_or(invalid(
+                "h_target_weight must be non-negative and finite in the real scalar type",
+            ))?,
         })
     }
 }
@@ -369,3 +375,6 @@ impl<T: Scalar> Sweeper<'_, T> {
         Ok((solve.converged, split.trunc_err))
     }
 }
+
+#[cfg(test)]
+mod tests;

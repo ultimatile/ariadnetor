@@ -586,28 +586,28 @@ fn rejects_invalid_parameters() {
                 overlap_tol: -1e-9,
                 ..valid.clone()
             },
-            "overlap_tol must be finite and non-negative",
+            "overlap_tol must be non-negative and finite in the real scalar type",
         ),
         (
             CorrectionVectorParams {
                 overlap_tol: f64::NAN,
                 ..valid.clone()
             },
-            "overlap_tol must be finite and non-negative",
+            "overlap_tol must be non-negative and finite in the real scalar type",
         ),
         (
             CorrectionVectorParams {
                 h_target_weight: -1.0,
                 ..valid.clone()
             },
-            "h_target_weight must be finite and non-negative",
+            "h_target_weight must be non-negative and finite in the real scalar type",
         ),
         (
             CorrectionVectorParams {
                 h_target_weight: f64::INFINITY,
                 ..valid.clone()
             },
-            "h_target_weight must be finite and non-negative",
+            "h_target_weight must be non-negative and finite in the real scalar type",
         ),
         (
             CorrectionVectorParams {
@@ -627,7 +627,7 @@ fn rejects_invalid_parameters() {
                 },
                 ..valid.clone()
             },
-            "cg.tol must be finite and non-negative",
+            "cg.tol must be non-negative and finite in the real scalar type",
         ),
         (
             CorrectionVectorParams {
@@ -645,19 +645,55 @@ fn rejects_invalid_parameters() {
     }
 }
 
-/// A value inside the range of `f64` but outside that of `f32` is rejected
-/// for an `f32` chain.
+/// Values that are valid in `f64` but not once converted to `f32`.
 #[test]
-fn rejects_an_eta_whose_square_underflows_in_f32() {
+fn rejects_parameters_outside_the_range_of_f32() {
     let site = DenseTensor::<f32>::ones(vec![1, 2, 1]);
     let b = Mps::from_sites(vec![site.clone(), site]);
     let mpo = Mpo::identity(&[2, 2]);
-    let err = correction_vector_2site(&mpo, &b, 0.0, 1e-25, &b, &params(None))
-        .map(drop)
-        .expect_err("eta squared underflows");
+    let detail = |z, eta, params: &CorrectionVectorParams| {
+        invalid_detail(
+            correction_vector_2site(&mpo, &b, z, eta, &b, params)
+                .map(drop)
+                .expect_err("out of range"),
+        )
+    };
+    let valid = params(None);
     assert_eq!(
-        invalid_detail(err),
+        detail(1e300, ETA, &valid),
+        "z must be finite in the real scalar type"
+    );
+    // 1e-25 is a normal `f32`; its square is not.
+    assert_eq!(
+        detail(0.0, 1e-25, &valid),
         "eta squared must be a normal number of the real scalar type"
+    );
+    let overlap_tol = CorrectionVectorParams {
+        overlap_tol: 1e300,
+        ..valid.clone()
+    };
+    assert_eq!(
+        detail(0.0, ETA, &overlap_tol),
+        "overlap_tol must be non-negative and finite in the real scalar type"
+    );
+    let cg_tol = CorrectionVectorParams {
+        cg: CgParams {
+            max_iter: 10,
+            tol: 1e300,
+        },
+        ..valid.clone()
+    };
+    assert_eq!(
+        detail(0.0, ETA, &cg_tol),
+        "cg.tol must be non-negative and finite in the real scalar type"
+    );
+    let weight = CorrectionVectorParams {
+        h_target_weight: 1e300,
+        ..valid
+    };
+    assert_eq!(
+        detail(0.0, ETA, &weight),
+        "h_target_weight must be non-negative and finite in the real scalar type"
     );
 }
 

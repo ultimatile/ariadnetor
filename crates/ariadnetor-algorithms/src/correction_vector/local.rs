@@ -77,14 +77,17 @@ pub(super) struct Split<T: Scalar> {
 /// Split the block tensor `x`, of shape `[chi_l, d_i, d_{i+1}, chi_r]`, in a
 /// basis chosen from `x` and `hx = (H_eff − z) x`.
 ///
-/// The basis holds the dominant eigenvectors of the reduced density matrix
+/// In the left-to-right pass, with `x` and `hx` read as matrices whose rows
+/// are the legs `(chi_l, d_i)`, the basis holds the dominant eigenvectors of
+/// the density matrix
 ///
 /// ```text
 /// x x† / ‖x‖² + a² hx hx† / (‖hx‖² + η² ‖x‖²),   a = h_amplitude.
 /// ```
 ///
-/// They are the singular vectors of the two weighted targets put next to
-/// each other, which is how they are computed: forming the density matrix
+/// In the right-to-left pass `x† x` and `hx† hx` take the place of `x x†` and
+/// `hx hx†`. The basis is computed as the singular vectors of the two
+/// weighted targets put next to each other, since forming the density matrix
 /// would square the spectrum. `hx` is divided by the norm of the correction
 /// vector instead of its own because it can be all rounding error, if `x` is
 /// an eigenvector at `z`.
