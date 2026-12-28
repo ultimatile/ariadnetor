@@ -33,7 +33,7 @@ type DenseMpo<T> = Mpo<DenseStorage<T>, DenseLayout>;
 // Dense reference
 // ---------------------------------------------------------------------------
 
-fn real_part<T: Scalar>(x: f64) -> T::Real {
+fn to_real<T: Scalar>(x: f64) -> T::Real {
     try_real_from_f64::<T>(x).expect("representable")
 }
 
@@ -129,7 +129,7 @@ impl<T: Scalar> Exact<T> {
             .components(b)
             .iter()
             .zip(&self.energies)
-            .map(|(&c, e)| c.scale_real(real_part::<T>(1.0 / ((e - z).powi(2) + eta * eta))))
+            .map(|(&c, e)| c.scale_real(to_real::<T>(1.0 / ((e - z).powi(2) + eta * eta))))
             .collect();
         let dim = self.energies.len();
         matvec(
@@ -191,7 +191,7 @@ fn heisenberg<T: Scalar>(n: usize, c: usize) -> Heisenberg<T> {
         let legs = [o1, o2, i1, i2].map(|leg: i32| leg as usize);
         term.set(
             legs,
-            T::one().scale_real(real_part::<T>(f64::from(quarters) / 4.0)),
+            T::one().scale_real(to_real::<T>(f64::from(quarters) / 4.0)),
         );
     }
     let phys = vec![2; n];
@@ -203,7 +203,7 @@ fn heisenberg<T: Scalar>(n: usize, c: usize) -> Heisenberg<T> {
         } else {
             -0.5
         };
-        let scaled = b.get([s]).scale_real(real_part::<T>(sz));
+        let scaled = b.get([s]).scale_real(to_real::<T>(sz));
         b.set([s], scaled);
     }
     Heisenberg { exact, phys, b }
@@ -676,33 +676,35 @@ fn rejects_parameters_outside_the_range_of_f32() {
         detail(0.0, 1e-25, &valid),
         "eta squared must be a normal number of the real scalar type"
     );
-    let overlap_tol = CorrectionVectorParams {
-        overlap_tol: 1e300,
-        ..valid.clone()
-    };
-    assert_eq!(
-        detail(0.0, ETA, &overlap_tol),
-        "overlap_tol must be non-negative and finite in the real scalar type"
-    );
-    let cg_tol = CorrectionVectorParams {
-        cg: CgParams {
-            max_iter: 10,
-            tol: 1e300,
-        },
-        ..valid.clone()
-    };
-    assert_eq!(
-        detail(0.0, ETA, &cg_tol),
-        "cg.tol must be non-negative and finite in the real scalar type"
-    );
-    let weight = CorrectionVectorParams {
-        h_target_weight: 1e60,
-        ..valid
-    };
-    assert_eq!(
-        detail(0.0, ETA, &weight),
-        "h_target_weight must be non-negative and finite in the real scalar type"
-    );
+    let cases = [
+        (
+            CorrectionVectorParams {
+                overlap_tol: 1e300,
+                ..valid.clone()
+            },
+            "overlap_tol must be non-negative and finite in the real scalar type",
+        ),
+        (
+            CorrectionVectorParams {
+                cg: CgParams {
+                    max_iter: 10,
+                    tol: 1e300,
+                },
+                ..valid.clone()
+            },
+            "cg.tol must be non-negative and finite in the real scalar type",
+        ),
+        (
+            CorrectionVectorParams {
+                h_target_weight: 1e60,
+                ..valid
+            },
+            "h_target_weight must be non-negative and finite in the real scalar type",
+        ),
+    ];
+    for (params, expected) in cases {
+        assert_eq!(detail(0.0, ETA, &params), expected);
+    }
 }
 
 #[test]

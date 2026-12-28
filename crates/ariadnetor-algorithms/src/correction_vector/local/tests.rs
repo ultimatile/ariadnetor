@@ -99,7 +99,7 @@ fn the_kept_basis_is_that_of_the_density_matrix() {
         );
 
         // The other site carries the projection of x, and the reported error
-        // is the distance to it.
+        // is the relative distance to it.
         let projected = match direction {
             SweepDirection::LeftToRight => matmul(&expected, &as_matrix(&x)),
             SweepDirection::RightToLeft => matmul(&as_matrix(&x), &expected),
