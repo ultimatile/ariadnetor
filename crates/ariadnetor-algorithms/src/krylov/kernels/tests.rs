@@ -1,4 +1,4 @@
-//! Direct unit tests for the private helpers `apply_checked`,
+//! Direct unit tests for the helpers `apply_checked`,
 //! `sub_real_axpy`, `sub_two_real_axpy`, `sub_complex_axpy`, and
 //! `random_unit_vector`.
 use super::*;

@@ -43,7 +43,6 @@ fn to_f64<R: ToPrimitive>(x: R) -> f64 {
 
 /// Exact MPS of a state vector flattened row-major over `phys`.
 fn mps_from_vector<T: Scalar>(v: &DenseTensor<T>, phys: &[usize]) -> DenseMps<T> {
-    // Drops the null directions of a bond, which rounding fills.
     let trunc = TruncSvdParams {
         target_trunc_err: Some(TruncErrTarget::Relative(1e-14)),
         ..NO_TRUNC
@@ -657,7 +656,7 @@ fn rejects_invalid_parameters() {
     }
 }
 
-/// Values that are valid in `f64` but not once converted to `f32`.
+/// Values that `f32` cannot hold, and negative ones that round to zero in it.
 #[test]
 fn rejects_parameters_outside_the_range_of_f32() {
     let site = DenseTensor::<f32>::ones(vec![1, 2, 1]);
@@ -676,34 +675,36 @@ fn rejects_parameters_outside_the_range_of_f32() {
         detail(0.0, 1e-25, &valid),
         "eta squared must be a normal number of the real scalar type"
     );
-    let cases = [
-        (
-            CorrectionVectorParams {
-                overlap_tol: 1e300,
-                ..valid.clone()
-            },
-            "overlap_tol must be non-negative and finite in the real scalar type",
-        ),
-        (
-            CorrectionVectorParams {
-                cg: CgParams {
-                    max_iter: 10,
-                    tol: 1e300,
+    for bad in [1e60, -1e-60] {
+        let cases = [
+            (
+                CorrectionVectorParams {
+                    overlap_tol: bad,
+                    ..valid.clone()
                 },
-                ..valid.clone()
-            },
-            "cg.tol must be non-negative and finite in the real scalar type",
-        ),
-        (
-            CorrectionVectorParams {
-                h_target_weight: 1e60,
-                ..valid
-            },
-            "h_target_weight must be non-negative and finite in the real scalar type",
-        ),
-    ];
-    for (params, expected) in cases {
-        assert_eq!(detail(0.0, ETA, &params), expected);
+                "overlap_tol must be non-negative and finite in the real scalar type",
+            ),
+            (
+                CorrectionVectorParams {
+                    cg: CgParams {
+                        max_iter: 10,
+                        tol: bad,
+                    },
+                    ..valid.clone()
+                },
+                "cg.tol must be non-negative and finite in the real scalar type",
+            ),
+            (
+                CorrectionVectorParams {
+                    h_target_weight: bad,
+                    ..valid.clone()
+                },
+                "h_target_weight must be non-negative and finite in the real scalar type",
+            ),
+        ];
+        for (params, expected) in cases {
+            assert_eq!(detail(0.0, ETA, &params), expected, "{bad:e}");
+        }
     }
 }
 

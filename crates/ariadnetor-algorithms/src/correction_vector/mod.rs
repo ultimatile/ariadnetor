@@ -248,7 +248,13 @@ impl<T: Scalar> Constants<T> {
         if params.cg.max_iter == 0 {
             return Err(invalid("cg.max_iter must be at least 1"));
         }
-        let non_negative = |x: f64| try_real_from_f64::<T>(x).filter(|x| *x >= T::Real::zero());
+        // The sign is read before the conversion, which can round a small
+        // negative number to zero.
+        let non_negative = |x: f64| {
+            Some(x)
+                .filter(|x| *x >= 0.0)
+                .and_then(try_real_from_f64::<T>)
+        };
         non_negative(params.cg.tol).ok_or(invalid(
             "cg.tol must be non-negative and finite in the real scalar type",
         ))?;

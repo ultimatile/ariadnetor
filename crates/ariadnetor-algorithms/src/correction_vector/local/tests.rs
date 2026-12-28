@@ -12,6 +12,11 @@ type C64 = Complex<f64>;
 
 const DIRECTIONS: [SweepDirection; 2] = [SweepDirection::LeftToRight, SweepDirection::RightToLeft];
 
+const KEEP_3: TruncSvdParams = TruncSvdParams {
+    chi_max: Some(3),
+    ..NO_TRUNC
+};
+
 fn random_block(shape: [usize; 4], seed: u64) -> DenseTensor<C64> {
     random_mps_c64(&[shape.iter().product()], &[1, 1], seed)
         .site(0)
@@ -53,7 +58,7 @@ fn product(split: &Split<C64>) -> DenseTensor<C64> {
 fn the_kept_basis_is_that_of_the_density_matrix() {
     let (x, hx) = (random_block([2, 3, 2, 4], 1), random_block([2, 3, 2, 4], 2));
     let (eta, amplitude) = (0.7, 0.6);
-    let kept = 3;
+    let kept = KEEP_3.chi_max.expect("a bound");
     let x_weight = 1.0 / x.norm().powi(2);
     let hx_weight = amplitude * amplitude / (hx.norm().powi(2) + eta * eta * x.norm().powi(2));
     for direction in DIRECTIONS {
@@ -78,18 +83,7 @@ fn the_kept_basis_is_that_of_the_density_matrix() {
         }
         let expected = matmul(&dominant, &adjoint(&dominant));
 
-        let split = split_block(
-            &x,
-            &hx,
-            eta,
-            amplitude,
-            direction,
-            &TruncSvdParams {
-                chi_max: Some(kept),
-                ..NO_TRUNC
-            },
-        )
-        .expect("split");
+        let split = split_block(&x, &hx, eta, amplitude, direction, &KEEP_3).expect("split");
         let q = isometry(&split, direction);
         assert_eq!(q.shape(), [dim, kept], "{direction:?}");
         let projector = matmul(&q, &adjoint(&q));
@@ -156,30 +150,8 @@ fn a_negligible_hx_leaves_the_basis_of_x() {
     let noise = random_block([2, 3, 2, 3], 8).scaled(Complex::new(1e-15, 0.0));
     let nothing = DenseTensor::zeros(x.shape().to_vec());
     for direction in DIRECTIONS {
-        let with_noise = split_block(
-            &x,
-            &noise,
-            0.2,
-            1.0,
-            direction,
-            &TruncSvdParams {
-                chi_max: Some(3),
-                ..NO_TRUNC
-            },
-        )
-        .expect("split");
-        let without = split_block(
-            &x,
-            &nothing,
-            0.2,
-            1.0,
-            direction,
-            &TruncSvdParams {
-                chi_max: Some(3),
-                ..NO_TRUNC
-            },
-        )
-        .expect("split");
+        let with_noise = split_block(&x, &noise, 0.2, 1.0, direction, &KEEP_3).expect("split");
+        let without = split_block(&x, &nothing, 0.2, 1.0, direction, &KEEP_3).expect("split");
         assert!(matrix_distance(&product(&with_noise), &product(&without)) < 1e-12);
         assert!((with_noise.trunc_err - without.trunc_err).abs() < 1e-12);
     }
