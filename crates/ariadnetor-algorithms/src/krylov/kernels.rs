@@ -70,7 +70,7 @@ pub(super) fn to_f64_or_nan(x: impl ToPrimitive) -> f64 {
 }
 
 /// Subtract `alpha * v` from `w` in place, where alpha is real.
-pub(super) fn sub_real_axpy<T: Scalar>(w: &mut DenseTensor<T>, alpha: T::Real, v: &DenseTensor<T>) {
+pub(crate) fn sub_real_axpy<T: Scalar>(w: &mut DenseTensor<T>, alpha: T::Real, v: &DenseTensor<T>) {
     // The zip below truncates to the shorter slice; a length mismatch is a
     // solver bug (all vectors of one solve have the same length), so fail
     // fast in debug instead of silently updating only a prefix of `w`.

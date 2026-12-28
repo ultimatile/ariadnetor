@@ -257,8 +257,8 @@ dependencies = ["fmt", "check", "test"]
 # the call-site-backend design is proven to hold against a non-native
 # substrate. Deliberately NOT a `gate` dependency — the per-diff regression
 # vectors are covered by the pre-commit audits, so this heavier rebuild runs
-# on demand when the host-pinned surface changes or before a PR. The package
-# set and feature flag are the canonical form and must not drift.
+# on demand; CONTRIBUTING.md says when. The package set and feature flag are
+# the canonical form and must not drift.
 [tasks.litmus]
 description = "Pluggability litmus: build + test the host-pinned crates with the alternate Host substrate (cargo make litmus)"
 command = "cargo"

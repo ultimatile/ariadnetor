@@ -18,8 +18,8 @@
 //! replaced by the effective Hamiltonian `H_eff` of the block. Applying
 //! `H_eff` twice drops the part of `H|X⟩` outside the bond bases of the MPS.
 //! Bases chosen from `X` alone do not control that part, and the sweep then
-//! settles on a wrong solution, whatever the bond dimension. Each truncation
-//! therefore keeps the dominant eigenvectors of a density matrix that mixes
+//! generally settles on a wrong solution, even if the bond dimension suffices
+//! for `X`. Each truncation therefore keeps the dominant eigenvectors of a density matrix that mixes
 //! `X` with `(H_eff − z) X`;
 //! [`CorrectionVectorParams::h_target_weight`] sets the mixture.
 //!
@@ -62,9 +62,9 @@ pub struct CorrectionVectorParams {
     pub h_target_weight: f64,
     /// Parameters of the local solves: `max_iter` must be at least 1, and
     /// `tol` finite and non-negative. The number of iterations a solve needs
-    /// grows as `η` shrinks. A tolerance below the working precision of the
-    /// scalar type is never met, and the sweep then never converges; the
-    /// default tolerance is below that of `f32`.
+    /// grows as `η` shrinks. A solve generally misses a tolerance below the
+    /// working precision of the scalar type, and the sweep then does not
+    /// converge; the default tolerance is below that of `f32`.
     pub cg: CgParams,
     /// Truncation of every new bond. Without a `chi_max` the bonds grow up to
     /// the full dimension of the chain. An
@@ -141,8 +141,9 @@ type CorrectionVectorOutput<T> = (
 ///
 /// # Panics
 ///
-/// Panics if `x0` or `b` is not a well-formed chain (every site rank 3,
-/// adjacent bond dimensions equal).
+/// `x0` and `b` must be well-formed chains: every site rank 3, adjacent bond
+/// dimensions equal. This is not checked, and a violation can panic or end in
+/// one of the errors above.
 pub fn correction_vector_2site<T: Scalar>(
     mpo: &Mpo<DenseStorage<T>, DenseLayout>,
     b: &Mps<DenseStorage<T>, DenseLayout>,
@@ -192,8 +193,8 @@ pub fn correction_vector_2site<T: Scalar>(
 
     let mut sweeps: Vec<CorrectionVectorSweepRecord<T::Real>> = Vec::new();
     let mut converged = false;
-    while sweeps.len() < params.max_sweeps && !converged {
-        let (all_solves_converged, max_rel_trunc_err) = sweeper.sweep(sweeps.len())?;
+    for sweep in 0..params.max_sweeps {
+        let (all_solves_converged, max_rel_trunc_err) = sweeper.sweep(sweep)?;
         let overlap = inner(backend.as_ref(), b, &sweeper.x).re();
         let overlap_change = sweeps.last().map(|prev| Float::abs(overlap - prev.overlap));
         converged = all_solves_converged
@@ -207,6 +208,9 @@ pub fn correction_vector_2site<T: Scalar>(
             max_rel_trunc_err,
             max_bond: sweeper.x.max_bond_dim(),
         });
+        if converged {
+            break;
+        }
     }
     let overlap = sweeps.last().expect("max_sweeps is at least 1").overlap;
     Ok((
@@ -281,35 +285,28 @@ impl<T: Scalar> Sweeper<'_, T> {
     fn sweep(&mut self, sweep: usize) -> Result<(bool, T::Real), CorrectionVectorError> {
         let mut all_converged = true;
         let mut max_rel_trunc_err = T::Real::zero();
-        let last = self.x.len() - 2;
-        let passes = (0..=last)
-            .map(|site| (SweepDirection::LeftToRight, site))
-            .chain(
-                (0..=last)
-                    .rev()
-                    .map(|site| (SweepDirection::RightToLeft, site)),
-            );
-        for (direction, site) in passes {
-            let (converged, trunc_err) = self.step(sweep, direction, site)?;
+        let mut record = |(converged, trunc_err): (bool, T::Real)| {
             all_converged &= converged;
             max_rel_trunc_err = max_rel_trunc_err.max(trunc_err);
-            match direction {
-                // The right-to-left pass starts at the same block, which needs
-                // the environments as they are.
-                SweepDirection::LeftToRight if site == last => {}
-                SweepDirection::LeftToRight => {
-                    self.h_envs
-                        .advance_left::<T>(&self.x, self.mpo, &self.x, site)?;
-                    self.b_envs
-                        .advance_left::<T>(&self.x, &self.identity, self.b, site)?;
-                }
-                SweepDirection::RightToLeft => {
-                    self.h_envs
-                        .advance_right::<T>(&self.x, self.mpo, &self.x, site + 1)?;
-                    self.b_envs
-                        .advance_right::<T>(&self.x, &self.identity, self.b, site + 1)?;
-                }
+        };
+        let n_blocks = self.x.len() - 1;
+        for site in 0..n_blocks {
+            // The last block's left site is not absorbed: the right-to-left
+            // pass starts at the same block.
+            if site > 0 {
+                self.h_envs
+                    .advance_left::<T>(&self.x, self.mpo, &self.x, site - 1)?;
+                self.b_envs
+                    .advance_left::<T>(&self.x, &self.identity, self.b, site - 1)?;
             }
+            record(self.step(sweep, SweepDirection::LeftToRight, site)?);
+        }
+        for site in (0..n_blocks).rev() {
+            record(self.step(sweep, SweepDirection::RightToLeft, site)?);
+            self.h_envs
+                .advance_right::<T>(&self.x, self.mpo, &self.x, site + 1)?;
+            self.b_envs
+                .advance_right::<T>(&self.x, &self.identity, self.b, site + 1)?;
         }
         self.x
             .set_canonical_form(CanonicalForm::Mixed { center: 0 });

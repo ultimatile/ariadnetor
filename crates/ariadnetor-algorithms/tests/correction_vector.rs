@@ -1,8 +1,7 @@
 //! Tests of the correction-vector sweep against exact diagonalization.
 //!
 //! The exact solution `X = ((H − z)² + η²)⁻¹ b` is evaluated in the
-//! eigenbasis of the dense `H`, which is assembled from bond terms. States
-//! and operators enter the sweep as chains decomposed from their dense form.
+//! eigenbasis of the dense `H`, which is assembled from bond terms.
 
 use ariadnetor_algorithms::correction_vector::{
     CorrectionVectorError, CorrectionVectorParams, CorrectionVectorResult, DEFAULT_H_TARGET_WEIGHT,
@@ -11,8 +10,8 @@ use ariadnetor_algorithms::correction_vector::{
 use ariadnetor_algorithms::dmrg::SweepDirection;
 use ariadnetor_algorithms::krylov::{CgError, CgParams};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
-    bond_term_hamiltonian, heisenberg_mpo_f64, matvec, product_state_mps, random_bond_terms_c64,
-    random_mps_c64, random_mps_unknown_f64,
+    NO_TRUNC, bond_term_hamiltonian, heisenberg_mpo_f64, matvec, product_state_mps,
+    random_bond_terms_c64, random_mps_c64, random_mps_unknown_f64,
 };
 use ariadnetor_algorithms::test_fixtures::other_order;
 use ariadnetor_core::{Scalar, try_real_from_f64};
@@ -34,9 +33,8 @@ type DenseMpo<T> = Mpo<DenseStorage<T>, DenseLayout>;
 // Dense reference
 // ---------------------------------------------------------------------------
 
-fn real<T: Scalar>(x: f64) -> T {
-    let part = |x| try_real_from_f64::<T>(x).expect("representable");
-    T::from_real_imag(part(x), part(0.0))
+fn real_part<T: Scalar>(x: f64) -> T::Real {
+    try_real_from_f64::<T>(x).expect("representable")
 }
 
 fn to_f64<R: ToPrimitive>(x: R) -> f64 {
@@ -47,8 +45,8 @@ fn to_f64<R: ToPrimitive>(x: R) -> f64 {
 fn mps_from_vector<T: Scalar>(v: &DenseTensor<T>, phys: &[usize]) -> DenseMps<T> {
     // Drops the null directions of a bond, which rounding fills.
     let trunc = TruncSvdParams {
-        chi_max: None,
         target_trunc_err: Some(TruncErrTarget::Relative(1e-14)),
+        ..NO_TRUNC
     };
     let (last, body) = phys.split_last().expect("at least one site");
     let mut rest = v.reshape_logical(vec![1, v.len()]);
@@ -119,7 +117,7 @@ impl<T: Scalar> Exact<T> {
         let dim = self.energies.len();
         (0..dim)
             .map(|n| {
-                (0..dim).fold(real(0.0), |sum: T, i| {
+                (0..dim).fold(T::zero(), |sum, i| {
                     sum + self.vectors.get([i, n]).conj() * v.get([i])
                 })
             })
@@ -131,7 +129,7 @@ impl<T: Scalar> Exact<T> {
             .components(b)
             .iter()
             .zip(&self.energies)
-            .map(|(&c, e)| c * real::<T>(1.0 / ((e - z).powi(2) + eta * eta)))
+            .map(|(&c, e)| c.scale_real(real_part::<T>(1.0 / ((e - z).powi(2) + eta * eta))))
             .collect();
         let dim = self.energies.len();
         matvec(
@@ -191,7 +189,10 @@ fn heisenberg<T: Scalar>(n: usize, c: usize) -> Heisenberg<T> {
         [1, 0, 0, 1, 2],
     ] {
         let legs = [o1, o2, i1, i2].map(|leg: i32| leg as usize);
-        term.set(legs, real(f64::from(quarters) / 4.0));
+        term.set(
+            legs,
+            T::one().scale_real(real_part::<T>(f64::from(quarters) / 4.0)),
+        );
     }
     let phys = vec![2; n];
     let exact = Exact::new(&bond_term_hamiltonian(&vec![term; n - 1], &phys));
@@ -202,7 +203,7 @@ fn heisenberg<T: Scalar>(n: usize, c: usize) -> Heisenberg<T> {
         } else {
             -0.5
         };
-        let scaled = b.get([s]) * real::<T>(sz);
+        let scaled = b.get([s]).scale_real(real_part::<T>(sz));
         b.set([s], scaled);
     }
     Heisenberg { exact, phys, b }
@@ -226,7 +227,7 @@ fn params(chi_max: Option<usize>) -> CorrectionVectorParams {
         },
         trunc: TruncSvdParams {
             chi_max,
-            target_trunc_err: None,
+            ..NO_TRUNC
         },
     }
 }
@@ -632,7 +633,7 @@ fn rejects_invalid_parameters() {
             CorrectionVectorParams {
                 trunc: TruncSvdParams {
                     chi_max: Some(0),
-                    target_trunc_err: None,
+                    ..NO_TRUNC
                 },
                 ..valid.clone()
             },
@@ -780,8 +781,7 @@ fn reports_a_zero_projection() {
     );
     assert_eq!(
         err.to_string(),
-        "the projection of b is zero at sweep 0, LeftToRight, site 0; \
-         start from another state, such as b itself"
+        "the projection of b is zero at sweep 0, LeftToRight, site 0"
     );
 }
 
@@ -808,6 +808,37 @@ fn reports_a_failed_local_solve() {
                 direction: SweepDirection::LeftToRight,
                 site: 0,
                 source: CgError::NonFiniteRhs { .. }
+            }
+        ),
+        "{err:?}"
+    );
+}
+
+/// From a zero starting state, a solver tolerance of 1 accepts the zero
+/// vector, which has no direction to build a basis from.
+#[test]
+fn reports_a_failed_truncated_svd() {
+    let b = random_mps_unknown_f64(4, 2, 2, 73);
+    let mut x0 = b.clone();
+    x0.site_mut(0).fill(0.0);
+    let params = CorrectionVectorParams {
+        cg: CgParams {
+            max_iter: 10,
+            tol: 1.0,
+        },
+        ..params(Some(4))
+    };
+    let err = correction_vector_2site(&heisenberg_mpo_f64(4, 0.25), &b, 0.0, ETA, &x0, &params)
+        .map(drop)
+        .expect_err("a zero solution");
+    assert!(
+        matches!(
+            err,
+            CorrectionVectorError::TruncSvd {
+                sweep: 0,
+                direction: SweepDirection::LeftToRight,
+                site: 0,
+                ..
             }
         ),
         "{err:?}"

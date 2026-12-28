@@ -4,19 +4,12 @@
 use ariadnetor_core::{Scalar, combine_norms};
 use ariadnetor_linalg::{LinalgError, TruncSvdParams, contract, trunc_svd};
 use ariadnetor_mps::{BraketEnvs, Mps, TensorChain};
-use ariadnetor_tensor::{
-    DenseLayout, DenseStorage, DenseTensor, DenseTensorData, Host, linear_combine,
-};
-use num_traits::{One, Zero};
+use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, DenseTensorData, Host};
+use num_traits::One;
 
 use crate::dmrg::SweepDirection;
-use crate::krylov::LinearOp;
+use crate::krylov::{LinearOp, sub_real_axpy};
 use crate::two_site_heff::EffectiveHamiltonian2Site;
-
-/// The real number `x` as a `T`.
-fn real<T: Scalar>(x: T::Real) -> T {
-    T::from_real_imag(x, T::Real::zero())
-}
 
 /// The operator `(H_eff − z)² + η²` of a two-site block.
 pub(super) struct LocalOperator<'a, T: Scalar> {
@@ -28,16 +21,17 @@ pub(super) struct LocalOperator<'a, T: Scalar> {
 impl<T: Scalar> LocalOperator<'_, T> {
     /// `(H_eff − z) v`.
     pub(super) fn shifted_heff(&self, v: &DenseTensor<T>) -> DenseTensor<T> {
-        linear_combine(&[&self.heff.apply(v), v], &[T::one(), real(-self.z)])
-            .expect("H_eff keeps the shape and the order of a block vector")
+        let mut out = self.heff.apply(v);
+        sub_real_axpy(&mut out, self.z, v);
+        out
     }
 }
 
 impl<T: Scalar> LinearOp<T> for LocalOperator<'_, T> {
     fn apply(&self, v: &DenseTensor<T>) -> DenseTensor<T> {
-        let squared = self.shifted_heff(&self.shifted_heff(v));
-        linear_combine(&[&squared, v], &[T::one(), real(self.eta * self.eta)])
-            .expect("H_eff keeps the shape and the order of a block vector")
+        let mut out = self.shifted_heff(&self.shifted_heff(v));
+        sub_real_axpy(&mut out, -(self.eta * self.eta), v);
+        out
     }
 }
 
@@ -114,10 +108,8 @@ pub(super) fn split_block<T: Scalar>(
     let x_mat = x.reshape_logical(matrix.clone());
     let x_norm = x.norm();
     let cv_norm = combine_norms(hx.norm(), eta * x_norm);
-    let x_target = x_mat.scaled(real::<T>(T::Real::one() / x_norm));
-    let hx_target = hx
-        .reshape_logical(matrix)
-        .scaled(real::<T>(h_amplitude / cv_norm));
+    let x_target = x_mat.scaled(T::Real::one() / x_norm);
+    let hx_target = hx.reshape_logical(matrix).scaled(h_amplitude / cv_norm);
     let targets = |axis| {
         DenseTensor::from_data(DenseTensorData::concatenate(
             &[x_target.data(), hx_target.data()],
@@ -138,11 +130,8 @@ pub(super) fn split_block<T: Scalar>(
         }
     };
     let kept = ein(&left, &right, "mk,kn->mn");
-    let lost = linear_combine(
-        &[&x_mat.reordered(kept.order()), &kept],
-        &[T::one(), real(-T::Real::one())],
-    )
-    .expect("both are the block matrix");
+    let mut lost = x_mat.reordered(kept.order());
+    sub_real_axpy(&mut lost, T::Real::one(), &kept);
     Ok(Split {
         site_i: left.split_leg(0, row_legs),
         site_ip1: right.split_leg(1, col_legs),

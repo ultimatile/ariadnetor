@@ -27,7 +27,7 @@ pub enum CorrectionVectorError {
     },
     /// `z`, `eta` or a field of
     /// [`CorrectionVectorParams`](super::CorrectionVectorParams) failed
-    /// validation. `detail` names the constraint that fired.
+    /// validation.
     #[error("invalid correction-vector parameters: {detail}")]
     InvalidParams {
         /// Names the validation constraint that failed.
@@ -38,7 +38,7 @@ pub enum CorrectionVectorError {
     #[error("contracting the environments failed")]
     Env(#[from] BraketEnvError),
     /// A site of the MPO or of `b` does not fit the starting state, or an MPO
-    /// site its neighbors. `field` names the constraint that failed.
+    /// site its neighbors.
     #[error("shape mismatch at site {site}, {field}: expected {expected}, got {actual}")]
     ShapeMismatch {
         /// Site of `b`, or left site of the two-site block.
@@ -52,12 +52,9 @@ pub enum CorrectionVectorError {
     },
     /// The projection of `b` onto a two-site block is exactly zero, so the
     /// local solution is zero and the sweep cannot go on. Either `b` is
-    /// zero, or the starting state is orthogonal to it on the sites outside
+    /// zero, or the current state is orthogonal to it on the sites outside
     /// the block.
-    #[error(
-        "the projection of b is zero at sweep {sweep}, {direction:?}, site {site}; \
-         start from another state, such as b itself"
-    )]
+    #[error("the projection of b is zero at sweep {sweep}, {direction:?}, site {site}")]
     ZeroProjection {
         /// Index of the sweep.
         sweep: usize,
@@ -108,9 +105,9 @@ impl From<TwoSiteHeffError> for CorrectionVectorError {
                 expected,
                 actual,
             },
-            // The sweep checks the lengths and advances the environments
-            // ahead of every block, and a Dense operator reports neither a
-            // sector nor a layout-order mismatch.
+            // The sweep checks the lengths, visits only blocks of the chain
+            // and advances the environments ahead of each, and a Dense
+            // operator reports neither a sector nor a layout-order mismatch.
             other => unreachable!("the correction-vector sweep cannot cause {other:?}"),
         }
     }

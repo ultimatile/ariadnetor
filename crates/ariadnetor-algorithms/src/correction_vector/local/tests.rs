@@ -1,12 +1,15 @@
 use ariadnetor_core::MemoryOrder;
-use ariadnetor_linalg::eigh_with_backend;
+use ariadnetor_linalg::{DenseHostOps, eigh_with_backend};
 use ariadnetor_mps::{Mpo, TruncErrTarget};
+use ariadnetor_tensor::linear_combine;
 use num_complex::Complex;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use super::*;
-use crate::test_fixtures::dense_fixtures::{NO_TRUNC, matmul, random_c64, random_mps_c64};
+use crate::test_fixtures::dense_fixtures::{
+    NO_TRUNC, distance, matmul, random_c64, random_mps_c64,
+};
 use crate::test_fixtures::{envs_at, other_order};
 
 type C64 = Complex<f64>;
@@ -23,37 +26,19 @@ fn random_block(shape: [usize; 4], seed: u64) -> DenseTensor<C64> {
     block
 }
 
-fn cap(chi_max: usize) -> TruncSvdParams {
-    TruncSvdParams {
-        chi_max: Some(chi_max),
-        target_trunc_err: None,
-    }
-}
-
 fn as_matrix(block: &DenseTensor<C64>) -> DenseTensor<C64> {
     let s = block.shape();
     block.reshape_logical(vec![s[0] * s[1], s[2] * s[3]])
 }
 
 fn adjoint(a: &DenseTensor<C64>) -> DenseTensor<C64> {
-    let (m, n) = (a.shape()[0], a.shape()[1]);
-    let mut out = DenseTensor::zeros(vec![n, m]);
-    for i in 0..m {
-        for j in 0..n {
-            out.set([j, i], a.get([i, j]).conj());
-        }
-    }
-    out
+    a.conj().permute(&[1, 0]).expect("a matrix")
 }
 
 /// `‖a − b‖` of two matrices, whatever their memory orders.
 fn matrix_distance(a: &DenseTensor<C64>, b: &DenseTensor<C64>) -> f64 {
-    linear_combine(
-        &[a, &b.reordered(a.order())],
-        &[Complex::new(1.0, 0.0), Complex::new(-1.0, 0.0)],
-    )
-    .expect("same shape")
-    .norm()
+    assert_eq!(a.shape(), b.shape());
+    distance(&a.fuse_legs(0..2), &b.fuse_legs(0..2))
 }
 
 /// The isometric factor of a split, as a matrix with orthonormal columns
@@ -101,7 +86,18 @@ fn the_kept_basis_is_that_of_the_density_matrix() {
         }
         let expected = matmul(&dominant, &adjoint(&dominant));
 
-        let split = split_block(&x, &hx, eta, amplitude, direction, &cap(kept)).expect("split");
+        let split = split_block(
+            &x,
+            &hx,
+            eta,
+            amplitude,
+            direction,
+            &TruncSvdParams {
+                chi_max: Some(kept),
+                ..NO_TRUNC
+            },
+        )
+        .expect("split");
         let q = isometry(&split, direction);
         assert_eq!(q.shape(), [dim, kept], "{direction:?}");
         let projector = matmul(&q, &adjoint(&q));
@@ -147,8 +143,8 @@ fn an_absolute_target_bounds_the_relative_error_of_x() {
     let hx = random_block([3, 3, 3, 3], 6);
     let target = 0.4;
     let trunc = TruncSvdParams {
-        chi_max: None,
         target_trunc_err: Some(TruncErrTarget::Absolute(target)),
+        ..NO_TRUNC
     };
     for direction in DIRECTIONS {
         let split = split_block(&x, &hx, 0.3, 1.0, direction, &trunc).expect("split");
@@ -168,8 +164,30 @@ fn a_negligible_hx_leaves_the_basis_of_x() {
     let noise = random_block([2, 3, 2, 3], 8).scaled(Complex::new(1e-15, 0.0));
     let nothing = DenseTensor::zeros(x.shape().to_vec());
     for direction in DIRECTIONS {
-        let with_noise = split_block(&x, &noise, 0.2, 1.0, direction, &cap(3)).expect("split");
-        let without = split_block(&x, &nothing, 0.2, 1.0, direction, &cap(3)).expect("split");
+        let with_noise = split_block(
+            &x,
+            &noise,
+            0.2,
+            1.0,
+            direction,
+            &TruncSvdParams {
+                chi_max: Some(3),
+                ..NO_TRUNC
+            },
+        )
+        .expect("split");
+        let without = split_block(
+            &x,
+            &nothing,
+            0.2,
+            1.0,
+            direction,
+            &TruncSvdParams {
+                chi_max: Some(3),
+                ..NO_TRUNC
+            },
+        )
+        .expect("split");
         assert!(matrix_distance(&product(&with_noise), &product(&without)) < 1e-12);
         assert!((with_noise.trunc_err - without.trunc_err).abs() < 1e-12);
     }
