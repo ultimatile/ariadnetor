@@ -542,12 +542,24 @@ fn only_the_square_of_eta_enters() {
 // Errors
 // ---------------------------------------------------------------------------
 
+/// The error of a run that must fail.
+fn sweep_error<T: Scalar>(
+    mpo: &DenseMpo<T>,
+    b: &DenseMps<T>,
+    z: f64,
+    eta: f64,
+    x0: &DenseMps<T>,
+    params: &CorrectionVectorParams,
+) -> CorrectionVectorError {
+    correction_vector_2site(mpo, b, z, eta, x0, params)
+        .map(drop)
+        .expect_err("the run must fail")
+}
+
 /// The error of a run on a 4-site chain with `b` as the starting state.
 fn error_with(z: f64, eta: f64, params: &CorrectionVectorParams) -> CorrectionVectorError {
     let b = random_mps_unknown_f64(4, 2, 2, 70);
-    correction_vector_2site(&heisenberg_mpo_f64(4, 0.25), &b, z, eta, &b, params)
-        .map(drop)
-        .expect_err("invalid input")
+    sweep_error(&heisenberg_mpo_f64(4, 0.25), &b, z, eta, &b, params)
 }
 
 fn invalid_detail(err: CorrectionVectorError) -> &'static str {
@@ -652,11 +664,7 @@ fn rejects_parameters_outside_the_range_of_f32() {
     let b = Mps::from_sites(vec![site.clone(), site]);
     let mpo = Mpo::identity(&[2, 2]);
     let detail = |z, eta, params: &CorrectionVectorParams| {
-        invalid_detail(
-            correction_vector_2site(&mpo, &b, z, eta, &b, params)
-                .map(drop)
-                .expect_err("out of range"),
-        )
+        invalid_detail(sweep_error(&mpo, &b, z, eta, &b, params))
     };
     let valid = params(None);
     assert_eq!(
@@ -688,7 +696,7 @@ fn rejects_parameters_outside_the_range_of_f32() {
         "cg.tol must be non-negative and finite in the real scalar type"
     );
     let weight = CorrectionVectorParams {
-        h_target_weight: 1e300,
+        h_target_weight: 1e60,
         ..valid
     };
     assert_eq!(
@@ -700,9 +708,7 @@ fn rejects_parameters_outside_the_range_of_f32() {
 #[test]
 fn rejects_chains_that_do_not_fit() {
     let run = |mpo: &DenseMpo<f64>, b: &DenseMps<f64>, x0: &DenseMps<f64>| {
-        correction_vector_2site(mpo, b, 0.0, ETA, x0, &params(Some(4)))
-            .map(drop)
-            .expect_err("misfit")
+        sweep_error(mpo, b, 0.0, ETA, x0, &params(Some(4)))
     };
     let chain = |n| random_mps_unknown_f64(n, 2, 2, 71);
     let mpo = heisenberg_mpo_f64(4, 0.25);
@@ -794,16 +800,14 @@ fn reports_a_zero_projection() {
     let mut down = DenseTensor::zeros(vec![1, 2, 1]);
     down.set([0, 1, 0], 1.0);
     *b.site_mut(3) = down;
-    let err = correction_vector_2site(
+    let err = sweep_error(
         &heisenberg_mpo_f64(4, 0.25),
         &b,
         0.0,
         ETA,
         &up,
         &params(Some(4)),
-    )
-    .map(drop)
-    .expect_err("orthogonal outside the block");
+    );
     assert!(
         matches!(
             err,
@@ -826,16 +830,14 @@ fn reports_a_failed_local_solve() {
     let x0 = random_mps_unknown_f64(4, 2, 2, 72);
     let mut b = x0.clone();
     b.site_mut(0).fill(f64::NAN);
-    let err = correction_vector_2site(
+    let err = sweep_error(
         &heisenberg_mpo_f64(4, 0.25),
         &b,
         0.0,
         ETA,
         &x0,
         &params(Some(4)),
-    )
-    .map(drop)
-    .expect_err("a NaN right-hand side");
+    );
     assert!(
         matches!(
             err,
@@ -864,9 +866,7 @@ fn reports_a_failed_truncated_svd() {
         },
         ..params(Some(4))
     };
-    let err = correction_vector_2site(&heisenberg_mpo_f64(4, 0.25), &b, 0.0, ETA, &x0, &params)
-        .map(drop)
-        .expect_err("a zero solution");
+    let err = sweep_error(&heisenberg_mpo_f64(4, 0.25), &b, 0.0, ETA, &x0, &params);
     assert!(
         matches!(
             err,

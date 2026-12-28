@@ -104,7 +104,7 @@ pub(super) fn split_block<T: Scalar>(
 ) -> Result<Split<T>, LinalgError> {
     let backend = Host::shared();
     let ein = |a: &DenseTensor<T>, b: &DenseTensor<T>, spec: &str| {
-        contract(backend.as_ref(), a, b, spec).expect("the factors share the kept bond")
+        contract(backend.as_ref(), a, b, spec).expect("the contracted legs belong to one block")
     };
     let (row_legs, col_legs) = x.shape().split_at(2);
     let matrix = vec![row_legs.iter().product(), col_legs.iter().product()];

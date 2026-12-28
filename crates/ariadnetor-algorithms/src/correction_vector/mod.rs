@@ -46,27 +46,25 @@ use local::{LocalOperator, block_vector, project, split_block};
 pub const DEFAULT_H_TARGET_WEIGHT: f64 = 1.0;
 
 /// Caller-supplied parameters for [`correction_vector_2site`].
-///
-/// Every `f64` must be finite, also after conversion to the real scalar type
-/// of the chain.
 #[derive(Debug, Clone)]
 pub struct CorrectionVectorParams {
     /// Maximum number of sweeps, each a left-to-right and a right-to-left
     /// pass. Must be at least 1.
     pub max_sweeps: usize,
     /// Tolerance on the change of `⟨b|X⟩` from one sweep to the next,
-    /// relative to `⟨b|X⟩`. Must be non-negative.
+    /// relative to `⟨b|X⟩`. Must be finite and non-negative.
     pub overlap_tol: f64,
     /// Weight of `(H_eff − z) X`, divided by the norm of the correction
     /// vector, in the density matrix that selects the bond bases; `X`,
-    /// normalized, has weight 1. Must be non-negative. With a
+    /// normalized, has weight 1. Must be finite and non-negative. With a
     /// weight of zero the sweep generally converges to a wrong solution (see
     /// the [module docs](self)).
     pub h_target_weight: f64,
     /// Parameters of the local solves: `max_iter` must be at least 1, and
-    /// `tol` non-negative. The number of iterations a solve needs grows as `η`
-    /// shrinks. The run converges only if every solve meets `tol`, so `tol`
-    /// must be within reach of the scalar type; see [`conjugate_gradient`].
+    /// `tol` finite and non-negative. The number of iterations a solve needs
+    /// grows as `η` shrinks. A sweep counts as converged only if all its
+    /// solves meet `tol`, so it must be within reach of the scalar type; see
+    /// [`conjugate_gradient`].
     pub cg: CgParams,
     /// Truncation of every new bond. Without a `chi_max` the bonds grow up to
     /// the full dimension of the chain. An
@@ -130,8 +128,10 @@ type CorrectionVectorOutput<T> = (
 /// - [`CorrectionVectorError::LengthMismatch`] if `mpo`, `b` and `x0` differ
 ///   in length.
 /// - [`CorrectionVectorError::InvalidParams`] if `z` is not finite or `eta²`
-///   is not a normal number in the real scalar type, or if a field of
-///   `params` violates its documented constraint.
+///   is not a normal number in the real scalar type, if a field of `params`
+///   violates its documented constraint, or if one of the tolerances
+///   `overlap_tol` and `cg.tol` or the target weight is not finite in the real
+///   scalar type.
 /// - [`CorrectionVectorError::Env`] or
 ///   [`CorrectionVectorError::ShapeMismatch`] if the site shapes of `mpo`,
 ///   `b` and `x0` do not fit each other.
@@ -263,9 +263,11 @@ impl<T: Scalar> Constants<T> {
             overlap_tol: non_negative(params.overlap_tol).ok_or(invalid(
                 "overlap_tol must be non-negative and finite in the real scalar type",
             ))?,
-            h_amplitude: try_real_from_f64::<T>(params.h_target_weight.sqrt()).ok_or(invalid(
-                "h_target_weight must be non-negative and finite in the real scalar type",
-            ))?,
+            h_amplitude: non_negative(params.h_target_weight)
+                .map(Float::sqrt)
+                .ok_or(invalid(
+                    "h_target_weight must be non-negative and finite in the real scalar type",
+                ))?,
         })
     }
 }
