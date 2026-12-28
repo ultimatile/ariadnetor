@@ -1,8 +1,8 @@
 //! Correction vectors of dynamical DMRG on a Dense MPS.
 //!
 //! For a state `|b⟩`, typically a local operator applied to the ground state,
-//! and a frequency `ω`, [`correction_vector_2site`] finds the MPS `|X⟩` that
-//! solves
+//! a frequency `ω` and a broadening `η > 0`, [`correction_vector_2site`] finds
+//! the MPS `|X⟩` that solves
 //!
 //! ```text
 //! ((H − z)² + η²) |X⟩ = |b⟩,   z = E₀ + ω.
@@ -27,7 +27,7 @@
 
 use ariadnetor_core::{Scalar, try_real_from_f64};
 use ariadnetor_linalg::TruncSvdParams;
-use ariadnetor_mps::{BraketEnvError, BraketEnvs, CanonicalForm, Mpo, Mps, TensorChain, inner};
+use ariadnetor_mps::{BraketEnvs, CanonicalForm, Mpo, Mps, TensorChain, inner};
 use ariadnetor_tensor::{DenseLayout, DenseStorage, Host};
 use num_traits::{Float, Zero};
 
@@ -95,7 +95,7 @@ pub struct CorrectionVectorSweepRecord<R> {
 #[derive(Debug, Clone)]
 pub struct CorrectionVectorResult<R> {
     /// Real part of `⟨b|X⟩` after the last sweep. The exact value is real and
-    /// positive, and `η/π` times it is the broadened spectral function.
+    /// positive, and `|η|/π` times it is the broadened spectral function.
     pub overlap: R,
     /// Whether, in the last sweep, `⟨b|X⟩` changed by at most
     /// [`CorrectionVectorParams::overlap_tol`] and every local solve
@@ -133,9 +133,9 @@ type CorrectionVectorOutput<T> = (
 ///   violates its documented constraint, or if one of the tolerances
 ///   `overlap_tol` and `cg.tol` or the target weight is not finite in the real
 ///   scalar type.
-/// - [`CorrectionVectorError::Env`] or
-///   [`CorrectionVectorError::ShapeMismatch`] if the site shapes of `mpo`,
-///   `b` and `x0` do not fit each other.
+/// - [`CorrectionVectorError::Env`], [`CorrectionVectorError::ShapeMismatch`]
+///   or [`CorrectionVectorError::Projection`] if the site shapes of `mpo`, `b`
+///   and `x0` do not fit each other.
 /// - [`CorrectionVectorError::ZeroProjection`] if `b` projects to zero on a
 ///   two-site block.
 /// - [`CorrectionVectorError::LocalSolve`] if a local solve fails. One that
@@ -341,7 +341,7 @@ impl<T: Scalar> Sweeper<'_, T> {
             z,
             eta,
         };
-        let rhs = project(&self.b_envs, self.b, site).map_err(BraketEnvError::from)?;
+        let rhs = project(&self.b_envs, self.b, site).map_err(CorrectionVectorError::Projection)?;
         if rhs.norm() == T::Real::zero() {
             return Err(CorrectionVectorError::ZeroProjection {
                 sweep,

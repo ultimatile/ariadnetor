@@ -50,6 +50,10 @@ pub enum CorrectionVectorError {
         /// Rank or extent found.
         actual: usize,
     },
+    /// Projecting `b` onto a two-site block failed, for example because its
+    /// outer bonds are not 1.
+    #[error("projecting b onto a two-site block failed")]
+    Projection(#[source] LinalgError),
     /// The projection of `b` onto a two-site block is exactly zero, so the
     /// local solution is zero and the sweep cannot go on. Either `b` is
     /// zero, or the current state is orthogonal to it on the sites outside

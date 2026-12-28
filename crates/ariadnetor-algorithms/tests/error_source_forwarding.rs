@@ -198,3 +198,15 @@ fn correction_vector_error_trunc_svd_forwards_to_source() {
         &child_display,
     );
 }
+
+#[test]
+fn correction_vector_error_projection_forwards_to_source() {
+    let child = marker_linalg_error();
+    let child_display = child.to_string();
+    let err = CorrectionVectorError::Projection(child);
+    assert_forwards(
+        &err,
+        "projecting b onto a two-site block failed",
+        &child_display,
+    );
+}
