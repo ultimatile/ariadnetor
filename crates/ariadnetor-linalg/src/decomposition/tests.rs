@@ -10,7 +10,9 @@ use ariadnetor_tensor::{DenseTensor, DenseTensorData, Host, Tensor};
 
 use super::{svd_dense, trunc_svd_dense, truncate_cols, truncate_rows};
 use crate::permute_with_backend;
-use crate::test_util::{RowMajorBackend, assert_close, assert_orthonormal, chi_only, frob_dist};
+use crate::test_util::{
+    RowMajorBackend, assert_close, assert_orthonormal, chi_only, frob_dist, svd_product,
+};
 
 /// Flat buffer, in `order`, of the `rows × cols` matrix with entries `f(i, j)`.
 fn layout<T: Scalar>(
@@ -37,27 +39,6 @@ fn complex_3x4_entry(i: usize, j: usize) -> Complex<f64> {
     assert!(i < 3 && j < 4, "({i}, {j}) lies outside the 3 × 4 fixture");
     let flat = 4 * i + j;
     Complex::new(hilbert(i, j), 0.1 * flat as f64 - 0.3 * (flat % 3) as f64)
-}
-
-/// `U diag(S) Vᴴ` of a full or truncated SVD, read through the order-aware
-/// accessor.
-fn svd_product<T: Scalar>(
-    u: &DenseTensorData<T>,
-    s: &DenseTensorData<T::Real>,
-    vt: &DenseTensorData<T>,
-) -> DenseTensor<T> {
-    let (m, n) = (u.shape()[0], vt.shape()[1]);
-    let mut product = DenseTensor::<T>::zeros(vec![m, n]);
-    for i in 0..m {
-        for j in 0..n {
-            let mut acc = T::zero();
-            for (l, &sigma) in s.data().iter().enumerate() {
-                acc = acc + u.get(&[i, l]).scale_real(sigma) * vt.get(&[l, j]);
-            }
-            product.set([i, j], acc);
-        }
-    }
-    product
 }
 
 /// Decompose the row-major tensor of shape `shape`, split after its first
