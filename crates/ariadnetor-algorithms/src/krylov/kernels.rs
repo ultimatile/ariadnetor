@@ -1,5 +1,3 @@
-//! Internal helpers of the `krylov` module.
-//!
 //! The three `sub_*_axpy` helpers all subtract a linear combination from
 //! their accumulator `w` in place. Two shared properties make this sound:
 //! each output element depends only on its own index, so reading `w_i`
