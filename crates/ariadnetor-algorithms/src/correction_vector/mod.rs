@@ -66,8 +66,9 @@ pub struct CorrectionVectorParams {
     /// solves meet `tol`, so it must be within reach of the scalar type; see
     /// [`conjugate_gradient`].
     pub cg: CgParams,
-    /// Truncation of every new bond. Without a `chi_max` the bonds grow up to
-    /// the full dimension of the chain. An
+    /// Truncation of every new bond, which must pass
+    /// [`TruncSvdParams::validate`]. Without a bound, a bond keeps every
+    /// direction of both targets and can exceed the dimension `X` needs. An
     /// [`Absolute`](ariadnetor_linalg::TruncErrTarget::Absolute)
     /// `target_trunc_err` bounds the relative truncation error of `X` in each
     /// step, unless `chi_max` discards more.

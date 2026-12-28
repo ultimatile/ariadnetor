@@ -1,7 +1,5 @@
-//! Internal helpers for the Krylov solvers: the checked operator
-//! application that all of them share, the inner product, real `axpy` and
-//! error-payload conversion with more than one user, and the remaining
-//! arithmetic / RNG / tridiagonal helpers of the native Lanczos iteration.
+//! Internal vector helpers, and the RNG and tridiagonal helpers of the native
+//! Lanczos iteration.
 //!
 //! The three `sub_*_axpy` helpers all subtract a linear combination from
 //! their accumulator `w` in place. Two shared properties make this sound:
