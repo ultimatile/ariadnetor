@@ -27,8 +27,8 @@ name = "dense_tensor_scalar_ops"
 
 [dependencies]
 aligned-vec = { workspace = true }
-ariadnetor-core = { path = "../ariadnetor-core", version = "0.0.8" }
-ariadnetor-native = { path = "../ariadnetor-native", version = "0.0.8" }
+ariadnetor-core = { path = "../ariadnetor-core", version = "0.0.9" }
+ariadnetor-native = { path = "../ariadnetor-native", version = "0.0.9" }
 num-traits = { workspace = true }
 rand = { workspace = true }
 serde = { workspace = true }

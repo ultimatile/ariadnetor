@@ -55,7 +55,7 @@ checksum = "28ac12ddbd5e72509982e9f80db596a54bbf212bf464cfffd33a91c19f210c49"
 
 [[package]]
 name = "ariadnetor"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "ariadnetor-core",
  "ariadnetor-linalg",
@@ -65,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "ariadnetor-algorithms"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "approx",
  "ariadnetor-algorithms",
@@ -84,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "ariadnetor-core"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "approx",
  "dashmap",
@@ -96,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "ariadnetor-linalg"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "ariadnetor-core",
  "ariadnetor-native",
@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "ariadnetor-mps"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "approx",
  "ariadnetor-core",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "ariadnetor-native"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "ariadnetor-core",
  "faer",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "ariadnetor-tensor"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "aligned-vec",
  "approx",

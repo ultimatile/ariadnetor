@@ -31,11 +31,11 @@ harness = false
 name = "mpo_mps_apply"
 
 [dependencies]
-ariadnetor-core = { path = "../ariadnetor-core", version = "0.0.8" }
-ariadnetor-linalg = { path = "../ariadnetor-linalg", version = "0.0.8" }
-ariadnetor-mps = { path = "../ariadnetor-mps", version = "0.0.8" }
-ariadnetor-native = { path = "../ariadnetor-native", version = "0.0.8" }
-ariadnetor-tensor = { path = "../ariadnetor-tensor", version = "0.0.8" }
+ariadnetor-core = { path = "../ariadnetor-core", version = "0.0.9" }
+ariadnetor-linalg = { path = "../ariadnetor-linalg", version = "0.0.9" }
+ariadnetor-mps = { path = "../ariadnetor-mps", version = "0.0.9" }
+ariadnetor-native = { path = "../ariadnetor-native", version = "0.0.9" }
+ariadnetor-tensor = { path = "../ariadnetor-tensor", version = "0.0.9" }
 arpack = { version = "0.0.3", optional = true }
 num-complex = { workspace = true, optional = true }
 num-traits = { workspace = true }
@@ -53,7 +53,7 @@ ariadnetor-algorithms = { path = ".", features = ["test-fixtures"] }
 # ariadnetor-tensor's `test-fixtures` feature.
 ariadnetor-tensor = {
   path = "../ariadnetor-tensor",
-  version = "0.0.8",
+  version = "0.0.9",
   features = ["test-fixtures"]
 }
 criterion = { workspace = true }
