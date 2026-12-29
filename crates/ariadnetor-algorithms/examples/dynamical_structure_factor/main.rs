@@ -1,7 +1,19 @@
 //! Dynamical structure factor `S^zz(q, ω)` of the spin-1/2 Heisenberg open
-//! chain `H = J Σ_i S_i · S_{i+1}` by real-time evolution.
+//! chain `H = J Σ_i S_i · S_{i+1}`, by real-time evolution and by the
+//! correction-vector method.
 //!
-//! For the center site `c = n / 2` the example measures
+//! For the center site `c = n / 2`, both routes approximate the Lehmann sum
+//! broadened by a Lorentzian of half width `η`:
+//!
+//! ```text
+//! S(q, ω) = Σ_n A_n(q) (η/π) / ((ω - ω_n)² + η²),
+//! A_n(q) = Σ_x cos(q (x - c)) ⟨0|S^z_x|n⟩⟨n|S^z_c|0⟩,   ω_n = E_n - E₀.
+//! ```
+//!
+//! They start from the same ground state `ψ₀` and energy `E₀`, computed by
+//! two-site DMRG, and from `S^z_c ψ₀`, computed by an exact MPO application.
+//!
+//! # Real-time evolution
 //!
 //! ```text
 //! C_xc(t) = ⟨ψ₀| S^z_x e^{-i(H - E₀)t} S^z_c |ψ₀⟩,
@@ -11,19 +23,22 @@
 //! ```
 //!
 //! The one-sided form holds because, for a real Hamiltonian, `C_xc = C_cx`,
-//! so the cosine weights give `C(q, -t) = conj C(q, t)`. With the
-//! exponential window the result is the Lehmann sum broadened by a
-//! Lorentzian of half width `η`:
+//! so the cosine weights give `C(q, -t) = conj C(q, t)`. The window
+//! `e^{-η|t|}` gives the Lorentzian of the Lehmann sum.
+//!
+//! The steps: real-time TEBD one step at a time, the overlaps
+//! `⟨ψ₀|S^z_x|φ(t)⟩` for every `x` at every step, and a trapezoid sum over
+//! the samples `t_k = k δt`, `k = 0, …, K`.
+//!
+//! # Correction vectors
 //!
 //! ```text
-//! S(q, ω) = Σ_n A_n(q) (η/π) / ((ω - ω_n)² + η²),
-//! A_n(q) = Σ_x cos(q (x - c)) ⟨0|S^z_x|n⟩⟨n|S^z_c|0⟩,   ω_n = E_n - E₀.
+//! ((H - E₀ - ω)² + η²) |X_ω⟩ = S^z_c |ψ₀⟩,
+//! S(q, ω) = (η/π) Σ_x cos(q (x - c)) ⟨ψ₀|S^z_x|X_ω⟩.
 //! ```
 //!
-//! The pipeline: the ground state `ψ₀` and `E₀` by two-site DMRG, `S^z_c ψ₀`
-//! by an exact MPO application, real-time TEBD one step at a time, the
-//! overlaps `⟨ψ₀|S^z_x|φ(t)⟩` for every `x` at every step, and a trapezoid
-//! sum over the samples `t_k = k δt`, `k = 0, …, K`.
+//! One solve per frequency gives every momentum. There is no time step and no
+//! time window, so the two routes check each other.
 //!
 //! Run it with
 //!
@@ -35,8 +50,11 @@ use std::error::Error;
 use std::f64::consts::PI;
 use std::process::ExitCode;
 
+use ariadnetor_algorithms::correction_vector::{
+    CorrectionVectorError, CorrectionVectorParams, DEFAULT_H_TARGET_WEIGHT, correction_vector_2site,
+};
 use ariadnetor_algorithms::dmrg::{DmrgError, DmrgSweepParams, LocalEigensolverParams, dmrg_2site};
-use ariadnetor_algorithms::krylov::LanczosParams;
+use ariadnetor_algorithms::krylov::{CgParams, LanczosParams};
 use ariadnetor_algorithms::tebd::{TebdError, TebdStepper, TimeStep};
 use ariadnetor_mps::{Mpo, Mps, SpinHalf, TensorChain, TruncSvdParams, apply, braket_each_site};
 use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, Host};
@@ -53,6 +71,15 @@ const DMRG_TRUNC_BOUND: f64 = 1e-8;
 /// Largest value the window `e^{-ηt}` may keep at the last sample.
 const WINDOW_TAIL_BOUND: f64 = 1e-4;
 
+/// Largest `rel_imbalance` accepted for a correction vector, which tests it
+/// against `H` itself.
+const CV_IMBALANCE_BOUND: f64 = 1e-6;
+
+/// Largest relative truncation error, in the last sweep, accepted for a
+/// correction vector. The imbalance can vanish although the truncation
+/// discards a large part of the vector.
+const CV_TRUNC_BOUND: f64 = 1e-4;
+
 /// Inputs of one run; [`Params::new`] lists the checks they go through.
 #[derive(Debug, Clone)]
 struct Inputs {
@@ -64,7 +91,7 @@ struct Inputs {
     dt: f64,
     /// Number of time steps `K`; the samples are `t_k = k δt`, `k = 0, …, K`.
     n_steps: usize,
-    /// Window decay rate `η`, the Lorentzian half width.
+    /// Lorentzian half width `η`, the decay rate of the time window.
     eta: f64,
     /// Bond-dimension cap of the DMRG ground state.
     dmrg_chi_max: usize,
@@ -76,6 +103,11 @@ struct Inputs {
     /// Largest accepted truncation error of the evolved state
     /// `e^{-iHt} S^z_c ψ₀`, summed over the TEBD steps.
     trunc_budget: f64,
+    /// Bond-dimension cap of the correction vectors.
+    cv_chi_max: usize,
+    /// Sweep cap of the solve at each frequency, which needs at least 2
+    /// sweeps to converge.
+    cv_max_sweeps: usize,
     /// Momenta `q`.
     qs: Vec<f64>,
     /// Frequencies `ω`.
@@ -103,11 +135,11 @@ mod params {
         ///   multiplet whose states give different correlations.
         /// - `δt` or `η` is not finite and positive.
         /// - The window at the last sample is above [`WINDOW_TAIL_BOUND`], so
-        ///   the cut-off tail biases `S`.
+        ///   the cut-off tail biases the `S` of the time evolution.
         /// - A frequency's magnitude is not below `π/δt`.
         /// - A momentum is not finite.
         /// - The truncation budget is negative or NaN.
-        /// - A bond-dimension cap or the sweep cap is zero.
+        /// - A bond-dimension cap or a sweep cap is zero.
         pub(super) fn new(inputs: Inputs) -> Self {
             assert!(
                 inputs.n_sites >= 2,
@@ -156,6 +188,10 @@ mod params {
             assert!(
                 inputs.tebd_chi_max != Some(0),
                 "the TEBD bond-dimension cap must be at least 1"
+            );
+            assert!(
+                inputs.cv_chi_max >= 1 && inputs.cv_max_sweeps >= 1,
+                "the correction-vector bond-dimension and sweep caps must be at least 1"
             );
             Self(inputs)
         }
@@ -220,6 +256,46 @@ enum RunError {
         /// Sample `k` whose step left the budget; `k = 1` is the first
         /// TEBD step.
         sample: usize,
+    },
+    /// `correction_vector_2site` failed.
+    #[error("the correction-vector solve at omega = {omega} failed")]
+    CorrectionVector {
+        /// Frequency of the solve.
+        omega: f64,
+        /// The error of the solve.
+        #[source]
+        source: CorrectionVectorError,
+    },
+    /// The correction-vector sweeps stopped before convergence.
+    #[error("the correction vector at omega = {omega} did not converge in {n_sweeps} sweeps")]
+    CorrectionVectorNotConverged {
+        /// Frequency of the solve.
+        omega: f64,
+        /// Sweeps run.
+        n_sweeps: usize,
+    },
+    /// The imbalance of a correction vector is above [`CV_IMBALANCE_BOUND`]
+    /// or NaN.
+    #[error(
+        "the correction vector at omega = {omega} does not solve its equation: relative imbalance {rel_imbalance:e} is not within {CV_IMBALANCE_BOUND:e}"
+    )]
+    CorrectionVectorImbalance {
+        /// Frequency of the solve.
+        omega: f64,
+        /// `rel_imbalance` of the solve.
+        rel_imbalance: f64,
+    },
+    /// The truncation error of a correction vector is above
+    /// [`CV_TRUNC_BOUND`] or NaN.
+    #[error(
+        "the correction vector at omega = {omega} fails the truncation check: relative truncation error {max_rel_trunc_err:e} is not within {CV_TRUNC_BOUND:e}"
+    )]
+    CorrectionVectorTruncated {
+        /// Frequency of the solve.
+        omega: f64,
+        /// The last sweep's largest relative truncation error, or NaN when
+        /// the solve returned no sweep record.
+        max_rel_trunc_err: f64,
     },
 }
 
@@ -364,6 +440,30 @@ fn ground_state(params: &Params) -> Result<(f64, DenseMps), RunError> {
     Ok((result.energy, psi))
 }
 
+/// `S^z_c ψ₀`, the state both routes start from.
+///
+/// # Panics
+///
+/// Panics if `psi0` does not have `n_sites` sites.
+fn center_excitation(params: &Params, psi0: &DenseMps) -> DenseMps {
+    let n = params.n_sites;
+    assert!(
+        psi0.len() == n,
+        "center_excitation: psi0 has {} sites, but n_sites is {n}",
+        psi0.len()
+    );
+    let sz_c = sz_mpo(n, params.center());
+    apply::<C64, _, _, _>(Host::shared().as_ref(), &sz_c, psi0, None)
+}
+
+/// `cos(q (x - c))` for every site `x`.
+fn momentum_weights(params: &Params, q: f64) -> Vec<f64> {
+    let c = params.center() as f64;
+    (0..params.n_sites)
+        .map(|x| (q * (x as f64 - c)).cos())
+        .collect()
+}
+
 /// `C_xc(t_k)` indexed by `[k][x]`, with the summed truncation error of the
 /// evolved state.
 #[derive(Debug, Clone)]
@@ -379,12 +479,6 @@ struct Correlations {
 /// Panics if `psi0` does not have
 /// `n_sites` sites.
 fn correlations(params: &Params, e0: f64, psi0: &DenseMps) -> Result<Correlations, RunError> {
-    let n = params.n_sites;
-    assert!(
-        psi0.len() == n,
-        "correlations: psi0 has {} sites, but n_sites is {n}",
-        psi0.len()
-    );
     let backend = Host::shared();
     let sz = SpinHalf.sz::<C64>();
     let measure = |phi: &DenseMps, factor: C64| -> Vec<C64> {
@@ -394,14 +488,13 @@ fn correlations(params: &Params, e0: f64, psi0: &DenseMps) -> Result<Correlation
             .collect()
     };
 
-    let sz_c = sz_mpo(n, params.center());
-    let mut phi = apply::<C64, _, _, _>(backend.as_ref(), &sz_c, psi0, None);
+    let mut phi = center_excitation(params, psi0);
     let mut values = vec![measure(&phi, c64(1.0))];
     let trunc = TruncSvdParams {
         chi_max: params.tebd_chi_max,
         target_trunc_err: None,
     };
-    let terms = vec![bond_term(params.j); n - 1];
+    let terms = vec![bond_term(params.j); params.n_sites - 1];
     let mut stepper = TebdStepper::new(&mut phi, &terms, TimeStep::Real(params.dt), trunc)
         .map_err(RunError::TebdSetup)?;
     for sample in 1..=params.n_steps {
@@ -439,7 +532,6 @@ fn structure_factor(params: &Params, values: &[Vec<C64>]) -> Vec<Vec<f64>> {
         values.len() == params.n_steps + 1 && values.iter().all(|row| row.len() == params.n_sites),
         "structure_factor needs C_xc(t_k) for k = 0..=K and every site"
     );
-    let c = params.center() as f64;
     let last = values.len() - 1;
     // Trapezoid weight times the window, per sample.
     let windowed: Vec<f64> = (0..=last)
@@ -452,9 +544,7 @@ fn structure_factor(params: &Params, values: &[Vec<C64>]) -> Vec<Vec<f64>> {
         .qs
         .iter()
         .map(|&q| {
-            let cosines: Vec<f64> = (0..params.n_sites)
-                .map(|x| (q * (x as f64 - c)).cos())
-                .collect();
+            let cosines = momentum_weights(params, q);
             let cq: Vec<C64> = values
                 .iter()
                 .map(|row| row.iter().zip(&cosines).map(|(v, &w)| v * w).sum())
@@ -476,6 +566,89 @@ fn structure_factor(params: &Params, values: &[Vec<C64>]) -> Vec<Vec<f64>> {
                 .collect()
         })
         .collect()
+}
+
+/// `S(q, ω)` indexed by `[q][ω]`, with the largest errors its correction
+/// vectors report over all frequencies.
+#[derive(Debug, Clone)]
+struct CorrectionVectorSpectrum {
+    values: Vec<Vec<f64>>,
+    max_rel_imbalance: f64,
+    max_rel_trunc_err: f64,
+}
+
+/// Compute `S(q, ω)` from one correction vector per frequency.
+///
+/// # Panics
+///
+/// Panics if `psi0` does not have `n_sites` sites.
+fn correction_vector_spectrum(
+    params: &Params,
+    e0: f64,
+    psi0: &DenseMps,
+) -> Result<CorrectionVectorSpectrum, RunError> {
+    let backend = Host::shared();
+    let sz = SpinHalf.sz::<C64>();
+    let mpo = heisenberg_mpo(params.n_sites, params.j);
+    let b = center_excitation(params, psi0);
+    let solver = CorrectionVectorParams {
+        max_sweeps: params.cv_max_sweeps,
+        overlap_tol: 1e-9,
+        h_target_weight: DEFAULT_H_TARGET_WEIGHT,
+        cg: CgParams {
+            max_iter: 1000,
+            tol: 1e-10,
+        },
+        trunc: TruncSvdParams {
+            chi_max: Some(params.cv_chi_max),
+            target_trunc_err: None,
+        },
+    };
+    let cosines: Vec<Vec<f64>> = params
+        .qs
+        .iter()
+        .map(|&q| momentum_weights(params, q))
+        .collect();
+    let mut spectrum = CorrectionVectorSpectrum {
+        values: vec![Vec::new(); params.qs.len()],
+        max_rel_imbalance: 0.0,
+        max_rel_trunc_err: 0.0,
+    };
+    for &omega in &params.omegas {
+        let (result, x) = correction_vector_2site(&mpo, &b, e0 + omega, params.eta, &b, &solver)
+            .map_err(|source| RunError::CorrectionVector { omega, source })?;
+        if !result.converged {
+            return Err(RunError::CorrectionVectorNotConverged {
+                omega,
+                n_sweeps: result.sweeps.len(),
+            });
+        }
+        let rel_imbalance = result.rel_imbalance;
+        if not_within(rel_imbalance, CV_IMBALANCE_BOUND) {
+            return Err(RunError::CorrectionVectorImbalance {
+                omega,
+                rel_imbalance,
+            });
+        }
+        let max_rel_trunc_err = result
+            .sweeps
+            .last()
+            .map_or(f64::NAN, |s| s.max_rel_trunc_err);
+        if not_within(max_rel_trunc_err, CV_TRUNC_BOUND) {
+            return Err(RunError::CorrectionVectorTruncated {
+                omega,
+                max_rel_trunc_err,
+            });
+        }
+        spectrum.max_rel_imbalance = spectrum.max_rel_imbalance.max(rel_imbalance);
+        spectrum.max_rel_trunc_err = spectrum.max_rel_trunc_err.max(max_rel_trunc_err);
+        let elements = braket_each_site(backend.as_ref(), psi0, &sz, &x);
+        for (row, cosines) in spectrum.values.iter_mut().zip(&cosines) {
+            let sum: C64 = elements.iter().zip(cosines).map(|(v, &w)| v * w).sum();
+            row.push(params.eta / PI * sum.re);
+        }
+    }
+    Ok(spectrum)
 }
 
 fn main() -> ExitCode {
@@ -512,6 +685,9 @@ fn default_inputs() -> Inputs {
         dmrg_max_sweeps: 30,
         tebd_chi_max: Some(64),
         trunc_budget: 1e-3,
+        // The largest bond dimension of 12 spins, so nothing is truncated.
+        cv_chi_max: 64,
+        cv_max_sweeps: 20,
         qs: (0..=n_sites / 2)
             .map(|k| 2.0 * PI * k as f64 / n_sites as f64)
             .collect(),
@@ -519,34 +695,46 @@ fn default_inputs() -> Inputs {
     }
 }
 
-/// Run the default parameters and print `S(q, ω)` as a table.
+/// Run the default parameters and print the `S(q, ω)` of both routes.
 fn run() -> Result<(), RunError> {
     let params = Params::new(default_inputs());
     let (e0, psi0) = ground_state(&params)?;
     let corr = correlations(&params, e0, &psi0)?;
-    let s = structure_factor(&params, &corr.values);
+    let tebd = structure_factor(&params, &corr.values);
+    let cv = correction_vector_spectrum(&params, e0, &psi0)?;
 
     println!("# n = {}, J = {}, E0 = {e0:.12}", params.n_sites, params.j);
     println!(
         "# dt = {}, K = {}, eta = {}, summed TEBD truncation error = {:e}",
         params.dt, params.n_steps, params.eta, corr.trunc_err_sum
     );
-    print!("{}", format_table(&params.qs, &params.omegas, &s));
+    println!(
+        "# correction vectors (CV): largest relative imbalance = {:.1e}, largest relative truncation error = {:.1e}",
+        cv.max_rel_imbalance, cv.max_rel_trunc_err
+    );
+    print!(
+        "{}",
+        format_table(&params.qs, &params.omegas, &tebd, &cv.values)
+    );
     Ok(())
 }
 
-/// `S(q, ω)`, indexed by `[q][ω]`, as a table with one row per `ω` and one
-/// column per `q`.
-fn format_table(qs: &[f64], omegas: &[f64], s: &[Vec<f64>]) -> String {
-    let mut table = String::from("# omega");
+/// The `S(q, ω)` of both routes, each indexed by `[q][ω]`, as a table with one
+/// row per `ω` and, for each `q`, a column per route.
+fn format_table(qs: &[f64], omegas: &[f64], tebd: &[Vec<f64>], cv: &[Vec<f64>]) -> String {
+    let mut table = String::from("#      ");
     for q in qs {
-        table.push_str(&format!(" q={q:.4}"));
+        table.push_str(&format!(" {:>17}", format!("q={q:.4}")));
+    }
+    table.push_str("\n# omega");
+    for _ in qs {
+        table.push_str(&format!(" {:>8} {:>8}", "TEBD", "CV"));
     }
     table.push('\n');
     for (i, w) in omegas.iter().enumerate() {
         table.push_str(&format!("{w:7.3}"));
-        for row in s {
-            table.push_str(&format!(" {:8.5}", row[i]));
+        for (tebd, cv) in tebd.iter().zip(cv) {
+            table.push_str(&format!(" {:8.5} {:8.5}", tebd[i], cv[i]));
         }
         table.push('\n');
     }

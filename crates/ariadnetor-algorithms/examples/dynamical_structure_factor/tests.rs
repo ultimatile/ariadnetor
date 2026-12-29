@@ -1,5 +1,6 @@
 use std::sync::OnceLock;
 
+use ariadnetor_algorithms::correction_vector::CorrectionVectorError;
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
     bond_term_hamiltonian, smallest_eigenvalue,
 };
@@ -12,9 +13,9 @@ use super::*;
 const E0_8_SITES: f64 = -3.374932598687898;
 
 /// The 8-site chain with `η = 1` over `T = 10`, short enough for the test
-/// suite. The bounds of the comparisons of `C` and `S` with exact
-/// diagonalization are each about three times the deviation this fixture
-/// shows.
+/// suite. The bounds of the comparisons of the time evolution's `C` and `S`
+/// with exact diagonalization are each about three times the deviation this
+/// fixture shows.
 fn fixture() -> Inputs {
     let n_sites = 8;
     Inputs {
@@ -27,6 +28,9 @@ fn fixture() -> Inputs {
         dmrg_max_sweeps: 30,
         tebd_chi_max: None,
         trunc_budget: 1e-8,
+        // The largest bond dimension of 8 spins, so nothing is truncated.
+        cv_chi_max: 16,
+        cv_max_sweeps: 20,
         qs: (0..=4)
             .map(|k| 2.0 * PI * f64::from(k) / n_sites as f64)
             .collect(),
@@ -149,6 +153,12 @@ fn ground_state_error(params: &Params) -> RunError {
     }
 }
 
+/// The error `correction_vector_spectrum` returns for `params` from the
+/// ground state `(e0, psi0)`.
+fn correction_vector_error(params: &Params, (e0, psi0): &(f64, DenseMps)) -> RunError {
+    correction_vector_spectrum(params, *e0, psi0).expect_err("the run must fail")
+}
+
 /// The larger of `a` and `b`, or NaN if either is NaN. `f64::max` returns the
 /// other operand for a NaN, which would let a NaN deviation pass a bound.
 fn nan_max(a: f64, b: f64) -> f64 {
@@ -266,6 +276,108 @@ fn structure_factor_matches_lehmann() {
     let s = structure_factor(&params, &pipeline().1.values);
     let deviation = max_deviation(&s, &exact().lehmann(&params));
     assert!(deviation <= 2.5e-4, "max |S - S_Lehmann| = {deviation:e}");
+}
+
+/// The spectrum of `H - E₀` ends at `7/4 - E₀ = 5.12`, so the frequencies lie
+/// below it, twice inside it, and above it.
+#[test]
+fn correction_vectors_match_lehmann() {
+    let params = Params::new(Inputs {
+        omegas: vec![-1.0, 0.5, 1.7, 6.0],
+        ..fixture()
+    });
+    let (e0, psi0) = ground();
+    let spectrum = correction_vector_spectrum(&params, *e0, psi0).expect("spectrum");
+    let deviation = max_deviation(&spectrum.values, &exact().lehmann(&params));
+    assert!(deviation <= 1e-9, "max |S - S_Lehmann| = {deviation:e}");
+}
+
+/// The solves do not depend on each other, so the largest errors do not depend
+/// on the order of the frequencies.
+#[test]
+fn reports_the_largest_errors_of_the_correction_vectors() {
+    let (e0, psi0) = ground();
+    let largest_errors = |omegas| {
+        let params = Params::new(Inputs {
+            omegas,
+            ..fixture()
+        });
+        let spectrum = correction_vector_spectrum(&params, *e0, psi0).expect("spectrum");
+        (spectrum.max_rel_imbalance, spectrum.max_rel_trunc_err)
+    };
+    let (imbalance, trunc_err) = largest_errors(vec![-1.0, 6.0]);
+    assert!(imbalance > 0.0 && trunc_err > 0.0);
+    assert_eq!(largest_errors(vec![6.0, -1.0]), (imbalance, trunc_err));
+}
+
+#[test]
+fn rejects_an_unconverged_correction_vector() {
+    let params = Params::new(Inputs {
+        omegas: vec![0.5],
+        cv_max_sweeps: 1,
+        ..fixture()
+    });
+    let err = correction_vector_error(&params, ground());
+    assert!(
+        matches!(err, RunError::CorrectionVectorNotConverged { omega, n_sweeps: 1 }
+            if omega == 0.5),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn rejects_an_unbalanced_correction_vector() {
+    let params = Params::new(Inputs {
+        omegas: vec![1.7],
+        cv_chi_max: 8,
+        ..fixture()
+    });
+    let err = correction_vector_error(&params, ground());
+    assert!(
+        matches!(err, RunError::CorrectionVectorImbalance { omega, rel_imbalance }
+            if omega == 1.7 && rel_imbalance > CV_IMBALANCE_BOUND),
+        "{err:?}"
+    );
+}
+
+/// On 2 sites `S^z_c ψ₀` is a triplet state with two equal singular values, so
+/// a bond cap of 1 discards half its squared norm. The kept product state mixes
+/// triplet and singlet, on which `(H - E₀ - ω)² + η²` is the same number at
+/// `ω = 1/2`, so the imbalance is zero.
+#[test]
+fn rejects_a_truncated_correction_vector() {
+    let params = Params::new(Inputs {
+        n_sites: 2,
+        omegas: vec![0.5],
+        cv_chi_max: 1,
+        ..fixture()
+    });
+    let err = correction_vector_error(&params, &ground_state(&params).expect("ground state"));
+    assert!(
+        matches!(err, RunError::CorrectionVectorTruncated { omega, max_rel_trunc_err }
+            if omega == 0.5 && (max_rel_trunc_err - 0.5_f64.sqrt()).abs() < 1e-6),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn forwards_a_correction_vector_failure() {
+    let params = Params::new(Inputs {
+        omegas: vec![0.5],
+        ..fixture()
+    });
+    let (_, psi0) = ground();
+    let err = correction_vector_error(&params, &(f64::NAN, psi0.clone()));
+    assert!(
+        matches!(
+            err,
+            RunError::CorrectionVector {
+                omega: 0.5,
+                source: CorrectionVectorError::InvalidParams { .. }
+            }
+        ),
+        "{err:?}"
+    );
 }
 
 #[test]
@@ -547,6 +659,20 @@ fn params_reject_each_violated_precondition() {
             },
             "the TEBD bond-dimension cap must be at least 1",
         ),
+        (
+            Inputs {
+                cv_chi_max: 0,
+                ..base.clone()
+            },
+            "the correction-vector bond-dimension and sweep caps must be at least 1",
+        ),
+        (
+            Inputs {
+                cv_max_sweeps: 0,
+                ..base.clone()
+            },
+            "the correction-vector bond-dimension and sweep caps must be at least 1",
+        ),
     ];
     for (inputs, expected) in cases {
         let shown = format!("{inputs:?}");
@@ -562,7 +688,8 @@ fn entry_points_reject_malformed_inputs() {
     let transform = "structure_factor needs C_xc(t_k) for k = 0..=K and every site";
     let short = vec![vec![c64(0.0); n]; k];
     let narrow = vec![vec![c64(0.0); n - 1]; k + 1];
-    let cases: [(PanicCase, &str); 5] = [
+    let excitation = "center_excitation: psi0 has 7 sites, but n_sites is 8";
+    let cases: [(PanicCase, &str); 6] = [
         (
             Box::new(|| drop(heisenberg_mpo(1, 1.0))),
             "heisenberg_mpo needs at least 2 sites, got 1",
@@ -572,7 +699,14 @@ fn entry_points_reject_malformed_inputs() {
                 let params = params.clone();
                 move || drop(correlations(&params, 0.0, &neel_state(n - 1)))
             }),
-            "correlations: psi0 has 7 sites, but n_sites is 8",
+            excitation,
+        ),
+        (
+            Box::new({
+                let params = params.clone();
+                move || drop(correction_vector_spectrum(&params, 0.0, &neel_state(n - 1)))
+            }),
+            excitation,
         ),
         (
             Box::new(move || drop(sz_mpo(n, n))),
@@ -596,14 +730,24 @@ fn entry_points_reject_malformed_inputs() {
     }
 }
 
-/// Rows are frequencies and columns momenta, while `s` is indexed `[q][ω]`.
+/// Rows are frequencies and columns momenta, while the values are indexed
+/// `[q][ω]`.
 #[test]
-fn format_table_puts_frequencies_in_rows() {
-    let table = format_table(&[0.0, 1.0], &[0.5, 2.0], &[vec![1.0, 2.0], vec![3.0, 4.0]]);
-    assert_eq!(
-        table,
-        "# omega q=0.0000 q=1.0000\n  0.500  1.00000  3.00000\n  2.000  2.00000  4.00000\n"
+fn format_table_puts_the_routes_side_by_side() {
+    let table = format_table(
+        &[0.0, 1.0],
+        &[0.5, 2.0],
+        &[vec![1.0, 2.0], vec![3.0, 4.0]],
+        &[vec![5.0, 6.0], vec![7.0, 8.0]],
     );
+    let expected = [
+        "#                q=0.0000          q=1.0000",
+        "# omega     TEBD       CV     TEBD       CV",
+        "  0.500  1.00000  5.00000  3.00000  7.00000",
+        "  2.000  2.00000  6.00000  4.00000  8.00000",
+        "",
+    ];
+    assert_eq!(table, expected.join("\n"));
 }
 
 #[test]
