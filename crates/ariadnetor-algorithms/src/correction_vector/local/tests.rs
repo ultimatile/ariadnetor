@@ -6,7 +6,7 @@ use num_complex::Complex;
 
 use super::*;
 use crate::test_fixtures::dense_fixtures::{NO_TRUNC, distance, matmul, random_mps_c64};
-use crate::test_fixtures::{envs_at, other_order};
+use crate::test_fixtures::{envs_at, flipped_sites};
 
 type C64 = Complex<f64>;
 
@@ -164,12 +164,7 @@ fn project_matches_the_full_overlap() {
     let phys = [2, 3, 2, 2];
     let x = random_mps_c64(&phys, &[1, 2, 4, 2, 1], 9);
     let b = random_mps_c64(&phys, &[1, 3, 2, 3, 1], 10);
-    let flipped = Mps::from_sites(
-        b.sites()
-            .iter()
-            .map(|s| s.reordered(other_order(s.order())))
-            .collect(),
-    );
+    let flipped = Mps::from_sites(flipped_sites(b.sites()));
     let identity = Mpo::identity(&phys);
     let one = Complex::new(1.0, 0.0);
     for site in 0..3 {

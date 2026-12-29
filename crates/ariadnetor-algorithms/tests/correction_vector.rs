@@ -13,7 +13,7 @@ use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
     NO_TRUNC, bond_term_hamiltonian, build_mpo_site_f64, heisenberg_mpo_f64, matvec, op_sm, op_sp,
     product_state_mps, random_bond_terms_c64, random_mps_c64, random_mps_unknown_f64,
 };
-use ariadnetor_algorithms::test_fixtures::other_order;
+use ariadnetor_algorithms::test_fixtures::flipped_sites;
 use ariadnetor_core::{Scalar, try_real_from_f64};
 use ariadnetor_linalg::{DenseHostOps, eigh_with_backend, trunc_svd};
 use ariadnetor_mps::{
@@ -541,12 +541,6 @@ fn the_solution_at_another_frequency_is_a_valid_start() {
 
 #[test]
 fn the_memory_order_of_the_sites_does_not_matter() {
-    fn flipped<T: Scalar>(sites: &[DenseTensor<T>]) -> Vec<DenseTensor<T>> {
-        sites
-            .iter()
-            .map(|s| s.reordered(other_order(s.order())))
-            .collect()
-    }
     let chain = complex_chain();
     let b = mps_from_vector(&chain.b, &chain.phys);
     let run = |mpo: &DenseMpo<C64>, b: &DenseMps<C64>| {
@@ -557,8 +551,8 @@ fn the_memory_order_of_the_sites_does_not_matter() {
     };
     let expected = run(&chain.mpo, &b);
     let overlap = run(
-        &Mpo::from_sites(flipped(chain.mpo.sites())),
-        &Mps::from_sites(flipped(b.sites())),
+        &Mpo::from_sites(flipped_sites(chain.mpo.sites())),
+        &Mps::from_sites(flipped_sites(b.sites())),
     );
     assert!((overlap / expected - 1.0).abs() < 1e-10);
 }

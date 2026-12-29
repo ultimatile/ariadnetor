@@ -4,7 +4,7 @@ use super::*;
 use crate::test_fixtures::dense_fixtures::{
     NO_TRUNC, heisenberg_mpo_f64, product_state_mps, random_mps_unknown_f64,
 };
-use crate::test_fixtures::{envs_at, other_order};
+use crate::test_fixtures::{envs_at, flipped_sites};
 
 fn params() -> CorrectionVectorParams {
     CorrectionVectorParams {
@@ -66,11 +66,7 @@ fn subtract_scaled_is_linear_in_the_operators() {
     let backend = Host::shared();
     for n in [2, 3, 5] {
         let (a, b) = (heisenberg_mpo_f64(n, 0.25), heisenberg_mpo_f64(n, -0.7));
-        let flipped = b
-            .sites()
-            .iter()
-            .map(|s| s.reordered(other_order(s.order())));
-        let difference = subtract_scaled(&a, &Mpo::from_sites(flipped.collect()), 1.7);
+        let difference = subtract_scaled(&a, &Mpo::from_sites(flipped_sites(b.sites())), 1.7);
         let (bra, ket) = (
             random_mps_unknown_f64(n, 2, 3, 80),
             random_mps_unknown_f64(n, 2, 3, 81),
