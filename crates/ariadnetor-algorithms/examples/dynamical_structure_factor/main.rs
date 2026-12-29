@@ -37,8 +37,10 @@
 //! S(q, ω) = (η/π) Σ_x cos(q (x - c)) ⟨ψ₀|S^z_x|X_ω⟩.
 //! ```
 //!
-//! One solve per frequency gives every momentum. There is no time step and no
-//! time window, so the two routes check each other.
+//! One solve per frequency gives every momentum. The sum needs only the
+//! solution `X_ω`, not the correction vector `(E₀ + ω + iη - H)⁻¹ S^z_c |ψ₀⟩`
+//! itself. Unlike the time evolution, this route has no time step and no time
+//! window.
 //!
 //! Run it with
 //!
@@ -71,13 +73,14 @@ const DMRG_TRUNC_BOUND: f64 = 1e-8;
 /// Largest value the window `e^{-ηt}` may keep at the last sample.
 const WINDOW_TAIL_BOUND: f64 = 1e-4;
 
-/// Largest `rel_imbalance` accepted for a correction vector, which tests it
-/// against `H` itself.
+/// Largest
+/// [`rel_imbalance`](ariadnetor_algorithms::correction_vector::CorrectionVectorResult::rel_imbalance)
+/// accepted for a solution `X_ω`.
 const CV_IMBALANCE_BOUND: f64 = 1e-6;
 
 /// Largest relative truncation error, in the last sweep, accepted for a
-/// correction vector. The imbalance can vanish although the truncation
-/// discards a large part of the vector.
+/// solution `X_ω`. The imbalance can vanish although the truncation discards a
+/// large part of `X_ω`.
 const CV_TRUNC_BOUND: f64 = 1e-4;
 
 /// Inputs of one run; [`Params::new`] lists the checks they go through.
@@ -103,7 +106,7 @@ struct Inputs {
     /// Largest accepted truncation error of the evolved state
     /// `e^{-iHt} S^z_c ψ₀`, summed over the TEBD steps.
     trunc_budget: f64,
-    /// Bond-dimension cap of the correction vectors.
+    /// Bond-dimension cap of the solutions `X_ω`.
     cv_chi_max: usize,
     /// Sweep cap of the solve at each frequency, which needs at least 2
     /// sweeps to converge.
@@ -267,17 +270,16 @@ enum RunError {
         source: CorrectionVectorError,
     },
     /// The correction-vector sweeps stopped before convergence.
-    #[error("the correction vector at omega = {omega} did not converge in {n_sweeps} sweeps")]
+    #[error("the correction-vector solve at omega = {omega} did not converge in {n_sweeps} sweeps")]
     CorrectionVectorNotConverged {
         /// Frequency of the solve.
         omega: f64,
         /// Sweeps run.
         n_sweeps: usize,
     },
-    /// The imbalance of a correction vector is above [`CV_IMBALANCE_BOUND`]
-    /// or NaN.
+    /// The imbalance of a solution is above [`CV_IMBALANCE_BOUND`] or NaN.
     #[error(
-        "the correction vector at omega = {omega} does not solve its equation: relative imbalance {rel_imbalance:e} is not within {CV_IMBALANCE_BOUND:e}"
+        "the correction-vector solve at omega = {omega} gives a wrong solution: relative imbalance {rel_imbalance:e} is not within {CV_IMBALANCE_BOUND:e}"
     )]
     CorrectionVectorImbalance {
         /// Frequency of the solve.
@@ -285,10 +287,9 @@ enum RunError {
         /// `rel_imbalance` of the solve.
         rel_imbalance: f64,
     },
-    /// The truncation error of a correction vector is above
-    /// [`CV_TRUNC_BOUND`] or NaN.
+    /// The truncation error of a solution is above [`CV_TRUNC_BOUND`] or NaN.
     #[error(
-        "the correction vector at omega = {omega} fails the truncation check: relative truncation error {max_rel_trunc_err:e} is not within {CV_TRUNC_BOUND:e}"
+        "the correction-vector solve at omega = {omega} fails the truncation check: relative truncation error {max_rel_trunc_err:e} is not within {CV_TRUNC_BOUND:e}"
     )]
     CorrectionVectorTruncated {
         /// Frequency of the solve.
@@ -440,7 +441,7 @@ fn ground_state(params: &Params) -> Result<(f64, DenseMps), RunError> {
     Ok((result.energy, psi))
 }
 
-/// `S^z_c ψ₀`, the state both routes start from.
+/// `S^z_c ψ₀`, without truncation.
 ///
 /// # Panics
 ///
@@ -568,8 +569,8 @@ fn structure_factor(params: &Params, values: &[Vec<C64>]) -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// `S(q, ω)` indexed by `[q][ω]`, with the largest errors its correction
-/// vectors report over all frequencies.
+/// `S(q, ω)` indexed by `[q][ω]`, with the largest imbalance and the largest
+/// last-sweep truncation error over all frequencies.
 #[derive(Debug, Clone)]
 struct CorrectionVectorSpectrum {
     values: Vec<Vec<f64>>,
@@ -577,7 +578,7 @@ struct CorrectionVectorSpectrum {
     max_rel_trunc_err: f64,
 }
 
-/// Compute `S(q, ω)` from one correction vector per frequency.
+/// Compute `S(q, ω)` from one correction-vector solve per frequency.
 ///
 /// # Panics
 ///
@@ -709,7 +710,7 @@ fn run() -> Result<(), RunError> {
         params.dt, params.n_steps, params.eta, corr.trunc_err_sum
     );
     println!(
-        "# correction vectors (CV): largest relative imbalance = {:.1e}, largest relative truncation error = {:.1e}",
+        "# correction-vector method (CV): largest relative imbalance = {:.1e}, largest relative truncation error = {:.1e}",
         cv.max_rel_imbalance, cv.max_rel_trunc_err
     );
     print!(

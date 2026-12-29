@@ -1,3 +1,4 @@
+use std::assert_matches;
 use std::sync::OnceLock;
 
 use ariadnetor_algorithms::correction_vector::CorrectionVectorError;
@@ -292,10 +293,33 @@ fn correction_vectors_match_lehmann() {
     assert!(deviation <= 1e-9, "max |S - S_Lehmann| = {deviation:e}");
 }
 
-/// The solves do not depend on each other, so the largest errors do not depend
-/// on the order of the frequencies.
+/// `H(J) = J H(1)`, so `S(q, ω)` at the coupling `J` and the half width `η` is
+/// `1/J` times the one at the coupling 1, the half width `η/J` and the
+/// frequency `ω/J`.
 #[test]
-fn reports_the_largest_errors_of_the_correction_vectors() {
+fn correction_vectors_follow_the_coupling_and_the_half_width() {
+    let j = 0.7;
+    let unit = Params::new(Inputs {
+        eta: 0.5,
+        n_steps: 600,
+        omegas: vec![0.5, 1.7],
+        ..fixture()
+    });
+    let params = Params::new(Inputs {
+        j,
+        eta: j * unit.eta,
+        omegas: unit.omegas.iter().map(|w| j * w).collect(),
+        ..Inputs::clone(&unit)
+    });
+    let (e0, psi0) = ground_state(&params).expect("ground state");
+    let mut scaled = correction_vector_spectrum(&params, e0, &psi0).expect("spectrum");
+    scaled.values.iter_mut().flatten().for_each(|s| *s *= j);
+    let deviation = max_deviation(&scaled.values, &exact().lehmann(&unit));
+    assert!(deviation <= 1e-9, "max |J S - S_Lehmann| = {deviation:e}");
+}
+
+#[test]
+fn reports_the_largest_errors_of_the_solves() {
     let (e0, psi0) = ground();
     let largest_errors = |omegas| {
         let params = Params::new(Inputs {
@@ -303,41 +327,37 @@ fn reports_the_largest_errors_of_the_correction_vectors() {
             ..fixture()
         });
         let spectrum = correction_vector_spectrum(&params, *e0, psi0).expect("spectrum");
-        (spectrum.max_rel_imbalance, spectrum.max_rel_trunc_err)
+        [spectrum.max_rel_imbalance, spectrum.max_rel_trunc_err]
     };
-    let (imbalance, trunc_err) = largest_errors(vec![-1.0, 6.0]);
-    assert!(imbalance > 0.0 && trunc_err > 0.0);
-    assert_eq!(largest_errors(vec![6.0, -1.0]), (imbalance, trunc_err));
+    let (a, b) = (-1.0, 6.0);
+    let (at_a, at_b) = (largest_errors(vec![a]), largest_errors(vec![b]));
+    let expected = [at_a[0].max(at_b[0]), at_a[1].max(at_b[1])];
+    assert_eq!(largest_errors(vec![a, b]), expected);
+    assert_eq!(largest_errors(vec![b, a]), expected);
 }
 
 #[test]
-fn rejects_an_unconverged_correction_vector() {
+fn rejects_an_unconverged_solve() {
     let params = Params::new(Inputs {
         omegas: vec![0.5],
         cv_max_sweeps: 1,
         ..fixture()
     });
     let err = correction_vector_error(&params, ground());
-    assert!(
-        matches!(err, RunError::CorrectionVectorNotConverged { omega, n_sweeps: 1 }
-            if omega == 0.5),
-        "{err:?}"
-    );
+    assert_matches!(err, RunError::CorrectionVectorNotConverged { omega, n_sweeps: 1 }
+            if omega == 0.5);
 }
 
 #[test]
-fn rejects_an_unbalanced_correction_vector() {
+fn rejects_an_unbalanced_solution() {
     let params = Params::new(Inputs {
         omegas: vec![1.7],
         cv_chi_max: 8,
         ..fixture()
     });
     let err = correction_vector_error(&params, ground());
-    assert!(
-        matches!(err, RunError::CorrectionVectorImbalance { omega, rel_imbalance }
-            if omega == 1.7 && rel_imbalance > CV_IMBALANCE_BOUND),
-        "{err:?}"
-    );
+    assert_matches!(err, RunError::CorrectionVectorImbalance { omega, rel_imbalance }
+            if omega == 1.7 && rel_imbalance > CV_IMBALANCE_BOUND);
 }
 
 /// On 2 sites `S^z_c ψ₀` is a triplet state with two equal singular values, so
@@ -345,7 +365,7 @@ fn rejects_an_unbalanced_correction_vector() {
 /// triplet and singlet, on which `(H - E₀ - ω)² + η²` is the same number at
 /// `ω = 1/2`, so the imbalance is zero.
 #[test]
-fn rejects_a_truncated_correction_vector() {
+fn rejects_a_truncated_solution() {
     let params = Params::new(Inputs {
         n_sites: 2,
         omegas: vec![0.5],
@@ -353,11 +373,8 @@ fn rejects_a_truncated_correction_vector() {
         ..fixture()
     });
     let err = correction_vector_error(&params, &ground_state(&params).expect("ground state"));
-    assert!(
-        matches!(err, RunError::CorrectionVectorTruncated { omega, max_rel_trunc_err }
-            if omega == 0.5 && (max_rel_trunc_err - 0.5_f64.sqrt()).abs() < 1e-6),
-        "{err:?}"
-    );
+    assert_matches!(err, RunError::CorrectionVectorTruncated { omega, max_rel_trunc_err }
+            if omega == 0.5 && (max_rel_trunc_err - 0.5_f64.sqrt()).abs() < 1e-6);
 }
 
 #[test]
@@ -368,15 +385,12 @@ fn forwards_a_correction_vector_failure() {
     });
     let (_, psi0) = ground();
     let err = correction_vector_error(&params, &(f64::NAN, psi0.clone()));
-    assert!(
-        matches!(
-            err,
-            RunError::CorrectionVector {
-                omega: 0.5,
-                source: CorrectionVectorError::InvalidParams { .. }
-            }
-        ),
-        "{err:?}"
+    assert_matches!(
+        err,
+        RunError::CorrectionVector {
+            omega: 0.5,
+            source: CorrectionVectorError::InvalidParams { .. }
+        }
     );
 }
 
@@ -730,8 +744,6 @@ fn entry_points_reject_malformed_inputs() {
     }
 }
 
-/// Rows are frequencies and columns momenta, while the values are indexed
-/// `[q][ω]`.
 #[test]
 fn format_table_puts_the_routes_side_by_side() {
     let table = format_table(
