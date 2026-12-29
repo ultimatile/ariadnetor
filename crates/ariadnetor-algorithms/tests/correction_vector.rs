@@ -414,6 +414,50 @@ fn the_imbalance_exposes_a_solution_that_h_eff_gets_wrong() {
     assert!((result.rel_imbalance - expected).abs() < 1e-12);
 }
 
+/// With `H = σˣ ⊗ σˣ`, `b = |↑↑⟩`, `z = 0` and `η = 1`, `H X` is orthogonal to
+/// `X`, and at a weight above 2 a single kept state is that of `H X`, so
+/// nothing is left of `X`.
+#[test]
+fn a_discarded_solution_does_not_converge() {
+    let flip = build_mpo_site_f64(1, 1, &[(0, 0, op_sp, 1.0), (0, 0, op_sm, 1.0)]);
+    let mpo = Mpo::from_sites(vec![flip.clone(), flip]);
+    let b = product_state_mps(2, 2);
+    let params = CorrectionVectorParams {
+        h_target_weight: 4.0,
+        ..params(Some(1))
+    };
+    let (result, _) = correction_vector_2site(&mpo, &b, 0.0, 1.0, &b, &params).expect("sweep");
+    assert_eq!(result.overlap, 0.0);
+    assert!(!result.converged);
+    assert_eq!(result.rel_imbalance, f64::INFINITY);
+}
+
+/// On two sites every sweep repeats the same truncated solution, here one
+/// whose overlap with `b` is negative.
+#[test]
+fn a_negative_overlap_does_not_converge() {
+    let h = [
+        [0.0, 1.0, 0.0, 1.0],
+        [1.0, 2.0, 2.0, 2.0],
+        [0.0, 2.0, -2.0, 0.0],
+        [1.0, 2.0, 0.0, 2.0],
+    ];
+    // Symmetric, so the memory order of the buffer does not matter.
+    let h = Host::shared().dense(h.concat(), vec![4, 4]);
+    let mpo = mpo_from_matrix(&h, &[2, 2]);
+    let b = mps_from_vector(
+        &Host::shared().dense(vec![0.0, 1.0, 0.0, 1.0], vec![4]),
+        &[2, 2],
+    );
+    let (result, _) =
+        correction_vector_2site(&mpo, &b, 0.0, 1.0, &b, &params(Some(1))).expect("sweep");
+    assert!(result.overlap < -0.05, "{}", result.overlap);
+    let last = result.sweeps.last().expect("a sweep");
+    assert!(last.overlap_change.expect("a second sweep") < 1e-12);
+    assert!(last.all_solves_converged);
+    assert!(!result.converged);
+}
+
 /// `b` an eigenvector and `z` its eigenvalue: `X = b / η²`, and
 /// `(H_eff − z) X` is rounding error.
 #[test]

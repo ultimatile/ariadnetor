@@ -35,7 +35,7 @@ use ariadnetor_core::{Scalar, try_real_from_f64};
 use ariadnetor_linalg::TruncSvdParams;
 use ariadnetor_mps::{BraketEnvs, CanonicalForm, Mpo, Mps, TensorChain, apply, inner};
 use ariadnetor_tensor::{DenseLayout, DenseStorage, Host};
-use num_traits::{Float, Zero};
+use num_traits::{Float, One, Zero};
 
 use crate::dmrg::SweepDirection;
 use crate::krylov::{CgParams, conjugate_gradient};
@@ -103,13 +103,13 @@ pub struct CorrectionVectorResult<R> {
     /// Real part of `⟨b|X⟩` after the last sweep. The exact value is real and
     /// positive, and `|η|/π` times it is the broadened spectral function.
     pub overlap: R,
-    /// Whether, in the last sweep, `⟨b|X⟩` changed by at most
+    /// Whether, in the last sweep, the overlap was positive, its change met
     /// [`CorrectionVectorParams::overlap_tol`] and every local solve
     /// converged. The sweep can converge to a wrong solution; see
     /// [`Self::rel_imbalance`].
     pub converged: bool,
     /// `|⟨X|(H − z)² + η²|X⟩ − overlap| / |overlap|` for the returned `X`, with
-    /// `H` applied exactly.
+    /// `H` applied exactly; infinite if the overlap is zero.
     ///
     /// It is zero for the exact solution, so a value that is not small shows
     /// that `X` is wrong. A small value does not prove `X` right. Rounding
@@ -213,7 +213,10 @@ pub fn correction_vector_2site<T: Scalar>(
         let (all_solves_converged, max_rel_trunc_err) = sweeper.sweep(sweep)?;
         let overlap = inner(backend.as_ref(), b, &sweeper.x).re();
         let overlap_change = sweeps.last().map(|prev| Float::abs(overlap - prev.overlap));
+        // The exact overlap is positive, but a truncation can make it zero or
+        // negative.
         converged = all_solves_converged
+            && overlap > T::Real::zero()
             && overlap_change.is_some_and(|change| {
                 change <= sweeper.constants.overlap_tol * Float::abs(overlap)
             });
@@ -230,12 +233,16 @@ pub fn correction_vector_2site<T: Scalar>(
     }
     let overlap = sweeps.last().expect("max_sweeps is at least 1").overlap;
     let Constants { z, eta, .. } = sweeper.constants;
-    let quadratic_form = quadratic_form(mpo, &sweeper.x, z, eta);
+    let rel_imbalance = if overlap == T::Real::zero() {
+        T::Real::infinity()
+    } else {
+        Float::abs(quadratic_form(mpo, &sweeper.x, z, eta) / overlap - T::Real::one())
+    };
     Ok((
         CorrectionVectorResult {
             overlap,
             converged,
-            rel_imbalance: Float::abs((quadratic_form - overlap) / overlap),
+            rel_imbalance,
             sweeps,
         },
         sweeper.x,
