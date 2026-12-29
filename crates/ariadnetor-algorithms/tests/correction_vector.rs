@@ -430,6 +430,8 @@ fn a_discarded_solution_does_not_converge() {
     assert_eq!(result.overlap, 0.0);
     assert!(!result.converged);
     assert_eq!(result.rel_imbalance, f64::INFINITY);
+    let last = result.sweeps.last().expect("a sweep");
+    assert!((last.max_rel_trunc_err - 1.0).abs() < 1e-12);
 }
 
 /// On two sites every sweep repeats the same truncated solution, here one

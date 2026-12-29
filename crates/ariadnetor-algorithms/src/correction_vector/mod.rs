@@ -111,9 +111,9 @@ pub struct CorrectionVectorResult<R> {
     /// `|⟨X|(H − z)² + η²|X⟩ − overlap| / |overlap|` for the returned `X`, with
     /// `H` applied exactly; infinite if the overlap is zero.
     ///
-    /// It is zero for the exact solution, so a value that is not small shows
-    /// that `X` is wrong. A small value does not prove `X` right. Rounding
-    /// leaves a floor of about `z²/η²` times the working precision.
+    /// It is zero for the exact solution. Rounding can contribute about
+    /// `1 + z²/η²` times the working precision, and anything above that is an
+    /// error of `X`. A small value does not prove `X` right.
     pub rel_imbalance: R,
     /// One record per sweep.
     pub sweeps: Vec<CorrectionVectorSweepRecord<R>>,
@@ -157,9 +157,9 @@ type CorrectionVectorOutput<T> = (
 ///
 /// # Panics
 ///
-/// `x0` and `b` must be well-formed chains: every site rank 3, adjacent bond
-/// dimensions equal. This is not checked, and a violation can panic or end in
-/// one of the errors above.
+/// `x0` and `b` must be well-formed chains: every site rank 3 and not empty,
+/// adjacent bond dimensions equal. This is not checked, and a violation can
+/// panic or end in one of the errors above.
 pub fn correction_vector_2site<T: Scalar>(
     mpo: &Mpo<DenseStorage<T>, DenseLayout>,
     b: &Mps<DenseStorage<T>, DenseLayout>,
