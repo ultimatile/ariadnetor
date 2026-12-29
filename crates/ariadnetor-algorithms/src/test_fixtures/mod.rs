@@ -15,7 +15,7 @@ use std::panic::{UnwindSafe, catch_unwind};
 
 use ariadnetor_core::{MemoryOrder, Scalar};
 use ariadnetor_mps::{BraketEnvOps, BraketEnvs, Mpo, Mps};
-use ariadnetor_tensor::{Storage, StorageFor, TensorLayout};
+use ariadnetor_tensor::{DenseTensor, Storage, StorageFor, TensorLayout};
 
 pub mod dense_fixtures;
 pub mod fixtures;
@@ -26,6 +26,14 @@ pub fn other_order(order: MemoryOrder) -> MemoryOrder {
         MemoryOrder::RowMajor => MemoryOrder::ColumnMajor,
         MemoryOrder::ColumnMajor => MemoryOrder::RowMajor,
     }
+}
+
+/// `sites` in the other memory order.
+pub fn flipped_sites<T: Scalar>(sites: &[DenseTensor<T>]) -> Vec<DenseTensor<T>> {
+    sites
+        .iter()
+        .map(|s| s.reordered(other_order(s.order())))
+        .collect()
 }
 
 /// The environments of `⟨bra|mpo|ket⟩` with the left ones advanced to

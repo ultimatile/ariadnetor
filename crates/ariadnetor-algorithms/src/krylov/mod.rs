@@ -24,6 +24,7 @@ mod linear_op;
 mod arpack;
 
 pub use cg::{CgError, CgParams, CgResult, conjugate_gradient};
+pub(crate) use kernels::sub_real_axpy;
 pub use lanczos::{LanczosError, LanczosParams, LanczosResult, lanczos_smallest};
 pub use linear_op::LinearOp;
 

@@ -46,13 +46,13 @@ use ariadnetor_mps::{BraketEnvError, BraketEnvOps, BraketEnvs};
 /// Direction of a half-sweep.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SweepDirection {
-    /// Steps from `site = 0` to `site = n_sites - 2`. Each step's
-    /// SVD splits the optimized 2-site block into a left-isometric
-    /// site `i` and an `S·Vt`-carrying site `i + 1`.
+    /// Steps from `site = 0` to `site = n_sites - 2`. Each step splits
+    /// its 2-site block into a left-isometric site `i` and a site
+    /// `i + 1` that is the new orthogonality center.
     LeftToRight,
-    /// Steps from `site = n_sites - 2` down to `site = 0`. Each
-    /// step's SVD splits into a `U·S`-carrying site `i` and a
-    /// right-isometric site `i + 1`.
+    /// Steps from `site = n_sites - 2` down to `site = 0`. Each step
+    /// splits its 2-site block into a right-isometric site `i + 1` and a
+    /// site `i` that is the new orthogonality center.
     RightToLeft,
 }
 

@@ -1,9 +1,3 @@
-//! Internal helpers for the Krylov solvers: the checked operator
-//! application that all of them share, the inner product, real `axpy` and
-//! error-payload conversion that [`super::lanczos::lanczos_smallest`] and
-//! [`super::cg::conjugate_gradient`] share, and the remaining arithmetic /
-//! RNG / tridiagonal helpers of the native Lanczos iteration.
-//!
 //! The three `sub_*_axpy` helpers all subtract a linear combination from
 //! their accumulator `w` in place. Two shared properties make this sound:
 //! each output element depends only on its own index, so reading `w_i`
@@ -70,10 +64,10 @@ pub(super) fn to_f64_or_nan(x: impl ToPrimitive) -> f64 {
 }
 
 /// Subtract `alpha * v` from `w` in place, where alpha is real.
-pub(super) fn sub_real_axpy<T: Scalar>(w: &mut DenseTensor<T>, alpha: T::Real, v: &DenseTensor<T>) {
+pub(crate) fn sub_real_axpy<T: Scalar>(w: &mut DenseTensor<T>, alpha: T::Real, v: &DenseTensor<T>) {
     // The zip below truncates to the shorter slice; a length mismatch is a
-    // solver bug (all vectors of one solve have the same length), so fail
-    // fast in debug instead of silently updating only a prefix of `w`.
+    // bug of the caller, so fail fast in debug instead of silently updating
+    // only a prefix of `w`.
     debug_assert_eq!(
         w.data_slice().len(),
         v.data_slice().len(),
