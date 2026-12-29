@@ -23,11 +23,17 @@
 //! density matrix that mixes `X` with `(H_eff − z) X`;
 //! [`CorrectionVectorParams::h_target_weight`] sets the mixture.
 //!
+//! This does not rule out a wrong solution. For example, if the environments
+//! make `H_eff` vanish although `H` does not, both targets lack the missing
+//! part, and the sweep converges without noticing it.
+//! [`CorrectionVectorResult::rel_imbalance`] tests the solution against `H`
+//! itself.
+//!
 //! Block-sparse chains are not supported.
 
 use ariadnetor_core::{Scalar, try_real_from_f64};
 use ariadnetor_linalg::TruncSvdParams;
-use ariadnetor_mps::{BraketEnvs, CanonicalForm, Mpo, Mps, TensorChain, inner};
+use ariadnetor_mps::{BraketEnvs, CanonicalForm, Mpo, Mps, TensorChain, apply, inner};
 use ariadnetor_tensor::{DenseLayout, DenseStorage, Host};
 use num_traits::{Float, Zero};
 
@@ -99,9 +105,16 @@ pub struct CorrectionVectorResult<R> {
     pub overlap: R,
     /// Whether, in the last sweep, `⟨b|X⟩` changed by at most
     /// [`CorrectionVectorParams::overlap_tol`] and every local solve
-    /// converged. It says nothing about the error the truncation causes; see
-    /// [`CorrectionVectorSweepRecord::max_rel_trunc_err`].
+    /// converged. The sweep can converge to a wrong solution; see
+    /// [`Self::rel_imbalance`].
     pub converged: bool,
+    /// `|⟨X|(H − z)² + η²|X⟩ − overlap| / |overlap|` for the returned `X`, with
+    /// `H` applied exactly.
+    ///
+    /// It is zero for the exact solution, so a value that is not small shows
+    /// that `X` is wrong. A small value does not prove `X` right. Rounding
+    /// leaves a floor of about `z²/η²` times the working precision.
+    pub rel_imbalance: R,
     /// One record per sweep.
     pub sweeps: Vec<CorrectionVectorSweepRecord<R>>,
 }
@@ -216,14 +229,31 @@ pub fn correction_vector_2site<T: Scalar>(
         }
     }
     let overlap = sweeps.last().expect("max_sweeps is at least 1").overlap;
+    let Constants { z, eta, .. } = sweeper.constants;
+    let quadratic_form = quadratic_form(mpo, &sweeper.x, z, eta);
     Ok((
         CorrectionVectorResult {
             overlap,
             converged,
+            rel_imbalance: Float::abs((quadratic_form - overlap) / overlap),
             sweeps,
         },
         sweeper.x,
     ))
+}
+
+/// `⟨x|(H − z)² + η²|x⟩`, with `H` applied exactly.
+fn quadratic_form<T: Scalar>(
+    mpo: &Mpo<DenseStorage<T>, DenseLayout>,
+    x: &Mps<DenseStorage<T>, DenseLayout>,
+    z: T::Real,
+    eta: T::Real,
+) -> T::Real {
+    let backend = Host::shared();
+    let hx = apply(backend.as_ref(), mpo, x, None);
+    let re_inner = |a, b| inner::<T, _, _, _>(backend.as_ref(), a, b).re();
+    let h_expectation = re_inner(x, &hx);
+    re_inner(&hx, &hx) - (z + z) * h_expectation + (z * z + eta * eta) * re_inner(x, x)
 }
 
 /// The validated numbers of a run, in the real scalar type.

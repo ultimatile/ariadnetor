@@ -10,8 +10,8 @@ use ariadnetor_algorithms::correction_vector::{
 use ariadnetor_algorithms::dmrg::SweepDirection;
 use ariadnetor_algorithms::krylov::{CgError, CgParams};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
-    NO_TRUNC, bond_term_hamiltonian, heisenberg_mpo_f64, matvec, product_state_mps,
-    random_bond_terms_c64, random_mps_c64, random_mps_unknown_f64,
+    NO_TRUNC, bond_term_hamiltonian, build_mpo_site_f64, heisenberg_mpo_f64, matvec, op_sm, op_sp,
+    product_state_mps, random_bond_terms_c64, random_mps_c64, random_mps_unknown_f64,
 };
 use ariadnetor_algorithms::test_fixtures::other_order;
 use ariadnetor_core::{Scalar, try_real_from_f64};
@@ -41,7 +41,7 @@ fn to_f64<R: ToPrimitive>(x: R) -> f64 {
     x.to_f64().expect("a real number")
 }
 
-/// Exact MPS of a state vector flattened row-major over `phys`.
+/// MPS of a state vector flattened row-major over `phys`.
 fn mps_from_vector<T: Scalar>(v: &DenseTensor<T>, phys: &[usize]) -> DenseMps<T> {
     let trunc = TruncSvdParams {
         target_trunc_err: Some(TruncErrTarget::Relative(1e-14)),
@@ -67,7 +67,7 @@ fn mps_from_vector<T: Scalar>(v: &DenseTensor<T>, phys: &[usize]) -> DenseMps<T>
     Mps::from_sites(sites)
 }
 
-/// Exact MPO of a matrix over the row-major flattening of `phys`, rows being
+/// MPO of a matrix over the row-major flattening of `phys`, rows being
 /// outputs.
 fn mpo_from_matrix<T: Scalar>(h: &DenseTensor<T>, phys: &[usize]) -> DenseMpo<T> {
     let n = phys.len();
@@ -285,6 +285,7 @@ fn overlap_matches_exact_diagonalization_on_and_off_resonance() {
         assert!(error < 1e-9, "z = {z}: relative error {error:e}");
         let error = state_error(&x, &chain.exact.solution(&chain.b, z, ETA));
         assert!(error < 1e-6, "z = {z}: state error {error:e}");
+        assert!(result.rel_imbalance < 1e-9, "{:e}", result.rel_imbalance);
         assert!(
             result.sweeps.iter().all(|s| s.max_rel_trunc_err < 1e-12),
             "nothing is truncated"
@@ -305,6 +306,7 @@ fn solution_matches_for_a_complex_hermitian_chain() {
     assert!(relative_error(&result, chain.exact.overlap(&chain.b, z, ETA)) < 1e-9);
     let error = state_error(&x, &chain.exact.solution(&chain.b, z, ETA));
     assert!(error < 1e-6, "state error {error:e}");
+    assert!(result.rel_imbalance < 1e-9, "{:e}", result.rel_imbalance);
 }
 
 #[test]
@@ -387,7 +389,29 @@ fn the_second_target_controls_the_error_of_a_truncated_sweep() {
         );
         let last = result.sweeps.last().expect("a sweep");
         assert!(last.max_rel_trunc_err > 1e-6);
+        assert!(result.rel_imbalance > with_h, "{:e}", result.rel_imbalance);
     }
+}
+
+/// `H = σˣ ⊗ 1 ⊗ σˣ` between states `|↑↑↑⟩` has `H_eff = 0` in every block, so
+/// the sweep solves `(z² + η²) X = b`, although `H² = 1` adds 1 to the factor.
+/// Only the imbalance shows it: with `z = 1/2` and `η = 1`,
+/// `⟨X|(H − z)² + η²|X⟩ = 2.25/1.25²` against `⟨b|X⟩ = 1/1.25`.
+#[test]
+fn the_imbalance_exposes_a_solution_that_h_eff_gets_wrong() {
+    let flip = build_mpo_site_f64(1, 1, &[(0, 0, op_sp, 1.0), (0, 0, op_sm, 1.0)]);
+    let mut mpo = Mpo::identity(&[2, 2, 2]);
+    *mpo.site_mut(0) = flip.clone();
+    *mpo.site_mut(2) = flip;
+    let b = product_state_mps(3, 2);
+    let (result, _) =
+        correction_vector_2site(&mpo, &b, 0.5, 1.0, &b, &params(Some(1))).expect("sweep");
+    assert!(result.converged);
+    assert!((result.overlap - 0.8).abs() < 1e-12);
+    let last = result.sweeps.last().expect("a sweep");
+    assert!(last.max_rel_trunc_err < 1e-12);
+    let expected = (2.25 / 1.25_f64.powi(2) - 0.8) / 0.8;
+    assert!((result.rel_imbalance - expected).abs() < 1e-12);
 }
 
 /// `b` an eigenvector and `z` its eigenvalue: `X = b / η²`, and
