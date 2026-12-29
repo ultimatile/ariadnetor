@@ -156,6 +156,7 @@ fn state_error<T: Scalar>(x: &DenseMps<T>, expected: &DenseTensor<T>) -> f64 {
     let norm_sq = overlap(&expected, &expected);
     assert!(norm_sq > 0.0);
     let squared = overlap(x, x) - 2.0 * overlap(&expected, x) + norm_sq;
+    assert!(squared.is_finite());
     (squared.max(0.0) / norm_sq).sqrt()
 }
 

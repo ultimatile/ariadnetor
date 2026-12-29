@@ -111,9 +111,9 @@ pub struct CorrectionVectorResult<R> {
     /// `|⟨X|(H − z)² + η²|X⟩ − overlap| / |overlap|` for the returned `X`, with
     /// `H` applied exactly; infinite if the overlap is zero.
     ///
-    /// It is zero for the exact solution. Rounding can contribute about
-    /// `1 + z²/η²` times the working precision, and anything above that is an
-    /// error of `X`. A small value does not prove `X` right.
+    /// It is zero for the exact solution, up to rounding errors, which grow
+    /// with `z²/η²`. Beyond those, it is an error of `X`. A small value does
+    /// not prove `X` right.
     pub rel_imbalance: R,
     /// One record per sweep.
     pub sweeps: Vec<CorrectionVectorSweepRecord<R>>,
