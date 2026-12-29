@@ -57,8 +57,8 @@ pub struct CorrectionVectorParams {
     /// Maximum number of sweeps, each a left-to-right and a right-to-left
     /// pass. Must be at least 1.
     pub max_sweeps: usize,
-    /// Tolerance on the change of `⟨b|X⟩` from one sweep to the next,
-    /// relative to `⟨b|X⟩`. Must be finite and non-negative.
+    /// Tolerance on the change of the real part of `⟨b|X⟩` from one sweep to
+    /// the next, relative to that real part. Must be finite and non-negative.
     pub overlap_tol: f64,
     /// Weight of `(H_eff − z) X`, divided by the norm of the correction
     /// vector, in the density matrix that selects the bond bases; `X`,

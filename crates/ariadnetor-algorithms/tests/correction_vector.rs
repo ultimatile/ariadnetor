@@ -10,8 +10,8 @@ use ariadnetor_algorithms::correction_vector::{
 use ariadnetor_algorithms::dmrg::SweepDirection;
 use ariadnetor_algorithms::krylov::{CgError, CgParams};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
-    NO_TRUNC, bond_term_hamiltonian, build_mpo_site_f64, heisenberg_mpo_f64, matvec, op_sm, op_sp,
-    product_state_mps, random_bond_terms_c64, random_mps_c64, random_mps_unknown_f64,
+    NO_TRUNC, bond_term_hamiltonian, build_mpo_site_f64, heisenberg_mpo_f64, matvec, op_id, op_sm,
+    op_sp, op_sz, product_state_mps, random_bond_terms_c64, random_mps_c64, random_mps_unknown_f64,
 };
 use ariadnetor_algorithms::test_fixtures::flipped_sites;
 use ariadnetor_core::{Scalar, try_real_from_f64};
@@ -537,6 +537,34 @@ fn the_solution_at_another_frequency_is_a_valid_start() {
     let backend = NativeBackend::new();
     let norm: f64 = inner(&backend, &x, &x);
     assert!((x.site(0).norm().powi(2) / norm - 1.0).abs() < 1e-12);
+}
+
+/// `H` is 1 for a down spin on site 1, so `X = |↑↑⟩ + |↑↓⟩/2` for
+/// `b = |↑↑⟩ + |↑↓⟩`. One iteration gets there neither from zero nor from
+/// `−|↑↑⟩`, since both residuals mix the two eigenvalues.
+#[test]
+fn the_local_solves_start_from_the_current_state() {
+    let down = build_mpo_site_f64(1, 1, &[(0, 0, op_id, 0.5), (0, 0, op_sz, -0.5)]);
+    let mut mpo = Mpo::identity(&[2, 2]);
+    *mpo.site_mut(1) = down;
+    let state = |a, b| {
+        let v = Host::shared().dense(vec![a, b, 0.0, 0.0], vec![4]);
+        mps_from_vector(&v, &[2, 2])
+    };
+    let params = CorrectionVectorParams {
+        cg: CgParams {
+            max_iter: 1,
+            tol: 1e-10,
+        },
+        ..params(None)
+    };
+    let run = |x0| {
+        let (result, _) =
+            correction_vector_2site(&mpo, &state(1.0, 1.0), 0.0, 1.0, &x0, &params).expect("sweep");
+        result.sweeps[0].all_solves_converged
+    };
+    assert!(run(state(1.0, 0.5)));
+    assert!(!run(state(-1.0, 0.0)));
 }
 
 #[test]
