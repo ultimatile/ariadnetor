@@ -34,7 +34,7 @@
 use ariadnetor_core::{Scalar, try_real_from_f64};
 use ariadnetor_linalg::TruncSvdParams;
 use ariadnetor_mps::{BraketEnvs, CanonicalForm, Mpo, Mps, TensorChain, apply, inner};
-use ariadnetor_tensor::{DenseLayout, DenseStorage, Host};
+use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, DenseTensorData, Host};
 use num_traits::{Float, One, Zero};
 
 use crate::dmrg::SweepDirection;
@@ -111,9 +111,8 @@ pub struct CorrectionVectorResult<R> {
     /// `|⟨X|(H − z)² + η²|X⟩ − overlap| / |overlap|` for the returned `X`, with
     /// `H` applied exactly; infinite if the overlap is zero.
     ///
-    /// It is zero for the exact solution, up to rounding errors, which grow
-    /// with `z²/η²`. Beyond those, it is an error of `X`. A small value does
-    /// not prove `X` right.
+    /// It is zero for the exact solution, up to rounding errors. Beyond those,
+    /// it is an error of `X`. A small value does not prove `X` right.
     pub rel_imbalance: R,
     /// One record per sweep.
     pub sweeps: Vec<CorrectionVectorSweepRecord<R>>,
@@ -236,7 +235,9 @@ pub fn correction_vector_2site<T: Scalar>(
     let rel_imbalance = if overlap == T::Real::zero() {
         T::Real::infinity()
     } else {
-        Float::abs(quadratic_form(mpo, &sweeper.x, z, eta) / overlap - T::Real::one())
+        Float::abs(
+            quadratic_form(mpo, &sweeper.identity, &sweeper.x, z, eta) / overlap - T::Real::one(),
+        )
     };
     Ok((
         CorrectionVectorResult {
@@ -249,18 +250,60 @@ pub fn correction_vector_2site<T: Scalar>(
     ))
 }
 
-/// `⟨x|(H − z)² + η²|x⟩`, with `H` applied exactly.
+/// `‖(H − z) x‖² + η² ‖x‖²`, with `H` applied exactly. `identity` is the
+/// identity MPO of the chain.
+///
+/// `H − z` is applied as one MPO: in the expanded square, terms of size `z²`
+/// cancel and can leave nothing of the `η²` term.
 fn quadratic_form<T: Scalar>(
     mpo: &Mpo<DenseStorage<T>, DenseLayout>,
+    identity: &Mpo<DenseStorage<T>, DenseLayout>,
     x: &Mps<DenseStorage<T>, DenseLayout>,
     z: T::Real,
     eta: T::Real,
 ) -> T::Real {
     let backend = Host::shared();
-    let hx = apply(backend.as_ref(), mpo, x, None);
-    let re_inner = |a, b| inner::<T, _, _, _>(backend.as_ref(), a, b).re();
-    let h_expectation = re_inner(x, &hx);
-    re_inner(&hx, &hx) - (z + z) * h_expectation + (z * z + eta * eta) * re_inner(x, x)
+    let shifted = subtract_scaled(mpo, identity, z);
+    let shifted_x = apply(backend.as_ref(), &shifted, x, None);
+    let norm_sq = |psi: &Mps<_, _>| {
+        let norm: T::Real = psi.norm(backend.as_ref());
+        norm * norm
+    };
+    norm_sq(&shifted_x) + eta * eta * norm_sq(x)
+}
+
+/// The MPO `a − z b` of two MPOs of at least 2 sites with outer bonds of
+/// dimension 1: the direct sum of the bonds, with the factor on site 0.
+fn subtract_scaled<T: Scalar>(
+    a: &Mpo<DenseStorage<T>, DenseLayout>,
+    b: &Mpo<DenseStorage<T>, DenseLayout>,
+    z: T::Real,
+) -> Mpo<DenseStorage<T>, DenseLayout> {
+    assert!(a.len() >= 2 && a.len() == b.len());
+    let order = a.site(0).order();
+    let join = |s: &DenseTensor<T>, t: &DenseTensor<T>, axis| {
+        let (s, t) = (s.reordered(order), t.reordered(order));
+        DenseTensor::from_data(DenseTensorData::concatenate(&[s.data(), t.data()], axis))
+    };
+    let zeros = |left: &DenseTensor<T>, right: &DenseTensor<T>| {
+        let (l, r) = (left.shape(), right.shape());
+        DenseTensor::zeros(vec![l[0], l[1], l[2], r[3]])
+    };
+    let last = a.len() - 1;
+    let sites = (0..=last)
+        .map(|j| {
+            let (sa, sb) = (a.site(j), b.site(j));
+            if j == 0 {
+                join(sa, &sb.scaled(-z), 3)
+            } else if j == last {
+                join(sa, sb, 0)
+            } else {
+                let top = join(sa, &zeros(sa, sb), 3);
+                join(&top, &join(&zeros(sb, sa), sb, 3), 0)
+            }
+        })
+        .collect();
+    Mpo::from_sites(sites)
 }
 
 /// The validated numbers of a run, in the real scalar type.

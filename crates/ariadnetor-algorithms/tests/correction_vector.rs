@@ -419,6 +419,31 @@ fn the_imbalance_exposes_a_solution_that_h_eff_gets_wrong() {
     assert!((result.rel_imbalance - expected).abs() < 1e-12);
 }
 
+/// `H = 64`, `z = 64` and `η = 1/64`, so `X = b / η²`. In `f32`, `z² + η²`
+/// rounds to `z²`, and an expanded square would lose the whole `η²` term.
+#[test]
+fn the_imbalance_survives_a_large_ratio_of_z_to_eta() {
+    let up = product_state_mps(2, 2);
+    let site = |j: usize| {
+        let data = up.site(j).data_slice().iter().map(|&v| v as f32).collect();
+        Host::shared().dense(data, vec![1, 2, 1])
+    };
+    let b = Mps::from_sites(vec![site(0), site(1)]);
+    let mut mpo = Mpo::<DenseStorage<f32>, DenseLayout>::identity(&[2, 2]);
+    mpo.site_mut(0).scale(64.0_f32);
+    let params = CorrectionVectorParams {
+        cg: CgParams {
+            max_iter: 10,
+            tol: 1e-5,
+        },
+        ..params(Some(2))
+    };
+    let (result, _) =
+        correction_vector_2site(&mpo, &b, 64.0, 1.0 / 64.0, &b, &params).expect("sweep");
+    assert!((result.overlap / 4096.0 - 1.0).abs() < 1e-5);
+    assert!(result.rel_imbalance < 1e-5, "{}", result.rel_imbalance);
+}
+
 /// With `H = σˣ ⊗ σˣ`, `b = |↑↑⟩`, `z = 0` and `η = 1`, `H X` is orthogonal to
 /// `X`, and at a weight above 2 a single kept state is that of `H X`, so
 /// nothing is left of `X`.
@@ -459,6 +484,8 @@ fn a_negative_overlap_does_not_converge() {
     let (result, _) =
         correction_vector_2site(&mpo, &b, 0.0, 1.0, &b, &params(Some(1))).expect("sweep");
     assert!(result.overlap < -0.05, "{}", result.overlap);
+    // `⟨X|(H − z)² + η²|X⟩` is positive, so its ratio to the overlap is not.
+    assert!(result.rel_imbalance > 1.0, "{}", result.rel_imbalance);
     let last = last_sweep(&result);
     assert!(last.overlap_change.expect("a second sweep") < 1e-12);
     assert!(last.all_solves_converged);
