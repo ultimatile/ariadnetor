@@ -4,8 +4,8 @@
 //! eigenbasis of the dense `H`, which is assembled from bond terms.
 
 use ariadnetor_algorithms::correction_vector::{
-    CorrectionVectorError, CorrectionVectorParams, CorrectionVectorResult, DEFAULT_H_TARGET_WEIGHT,
-    correction_vector_2site,
+    CorrectionVectorError, CorrectionVectorParams, CorrectionVectorResult,
+    CorrectionVectorSweepRecord, DEFAULT_H_TARGET_WEIGHT, correction_vector_2site,
 };
 use ariadnetor_algorithms::dmrg::SweepDirection;
 use ariadnetor_algorithms::krylov::{CgError, CgParams};
@@ -231,6 +231,10 @@ fn params(chi_max: Option<usize>) -> CorrectionVectorParams {
     }
 }
 
+fn last_sweep(result: &CorrectionVectorResult<f64>) -> &CorrectionVectorSweepRecord<f64> {
+    result.sweeps.last().expect("max_sweeps is at least 1")
+}
+
 fn relative_error(result: &CorrectionVectorResult<f64>, expected: f64) -> f64 {
     ((result.overlap - expected) / expected).abs()
 }
@@ -387,7 +391,7 @@ fn the_second_target_controls_the_error_of_a_truncated_sweep() {
             with_h < 0.05 && without_h > 10.0 * with_h,
             "omega = {omega}: {with_h:e} with the target, {without_h:e} without"
         );
-        let last = result.sweeps.last().expect("a sweep");
+        let last = last_sweep(&result);
         assert!(last.max_rel_trunc_err > 1e-6);
         assert!(result.rel_imbalance > with_h, "{:e}", result.rel_imbalance);
     }
@@ -408,7 +412,7 @@ fn the_imbalance_exposes_a_solution_that_h_eff_gets_wrong() {
         correction_vector_2site(&mpo, &b, 0.5, 1.0, &b, &params(Some(1))).expect("sweep");
     assert!(result.converged);
     assert!((result.overlap - 0.8).abs() < 1e-12);
-    let last = result.sweeps.last().expect("a sweep");
+    let last = last_sweep(&result);
     assert!(last.max_rel_trunc_err < 1e-12);
     let expected = (2.25 / 1.25_f64.powi(2) - 0.8) / 0.8;
     assert!((result.rel_imbalance - expected).abs() < 1e-12);
@@ -430,7 +434,7 @@ fn a_discarded_solution_does_not_converge() {
     assert_eq!(result.overlap, 0.0);
     assert!(!result.converged);
     assert_eq!(result.rel_imbalance, f64::INFINITY);
-    let last = result.sweeps.last().expect("a sweep");
+    let last = last_sweep(&result);
     assert!((last.max_rel_trunc_err - 1.0).abs() < 1e-12);
 }
 
@@ -454,7 +458,7 @@ fn a_negative_overlap_does_not_converge() {
     let (result, _) =
         correction_vector_2site(&mpo, &b, 0.0, 1.0, &b, &params(Some(1))).expect("sweep");
     assert!(result.overlap < -0.05, "{}", result.overlap);
-    let last = result.sweeps.last().expect("a sweep");
+    let last = last_sweep(&result);
     assert!(last.overlap_change.expect("a second sweep") < 1e-12);
     assert!(last.all_solves_converged);
     assert!(!result.converged);
@@ -556,7 +560,7 @@ fn records_follow_the_sweeps() {
         let change = (pair[1].overlap - pair[0].overlap).abs();
         assert_eq!(pair[1].overlap_change, Some(change));
     }
-    let last = all.sweeps.last().expect("a sweep");
+    let last = last_sweep(&all);
     assert_eq!(all.overlap, last.overlap);
     assert_eq!(all.overlap, inner(&NativeBackend::new(), &b, &x));
     assert_eq!(last.max_bond, x.max_bond_dim());
