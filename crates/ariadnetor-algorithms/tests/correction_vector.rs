@@ -464,6 +464,22 @@ fn a_discarded_solution_does_not_converge() {
     assert!((last.max_rel_trunc_err - 1.0).abs() < 1e-12);
 }
 
+/// `H = σˣ ⊗ 1` changes only site 0, so only the left-to-right split, whose
+/// basis is that of site 0, discards `X`.
+#[test]
+fn the_truncation_error_covers_both_passes() {
+    let mut mpo = Mpo::identity(&[2, 2]);
+    *mpo.site_mut(0) = build_mpo_site_f64(1, 1, &[(0, 0, op_sp, 1.0), (0, 0, op_sm, 1.0)]);
+    let b = product_state_mps(2, 2);
+    let params = CorrectionVectorParams {
+        h_target_weight: 4.0,
+        ..params(Some(1))
+    };
+    let (result, _) = correction_vector_2site(&mpo, &b, 0.0, 1.0, &b, &params).expect("sweep");
+    assert!((result.overlap - 0.5).abs() < 1e-12);
+    assert!((last_sweep(&result).max_rel_trunc_err - 1.0).abs() < 1e-12);
+}
+
 /// On two sites every sweep repeats the same truncated solution, here one
 /// whose overlap with `b` is negative.
 #[test]
@@ -539,32 +555,42 @@ fn the_solution_at_another_frequency_is_a_valid_start() {
     assert!((x.site(0).norm().powi(2) / norm - 1.0).abs() < 1e-12);
 }
 
-/// `H` is 1 for a down spin on site 1, so `X = |↑↑⟩ + |↑↓⟩/2` for
-/// `b = |↑↑⟩ + |↑↓⟩`. One iteration gets there neither from zero nor from
-/// `−|↑↑⟩`, since both residuals mix the two eigenvalues.
-#[test]
-fn the_local_solves_start_from_the_current_state() {
+/// Whether every solve of a sweep over two sites converges in one iteration to
+/// the residual `tol`, from the state `x0[0]|↑↑⟩ + x0[1]|↑↓⟩`. `H` is 1 for a
+/// down spin on site 1, so `X = |↑↑⟩ + |↑↓⟩/2` for `b = |↑↑⟩ + |↑↓⟩`.
+fn converges_in_one_iteration(x0: [f64; 2], tol: f64) -> bool {
     let down = build_mpo_site_f64(1, 1, &[(0, 0, op_id, 0.5), (0, 0, op_sz, -0.5)]);
     let mut mpo = Mpo::identity(&[2, 2]);
     *mpo.site_mut(1) = down;
-    let state = |a, b| {
+    let state = |[a, b]: [f64; 2]| {
         let v = Host::shared().dense(vec![a, b, 0.0, 0.0], vec![4]);
         mps_from_vector(&v, &[2, 2])
     };
     let params = CorrectionVectorParams {
-        cg: CgParams {
-            max_iter: 1,
-            tol: 1e-10,
-        },
+        max_sweeps: 1,
+        cg: CgParams { max_iter: 1, tol },
         ..params(None)
     };
-    let run = |x0| {
-        let (result, _) =
-            correction_vector_2site(&mpo, &state(1.0, 1.0), 0.0, 1.0, &x0, &params).expect("sweep");
-        result.sweeps[0].all_solves_converged
-    };
-    assert!(run(state(1.0, 0.5)));
-    assert!(!run(state(-1.0, 0.0)));
+    let (result, _) =
+        correction_vector_2site(&mpo, &state([1.0, 1.0]), 0.0, 1.0, &state(x0), &params)
+            .expect("sweep");
+    result.sweeps[0].all_solves_converged
+}
+
+/// One iteration gets to `X` neither from zero nor from `−|↑↑⟩`, since both
+/// residuals mix the two eigenvalues.
+#[test]
+fn the_local_solves_start_from_the_current_state() {
+    assert!(converges_in_one_iteration([1.0, 0.5], 1e-10));
+    assert!(!converges_in_one_iteration([-1.0, 0.0], 1e-10));
+}
+
+/// The first of the two solves ends at a residual of 0.53, and the second, which
+/// starts from there, at 0.12.
+#[test]
+fn a_solve_that_misses_its_tolerance_early_in_a_sweep_counts() {
+    assert!(!converges_in_one_iteration([-1.0, 0.0], 0.2));
+    assert!(converges_in_one_iteration([-1.0, 0.0], 0.6));
 }
 
 #[test]
