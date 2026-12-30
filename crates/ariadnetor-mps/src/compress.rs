@@ -1,6 +1,6 @@
 //! Compression of MPOs.
 
-use ariadnetor_core::Scalar;
+use ariadnetor_core::{Scalar, all_finite};
 use ariadnetor_linalg::{LinalgError, TruncErrTarget, TruncSvdParams};
 use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, OpsFor};
 use num_traits::{Float, One, ToPrimitive, Zero};
@@ -18,7 +18,10 @@ impl<T: Scalar> Mpo<DenseStorage<T>, DenseLayout> {
     /// one, as long as their norm stays within `rel_tol` times the norm of all
     /// singular values at that bond. For `n` sites the Frobenius norm of the
     /// change of the operator is then at most `sqrt(n - 1) * rel_tol` times
-    /// that of the operator, up to rounding.
+    /// that of the operator, up to rounding. An element of a site that is
+    /// smaller than the norm of the site by nearly the whole range of the
+    /// scalar type can underflow, which is not detected and which the bound
+    /// does not cover.
     ///
     /// The Frobenius norm bounds an expectation value only loosely: the norm
     /// of the identity grows exponentially with the number of sites, so on a
@@ -35,9 +38,9 @@ impl<T: Scalar> Mpo<DenseStorage<T>, DenseLayout> {
     /// # Errors
     ///
     /// Returns [`LinalgError::InvalidArgument`] if `rel_tol` is negative or
-    /// not finite, and the error of the SVD if one fails, as it does when a
-    /// site holds a value that is not finite. The MPO is unchanged after an
-    /// error.
+    /// not finite, or if an element of the result overflows, and the error of
+    /// the SVD if one fails, as it does when a site holds a value that is not
+    /// finite. The MPO is unchanged after an error.
     ///
     /// # Panics
     ///
@@ -78,6 +81,12 @@ impl<T: Scalar> Mpo<DenseStorage<T>, DenseLayout> {
         for j in 0..n {
             let share = (exponent + j as i32).div_euclid(n as i32);
             scale_by_power_of_two(chain.site_mut(j), share);
+        }
+        if !chain.sites().iter().all(|s| all_finite(s.data_slice())) {
+            return Err(LinalgError::InvalidArgument(
+                "Mpo::compress: an element of the result exceeds the range of the scalar type"
+                    .into(),
+            ));
         }
         *self = chain;
         Ok(())

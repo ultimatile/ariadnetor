@@ -222,6 +222,23 @@ fn rejects_an_mpo_whose_neighboring_sites_do_not_fit() {
 }
 
 #[test]
+fn an_overflow_of_the_result_is_an_error() {
+    let id = DenseMpo::<f64>::identity(&[2; 2]);
+    let sites = id.sites().iter().map(|s| s.scaled(1.7e308)).collect();
+    let mpo = Mpo::from_sites(sites);
+
+    let mut compressed = mpo.clone();
+    let result = compressed.compress(&NativeBackend::new(), 1e-12);
+
+    let error = result.expect_err("the result overflows").to_string();
+    assert!(
+        error.contains("exceeds the range of the scalar type"),
+        "{error}"
+    );
+    assert_unchanged(&compressed, &mpo);
+}
+
+#[test]
 fn an_error_of_the_svd_leaves_the_mpo_as_it_was() {
     for j in 0..3 {
         let mut mpo = random_mpo::<f64>(&[(2, 2); 3], &[1, 3, 3, 1], 7);
