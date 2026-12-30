@@ -34,7 +34,7 @@
 use ariadnetor_core::{Scalar, try_real_from_f64};
 use ariadnetor_linalg::TruncSvdParams;
 use ariadnetor_mps::{BraketEnvs, CanonicalForm, Mpo, Mps, TensorChain, apply, inner};
-use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, DenseTensorData, Host};
+use ariadnetor_tensor::{DenseLayout, DenseStorage, Host};
 use num_traits::{Float, One, Zero};
 
 use crate::dmrg::SweepDirection;
@@ -263,47 +263,14 @@ fn quadratic_form<T: Scalar>(
     eta: T::Real,
 ) -> T::Real {
     let backend = Host::shared();
-    let shifted = subtract_scaled(mpo, identity, z);
+    let minus_z = T::from_real_imag(-z, T::Real::zero());
+    let shifted = Mpo::linear_combine(&[mpo, identity], &[T::one(), minus_z]);
     let shifted_x = apply(backend.as_ref(), &shifted, x, None);
     let norm_sq = |psi: &Mps<_, _>| {
         let norm: T::Real = psi.norm(backend.as_ref());
         norm * norm
     };
     norm_sq(&shifted_x) + eta * eta * norm_sq(x)
-}
-
-/// The MPO `a − z b` of two MPOs of at least 2 sites with outer bonds of
-/// dimension 1: the direct sum of the bonds, with the factor on site 0.
-fn subtract_scaled<T: Scalar>(
-    a: &Mpo<DenseStorage<T>, DenseLayout>,
-    b: &Mpo<DenseStorage<T>, DenseLayout>,
-    z: T::Real,
-) -> Mpo<DenseStorage<T>, DenseLayout> {
-    assert!(a.len() >= 2 && a.len() == b.len());
-    let order = a.site(0).order();
-    let join = |s: &DenseTensor<T>, t: &DenseTensor<T>, axis| {
-        let (s, t) = (s.reordered(order), t.reordered(order));
-        DenseTensor::from_data(DenseTensorData::concatenate(&[s.data(), t.data()], axis))
-    };
-    let zeros = |left: &DenseTensor<T>, right: &DenseTensor<T>| {
-        let (l, r) = (left.shape(), right.shape());
-        DenseTensor::zeros(vec![l[0], l[1], l[2], r[3]])
-    };
-    let last = a.len() - 1;
-    let sites = (0..=last)
-        .map(|j| {
-            let (sa, sb) = (a.site(j), b.site(j));
-            if j == 0 {
-                join(sa, &sb.scaled(-z), 3)
-            } else if j == last {
-                join(sa, sb, 0)
-            } else {
-                let top = join(sa, &zeros(sa, sb), 3);
-                join(&top, &join(&zeros(sb, sa), sb, 3), 0)
-            }
-        })
-        .collect();
-    Mpo::from_sites(sites)
 }
 
 /// The validated numbers of a run, in the real scalar type.

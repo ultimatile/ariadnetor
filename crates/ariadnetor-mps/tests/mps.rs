@@ -35,6 +35,8 @@ mod gate;
 mod inner_block_sparse;
 #[path = "mps/inner_product.rs"]
 mod inner_product;
+#[path = "mps/linear_combine.rs"]
+mod linear_combine;
 #[path = "mps/operators.rs"]
 mod operators;
 #[path = "mps/relative_target.rs"]
