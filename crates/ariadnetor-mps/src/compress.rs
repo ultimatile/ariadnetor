@@ -3,10 +3,11 @@
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::{LinalgError, TruncErrTarget, TruncSvdParams};
 use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, OpsFor};
-use num_traits::{Float, One, ToPrimitive, Zero};
+use num_traits::{Float, Zero};
 
 use crate::canonicalize::left_qr_step;
 use crate::chain::assert_bonds_match;
+use crate::power_of_two::{exponent_near, power_of_two_factors};
 use crate::truncate::left_trunc_step;
 use crate::{Mpo, SvdAbsorb, TensorChain};
 
@@ -102,25 +103,16 @@ impl<T: Scalar> Mpo<DenseStorage<T>, DenseLayout> {
     }
 }
 
-/// Divide `site` by a power of two chosen by its norm, and return the
-/// exponent.
+/// Divide `site` by a power of two near its norm, and return the exponent.
 fn take_exponent<T: Scalar>(site: &mut DenseTensor<T>) -> i32 {
-    let norm = site.norm();
-    if norm.is_zero() {
-        return 0;
-    }
-    // The norm of a site can overflow although its elements are finite.
-    let exponent = norm.min(T::Real::max_value()).log2().floor().to_i32();
-    let exponent = exponent.expect("the exponent of a finite float fits i32");
+    let exponent = exponent_near(site.norm());
     scale_by_power_of_two(site, -exponent);
     exponent
 }
 
-/// Multiply `site` by two to the power of `exponent`, in two steps because
-/// the power can leave the range of the scalar type where the result does not.
+/// Multiply `site` by two to the power of `exponent`.
 fn scale_by_power_of_two<T: Scalar>(site: &mut DenseTensor<T>, exponent: i32) {
-    let two = T::Real::one() + T::Real::one();
-    let half = exponent / 2;
-    site.scale(two.powi(half));
-    site.scale(two.powi(exponent - half));
+    for factor in power_of_two_factors::<T::Real>(exponent) {
+        site.scale(factor);
+    }
 }

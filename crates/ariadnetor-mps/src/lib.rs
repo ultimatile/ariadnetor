@@ -21,6 +21,7 @@ mod env_block_sparse;
 mod gate;
 mod inner;
 mod linear_combine;
+mod power_of_two;
 mod product;
 mod serialize;
 mod site_ops;

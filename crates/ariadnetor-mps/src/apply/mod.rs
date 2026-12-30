@@ -378,13 +378,26 @@ where
     let mut result_mps: Mps<BlockSparseStorage<T>, BlockSparseLayout<S>> = Mps::from_sites(tensors);
     result_mps.set_canonical_form(CanonicalForm::Mixed { center: n - 1 });
 
-    if let Some(trunc_params) = params {
-        let center = trunc_params.center.unwrap_or(0);
-        super::canonicalize::canonicalize_bsp(backend, &mut result_mps, center);
-        super::truncate::truncate_bsp(backend, &mut result_mps, trunc_params);
-    }
+    finish_bsp(backend, &mut result_mps, params);
 
     result_mps
+}
+
+/// Block-sparse counterpart of [`finish_dense`].
+fn finish_bsp<T, S, B>(
+    backend: &B,
+    result: &mut Mps<BlockSparseStorage<T>, BlockSparseLayout<S>>,
+    params: Option<&TruncateParams>,
+) where
+    T: Scalar,
+    S: Sector,
+    B: OpsFor<BlockSparseStorage<T>>,
+{
+    if let Some(trunc_params) = params {
+        let center = trunc_params.center.unwrap_or(0);
+        super::canonicalize::canonicalize_bsp(backend, result, center);
+        super::truncate::truncate_bsp(backend, result, trunc_params);
+    }
 }
 
 /// Conservative natural-rank estimate for the QR / SVD switch.
