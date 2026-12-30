@@ -19,6 +19,7 @@ mod env;
 mod env_block_sparse;
 mod gate;
 mod inner;
+mod linear_combine;
 mod serialize;
 mod site_ops;
 mod truncate;

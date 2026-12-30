@@ -137,6 +137,22 @@ pub(crate) fn random_mps<T: ariadnetor_core::Scalar<Real = f64>>(
     Mps::from_sites(sites)
 }
 
+/// Dense MPO with independent random entries, for the physical dimensions
+/// `(d_ket, d_bra)` in `phys` and bond dimensions `bonds`, boundaries included.
+pub(crate) fn random_mpo<T: ariadnetor_core::Scalar<Real = f64>>(
+    phys: &[(usize, usize)],
+    bonds: &[usize],
+    seed: u64,
+) -> Mpo<DenseStorage<T>, DenseLayout> {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let sites = phys
+        .iter()
+        .zip(bonds.windows(2))
+        .map(|(&(ket, bra), bond)| random_tensor(vec![bond[0], ket, bra, bond[1]], &mut rng))
+        .collect();
+    Mpo::from_sites(sites)
+}
+
 /// Single-basis-state dense MPS site for |phys_c⟩ with bond dim 1.
 pub(crate) fn dense_basis_site(phys_c: usize) -> DenseTensor<f64> {
     assert!(phys_c <= 1, "physical dim is 2 (charges 0, 1)");
@@ -255,15 +271,15 @@ pub(crate) fn is_isometric<T: ariadnetor_core::Scalar<Real = f64>>(
     })
 }
 
-/// Contract a dense chain into its full state tensor (any scalar type).
+/// Contract a dense chain over its bonds into one tensor (any scalar type).
 pub(crate) fn densify<T: ariadnetor_core::Scalar>(
     backend: &NativeBackend,
-    mps: &Mps<DenseStorage<T>, DenseLayout>,
+    chain: &impl TensorChain<DenseStorage<T>, DenseLayout>,
 ) -> DenseTensor<T> {
-    let mut acc = mps.site(0).clone();
-    for j in 1..mps.len() {
+    let mut acc = chain.site(0).clone();
+    for j in 1..chain.len() {
         let last = acc.rank() - 1;
-        acc = tensordot(backend, &acc, mps.site(j), &[last], &[0]).expect("chain contraction");
+        acc = tensordot(backend, &acc, chain.site(j), &[last], &[0]).expect("chain contraction");
     }
     acc
 }
