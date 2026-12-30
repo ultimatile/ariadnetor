@@ -24,7 +24,7 @@ pub use einsum::{ContractionPlan, EinsumExpr, compute_permutation};
 pub use label::LabelId;
 pub use norm::{NormAccumulator, combine_norms, scale_safe_norm};
 pub use numeric::try_real_from_f64;
-pub use scalar::Scalar;
+pub use scalar::{Scalar, all_finite};
 
 // Re-export num_complex for user convenience
 pub use num_complex::Complex;
