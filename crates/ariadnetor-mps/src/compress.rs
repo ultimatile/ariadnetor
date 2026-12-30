@@ -103,7 +103,8 @@ impl<T: Scalar> Mpo<DenseStorage<T>, DenseLayout> {
     }
 }
 
-/// Divide `site` by a power of two near its norm, and return the exponent.
+/// Divide `site` by a power of two chosen by its norm, and return the
+/// exponent.
 fn take_exponent<T: Scalar>(site: &mut DenseTensor<T>) -> i32 {
     let exponent = exponent_near(site.norm());
     scale_by_power_of_two(site, -exponent);

@@ -17,8 +17,8 @@ pub(crate) fn exponent_near<R: Float>(norm: R) -> i32 {
 /// Two factors whose product is two to the power of `exponent`.
 ///
 /// The power itself can leave the range of `R` where its product with a
-/// tensor does not. The factors stay in the range as long as the magnitude of
-/// `exponent` is at most twice the largest exponent of `R`.
+/// tensor does not. If `2^e` is the largest power of two that `R` can hold,
+/// the factors stay in the range for an `exponent` from `-2e` to `2e`.
 pub(crate) fn power_of_two_factors<R: Float>(exponent: i32) -> [R; 2] {
     let two = R::one() + R::one();
     let half = exponent / 2;
