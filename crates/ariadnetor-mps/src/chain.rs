@@ -113,3 +113,19 @@ macro_rules! impl_tensor_chain {
 
 impl_tensor_chain!(Mps);
 impl_tensor_chain!(Mpo);
+
+/// Panics with a message that names `caller` if two neighboring sites of
+/// `chain` disagree on the dimension of their bond.
+pub(crate) fn assert_bonds_match<St, L>(chain: &impl TensorChain<St, L>, caller: &str)
+where
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+{
+    for (bond, next) in chain.sites().iter().skip(1).enumerate() {
+        assert_eq!(
+            chain.bond_dim(bond),
+            next.shape()[0],
+            "{caller}: the sites next to bond {bond} disagree on its dimension"
+        );
+    }
+}

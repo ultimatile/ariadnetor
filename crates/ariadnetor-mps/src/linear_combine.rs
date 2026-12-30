@@ -3,6 +3,7 @@
 use ariadnetor_core::{Scalar, all_finite};
 use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, DenseTensorData, linear_combine};
 
+use crate::chain::assert_bonds_match;
 use crate::{Mpo, TensorChain};
 
 impl<T: Scalar> Mpo<DenseStorage<T>, DenseLayout> {
@@ -38,13 +39,7 @@ impl<T: Scalar> Mpo<DenseStorage<T>, DenseLayout> {
                 n,
                 "Mpo::linear_combine: the MPOs must have equal lengths"
             );
-            for (bond, pair) in mpo.sites().windows(2).enumerate() {
-                assert_eq!(
-                    pair[0].shape()[3],
-                    pair[1].shape()[0],
-                    "Mpo::linear_combine: the sites next to bond {bond} disagree on its dimension"
-                );
-            }
+            assert_bonds_match(*mpo, "Mpo::linear_combine");
         }
 
         let sites = (0..n)
