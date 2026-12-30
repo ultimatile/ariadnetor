@@ -126,13 +126,16 @@ fn rejects_different_physical_dimensions_on_one_site() {
     Mpo::linear_combine(&[&a, &b], &[1.0, 1.0]);
 }
 
-/// Each MPO is malformed at its bond, but the summed dimensions agree.
+/// Each MPO is malformed at its second bond, but the summed dimensions agree.
 #[test]
-#[should_panic(expected = "bond 0 disagree")]
+#[should_panic(expected = "Mpo::linear_combine: the sites next to bond 1 disagree")]
 fn rejects_an_mpo_whose_neighboring_sites_do_not_fit() {
-    let (narrow, wide) = (two_site(2, 2), two_site(2, 3));
+    let three_site = |bond| random_mpo::<f64>(&[(2, 2); 3], &bonds(3, bond), 8);
+    let (narrow, wide) = (three_site(2), three_site(3));
     let mix = |left: &DenseMpo<f64>, right: &DenseMpo<f64>| {
-        Mpo::from_sites(vec![left.site(0).clone(), right.site(1).clone()])
+        let mut sites = left.sites()[..2].to_vec();
+        sites.push(right.site(2).clone());
+        Mpo::from_sites(sites)
     };
     Mpo::linear_combine(&[&mix(&narrow, &wide), &mix(&wide, &narrow)], &[1.0, 1.0]);
 }

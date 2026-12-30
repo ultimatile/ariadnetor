@@ -114,8 +114,8 @@ macro_rules! impl_tensor_chain {
 impl_tensor_chain!(Mps);
 impl_tensor_chain!(Mpo);
 
-/// Panics if two neighboring sites of `chain` disagree on the dimension of
-/// their bond. `caller` starts the message.
+/// Panics with a message that names `caller` if two neighboring sites of
+/// `chain` disagree on the dimension of their bond.
 pub(crate) fn assert_bonds_match<St, L>(chain: &impl TensorChain<St, L>, caller: &str)
 where
     St: Storage + StorageFor<L>,
