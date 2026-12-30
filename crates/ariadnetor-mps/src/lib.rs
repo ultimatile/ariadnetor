@@ -14,12 +14,14 @@ mod absorb;
 mod apply;
 mod canonicalize;
 mod chain;
+mod compress;
 mod dispatch;
 mod env;
 mod env_block_sparse;
 mod gate;
 mod inner;
 mod linear_combine;
+mod product;
 mod serialize;
 mod site_ops;
 mod truncate;
@@ -46,6 +48,7 @@ pub use gate::GateCenter;
 pub use env::{BraketEnvError, BraketEnvOps, BraketEnvs};
 
 pub use chain::TensorChain;
+pub use compress::CompressError;
 // MPS serialization primitive: lossless, deterministic save/load for restart.
 pub use serialize::{
     MpsCodec, MpsIoError, MpsManifest, OrderTag, SiteMeta, load_mps, load_mps_from_path, save_mps,

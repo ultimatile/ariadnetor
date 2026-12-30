@@ -288,6 +288,18 @@ fn test_truncate_left_canonical_auto() {
     }
 }
 
+/// With the center at the last site the first SVD belongs to the left sweep.
+#[test]
+#[should_panic(expected = "trunc_svd failed during truncate")]
+fn test_truncate_panics_when_the_left_sweep_fails() {
+    let mut mps = make_4site_mps();
+    mps.site_mut(3).set([0, 0, 0], f64::NAN);
+    mps.set_canonical_form(CanonicalForm::Left);
+
+    let params = TruncateParams::from(target_only(TruncErrTarget::Relative(0.1)));
+    mps.truncate(&NativeBackend::new(), &params);
+}
+
 #[test]
 fn test_truncate_right_canonical_auto() {
     // Right canonical: all sites right-isometric, center should be site 0

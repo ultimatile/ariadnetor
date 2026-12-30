@@ -7,8 +7,8 @@ use ariadnetor_tensor::{DenseLayout, DenseStorage, linear_combine};
 
 use super::helpers::{densify, random_mpo, random_mps, relative_frobenius};
 
-type C64 = Complex<f64>;
-type DenseMpo<T> = Mpo<DenseStorage<T>, DenseLayout>;
+pub(super) type C64 = Complex<f64>;
+pub(super) type DenseMpo<T> = Mpo<DenseStorage<T>, DenseLayout>;
 
 /// `(d_ket, d_bra)` per site.
 const PHYS: [(usize, usize); 5] = [(2, 3), (3, 2), (2, 2), (1, 2), (3, 3)];
@@ -21,7 +21,7 @@ fn bonds(n: usize, inner: usize) -> Vec<usize> {
     bonds
 }
 
-fn reordered(mpo: &DenseMpo<C64>, order: MemoryOrder) -> DenseMpo<C64> {
+pub(super) fn reordered(mpo: &DenseMpo<C64>, order: MemoryOrder) -> DenseMpo<C64> {
     Mpo::from_sites(mpo.sites().iter().map(|s| s.reordered(order)).collect())
 }
 

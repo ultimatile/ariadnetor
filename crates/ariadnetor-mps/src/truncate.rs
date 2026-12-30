@@ -1,7 +1,7 @@
 //! Truncate: reduce bond dimensions of a tensor chain via SVD sweeps.
 
 use ariadnetor_core::{Scalar, combine_norms};
-use ariadnetor_linalg::{TruncSvdParams, diagonal_scale, trunc_svd};
+use ariadnetor_linalg::{LinalgError, TruncSvdParams, diagonal_scale, trunc_svd};
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, DenseLayout, DenseStorage, DenseTensor, OpsFor, Sector,
 };
@@ -69,7 +69,8 @@ where
     for j in (1..n).rev() {
         total_err = combine_norms(
             total_err,
-            left_trunc_step(chain, j, svd_params, absorb, backend),
+            left_trunc_step(chain, j, svd_params, absorb, backend)
+                .expect("trunc_svd failed during truncate"),
         );
     }
 
@@ -156,13 +157,14 @@ where
 }
 
 /// Left SVD step at site j: decompose, absorb into j-1 based on absorb mode.
-fn left_trunc_step<T, B, C>(
+/// An error of the SVD leaves the chain as it was.
+pub(crate) fn left_trunc_step<T, B, C>(
     chain: &mut C,
     j: usize,
     params: &TruncSvdParams,
     absorb: SvdAbsorb,
     backend: &B,
-) -> T::Real
+) -> Result<T::Real, LinalgError>
 where
     T: Scalar,
     B: OpsFor<DenseStorage<T>>,
@@ -172,8 +174,7 @@ where
         let site = chain.site(j);
         let orig_shape = site.shape().to_vec();
 
-        let (u, s, vt, err) =
-            trunc_svd(backend, site, 1, params).expect("trunc_svd failed during truncate");
+        let (u, s, vt, err) = trunc_svd(backend, site, 1, params)?;
 
         // Split Vt's fused column leg back into (chi, *orig[1..]).
         let reshape_vt =
@@ -210,7 +211,7 @@ where
 
     *chain.site_mut(j - 1) = new_prev;
 
-    err
+    Ok(err)
 }
 
 // ============================================================================

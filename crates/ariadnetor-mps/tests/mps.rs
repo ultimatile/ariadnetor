@@ -29,6 +29,8 @@ mod canonicalize;
 mod canonicalize_block_sparse;
 #[path = "mps/col_major.rs"]
 mod col_major;
+#[path = "mps/compress.rs"]
+mod compress;
 #[path = "mps/gate.rs"]
 mod gate;
 #[path = "mps/inner_block_sparse.rs"]
@@ -39,6 +41,8 @@ mod inner_product;
 mod linear_combine;
 #[path = "mps/operators.rs"]
 mod operators;
+#[path = "mps/product.rs"]
+mod product;
 #[path = "mps/relative_target.rs"]
 mod relative_target;
 #[path = "mps/truncate.rs"]
