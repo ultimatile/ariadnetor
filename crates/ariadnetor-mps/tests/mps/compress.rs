@@ -91,10 +91,9 @@ fn truncation_error_stays_within_the_bound() {
     }
 }
 
-/// The factor `c` of an MPO that is `c` times the identity with bond
-/// dimension 1. Its logarithm is summed over the sites, because a partial
-/// product can leave the range of `f64`.
-fn identity_factor<T: Scalar + ToPrimitive>(mpo: &DenseMpo<T>, tol: f64) -> f64 {
+/// `log2(c)` of an MPO that is `c > 0` times the identity with bond
+/// dimension 1.
+fn log2_identity_factor<T: Scalar + ToPrimitive>(mpo: &DenseMpo<T>, tol: f64) -> f64 {
     let (mut sign, mut log) = (1.0, 0.0);
     for site in mpo.sites() {
         assert_eq!(site.shape(), [1, 2, 2, 1]);
@@ -103,27 +102,31 @@ fn identity_factor<T: Scalar + ToPrimitive>(mpo: &DenseMpo<T>, tol: f64) -> f64 
         assert!((entry(1, 1) / c - 1.0).abs() < tol);
         assert!((entry(0, 1) / c).abs() < tol && (entry(1, 0) / c).abs() < tol);
         sign *= c.signum();
-        log += c.abs().ln();
+        log += c.abs().log2();
     }
-    sign * log.exp()
+    assert_eq!(sign, 1.0);
+    log
 }
 
-/// The norm of the operator, `2^151`, is beyond the range of `f32`.
+/// The norm of the operator on 300 sites, `2^151`, is beyond the range of
+/// `f32`.
 #[test]
-fn compresses_a_chain_whose_norm_overflows() {
-    let id = DenseMpo::<f32>::identity(&[2; 300]);
-    let mut twice = Mpo::linear_combine(&[&id, &id], &[1.0, 1.0]);
-    assert_eq!(twice.max_bond_dim(), 2);
+fn compresses_a_short_chain_and_one_whose_norm_overflows() {
+    for n in [2, 300] {
+        let id = DenseMpo::<f32>::identity(&vec![2; n]);
+        let mut twice = Mpo::linear_combine(&[&id, &id], &[1.0, 1.0]);
+        assert_eq!(twice.max_bond_dim(), 2);
 
-    twice
-        .compress(&NativeBackend::new(), 1e-4)
-        .expect("finite sites");
+        twice
+            .compress(&NativeBackend::new(), 1e-4)
+            .expect("finite sites");
 
-    assert_eq!(twice.max_bond_dim(), 1);
-    assert!((identity_factor(&twice, 1e-5) - 2.0).abs() < 1e-3);
-    for site in twice.sites() {
-        let norm = site.norm();
-        assert!((0.5..=4.0).contains(&norm), "{norm}");
+        assert_eq!(twice.max_bond_dim(), 1);
+        assert!((log2_identity_factor(&twice, 1e-5) - 1.0).abs() < 1e-3);
+        for site in twice.sites() {
+            let norm = site.norm();
+            assert!((0.5..=4.0).contains(&norm), "{norm}");
+        }
     }
 }
 
@@ -131,21 +134,28 @@ fn compresses_a_chain_whose_norm_overflows() {
 /// `f64`, or the norm of a single site overflows or is subnormal.
 #[test]
 fn keeps_an_operator_with_sites_of_extreme_norm() {
-    for scales in [
-        [1e-200, 1e-200, 1e200, 1e200],
-        [1e200, 1e200, 1e-200, 1e-200],
-        [1.7e308, 1.0 / 1.7e308, 1.0, 1.0],
-        [1.0, 1.0, 1.0 / 1.7e308, 1.7e308],
+    // `tiny` is 2^-1050, which `powi` would round to zero.
+    let (tiny, large) = (f64::MIN_POSITIVE * 2.0_f64.powi(-28), 2.0_f64.powi(700));
+    // The elements of the last result are subnormal, with fewer digits.
+    for (scales, tol) in [
+        (&[1e-200, 1e-200, 1e200, 1e200][..], 1e-11),
+        (&[1e200, 1e200, 1e-200, 1e-200], 1e-11),
+        (&[tiny, tiny, large, large, large], 1e-11),
+        (&[large, large, large, tiny, tiny], 1e-11),
+        (&[1e-200, 1.0, 1.0, 1.7e308], 1e-11),
+        (&[1.7e308, 1.0, 1.0, 1e-200], 1e-11),
+        (&[tiny; 3], 1e-6),
     ] {
-        let id = DenseMpo::<f64>::identity(&[2; 4]);
-        let sites = id.sites().iter().zip(scales).map(|(s, c)| s.scaled(c));
+        let id = DenseMpo::<f64>::identity(&vec![2; scales.len()]);
+        let sites = id.sites().iter().zip(scales).map(|(s, &c)| s.scaled(c));
         let mut mpo = Mpo::from_sites(sites.collect());
 
         mpo.compress(&NativeBackend::new(), 1e-12)
             .expect("finite sites");
 
-        let factor = identity_factor(&mpo, 1e-14);
-        assert!((factor - 1.0).abs() < 1e-11, "{scales:?}: {factor}");
+        let expected: f64 = scales.iter().map(|c| c.log2()).sum();
+        let error = (log2_identity_factor(&mpo, tol) - expected).abs();
+        assert!(error < tol, "{scales:?}: {error}");
     }
 }
 
@@ -163,8 +173,8 @@ fn zero_stays_zero() {
 
         assert_eq!(mpo.bond_dims(), [1, 1], "{zero_sites:?}");
         assert_eq!(densify(&backend, &mpo).norm(), 0.0, "{zero_sites:?}");
-        // The sites that carry no factor of the norm stay of order one.
-        assert!((mpo.site(2).norm() - 1.0).abs() < 1e-14, "{zero_sites:?}");
+        let norm = mpo.site(2).norm();
+        assert!((0.25..=4.0).contains(&norm), "{zero_sites:?}: {norm}");
     }
 }
 

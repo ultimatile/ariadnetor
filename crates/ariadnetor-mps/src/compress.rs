@@ -2,7 +2,7 @@
 
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::{LinalgError, TruncErrTarget, TruncSvdParams};
-use ariadnetor_tensor::{DenseLayout, DenseStorage, OpsFor};
+use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, OpsFor};
 use num_traits::{Float, One, ToPrimitive, Zero};
 
 use crate::canonicalize::left_qr_step;
@@ -55,50 +55,54 @@ impl<T: Scalar> Mpo<DenseStorage<T>, DenseLayout> {
         params.validate()?;
         assert_bonds_match(self, "Mpo::compress");
 
+        let n = self.len();
+        if n < 2 {
+            return Ok(());
+        }
+
+        // The operator is `chain` times two to the power of `exponent`. A
+        // step multiplies a factor into a neighboring site, so all sites are
+        // rescaled before the first one.
         let mut chain = self.clone();
-        let n = chain.len();
-        for j in 1..n {
-            with_rescaled_site(&mut chain, j - 1, |chain| {
-                left_qr_step(chain, j - 1, backend);
-            });
+        let mut exponent: i32 = (0..n).map(|j| take_exponent(chain.site_mut(j))).sum();
+        for j in 0..n - 1 {
+            exponent += take_exponent(chain.site_mut(j));
+            left_qr_step(&mut chain, j, backend);
         }
         for j in (1..n).rev() {
-            with_rescaled_site(&mut chain, j, |chain| {
-                left_trunc_step(chain, j, &params, SvdAbsorb::Right, backend)
-            })?;
+            exponent += take_exponent(chain.site_mut(j));
+            left_trunc_step(&mut chain, j, &params, SvdAbsorb::Right, backend)?;
+        }
+
+        // The shares differ by at most one and add up to `exponent`.
+        for j in 0..n {
+            let share = (exponent + j as i32).div_euclid(n as i32);
+            scale_by_power_of_two(chain.site_mut(j), share);
         }
         *self = chain;
         Ok(())
     }
 }
 
-/// Run `step`, which decomposes site `j` and passes one factor on to a
-/// neighbor, with the site divided by a power of two chosen by its norm, and
-/// multiply the factor that stays at site `j` by that power.
-///
-/// This does not change the operator, and it keeps the norm of the site out of
-/// the factor passed on, which would otherwise grow from site to site.
-fn with_rescaled_site<T: Scalar, R>(
-    chain: &mut Mpo<DenseStorage<T>, DenseLayout>,
-    j: usize,
-    step: impl FnOnce(&mut Mpo<DenseStorage<T>, DenseLayout>) -> R,
-) -> R {
-    let one = T::Real::one();
-    let two = one + one;
-    let norm = chain.site(j).norm();
-    let power = if norm.is_zero() {
-        one
-    } else {
-        // Within these bounds the power and its reciprocal are both finite
-        // and nonzero.
-        let norm = norm
-            .max(T::Real::min_positive_value())
-            .min(T::Real::max_value() / two);
-        let exponent = norm.log2().floor().to_i32();
-        two.powi(exponent.expect("the exponent of a finite float fits i32"))
-    };
-    chain.site_mut(j).scale(power.recip());
-    let result = step(chain);
-    chain.site_mut(j).scale(power);
-    result
+/// Divide `site` by a power of two chosen by its norm, and return the
+/// exponent.
+fn take_exponent<T: Scalar>(site: &mut DenseTensor<T>) -> i32 {
+    let norm = site.norm();
+    if norm.is_zero() {
+        return 0;
+    }
+    // The norm of a site can overflow although its elements are finite.
+    let exponent = norm.min(T::Real::max_value()).log2().floor().to_i32();
+    let exponent = exponent.expect("the exponent of a finite float fits i32");
+    scale_by_power_of_two(site, -exponent);
+    exponent
+}
+
+/// Multiply `site` by two to the power of `exponent`, in two steps because
+/// the power can leave the range of the scalar type where the result does not.
+fn scale_by_power_of_two<T: Scalar>(site: &mut DenseTensor<T>, exponent: i32) {
+    let two = T::Real::one() + T::Real::one();
+    let half = exponent / 2;
+    site.scale(two.powi(half));
+    site.scale(two.powi(exponent - half));
 }
