@@ -48,6 +48,7 @@ pub use gate::GateCenter;
 pub use env::{BraketEnvError, BraketEnvOps, BraketEnvs};
 
 pub use chain::TensorChain;
+pub use compress::CompressError;
 // MPS serialization primitive: lossless, deterministic save/load for restart.
 pub use serialize::{
     MpsCodec, MpsIoError, MpsManifest, OrderTag, SiteMeta, load_mps, load_mps_from_path, save_mps,

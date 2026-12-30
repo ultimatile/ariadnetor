@@ -2,7 +2,7 @@
 
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::LinalgError;
-use ariadnetor_mps::{CanonicalForm, Mpo, Qubit, TensorChain, braket};
+use ariadnetor_mps::{CanonicalForm, CompressError, Mpo, Qubit, TensorChain, braket};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::DenseTensor;
 use num_traits::ToPrimitive;
@@ -134,29 +134,34 @@ fn compresses_a_short_chain_and_one_whose_norm_overflows() {
 /// `f64`, or the norm of a single site overflows or is subnormal.
 #[test]
 fn keeps_an_operator_with_sites_of_extreme_norm() {
-    // `tiny` is 2^-1050, which `powi` would round to zero.
-    let (tiny, large) = (f64::MIN_POSITIVE * 2.0_f64.powi(-28), 2.0_f64.powi(700));
-    // The elements of the last result are subnormal, with fewer digits.
-    for (scales, tol) in [
-        (&[1e-200, 1e-200, 1e200, 1e200][..], 1e-11),
-        (&[1e200, 1e200, 1e-200, 1e-200], 1e-11),
-        (&[tiny, tiny, large, large, large], 1e-11),
-        (&[large, large, large, tiny, tiny], 1e-11),
-        (&[1e-200, 1.0, 1.0, 1.7e308], 1e-11),
-        (&[1.7e308, 1.0, 1.0, 1e-200], 1e-11),
-        (&[tiny; 3], 1e-6),
+    let large = 2.0_f64.powi(700);
+    for scales in [
+        &[1e-200, 1e-200, 1e200, 1e200][..],
+        &[1e200, 1e200, 1e-200, 1e-200],
+        &[SUBNORMAL, SUBNORMAL, large, large, large],
+        &[large, large, large, SUBNORMAL, SUBNORMAL],
+        &[1e-200, 1.0, 1.0, 1.7e308],
+        &[1.7e308, 1.0, 1.0, 1e-200],
     ] {
-        let id = DenseMpo::<f64>::identity(&vec![2; scales.len()]);
-        let sites = id.sites().iter().zip(scales).map(|(s, &c)| s.scaled(c));
-        let mut mpo = Mpo::from_sites(sites.collect());
+        let mut mpo = scaled_identity(scales);
 
         mpo.compress(&NativeBackend::new(), 1e-12)
             .expect("finite sites");
 
         let expected: f64 = scales.iter().map(|c| c.log2()).sum();
-        let error = (log2_identity_factor(&mpo, tol) - expected).abs();
-        assert!(error < tol, "{scales:?}: {error}");
+        let error = (log2_identity_factor(&mpo, 1e-14) - expected).abs();
+        assert!(error < 1e-11, "{scales:?}: {error}");
     }
+}
+
+/// `2^-1050`, which `powi` would round to zero.
+const SUBNORMAL: f64 = f64::MIN_POSITIVE / (1 << 28) as f64;
+
+/// The identity on spins 1/2, with site `j` multiplied by `scales[j]`.
+fn scaled_identity(scales: &[f64]) -> DenseMpo<f64> {
+    let id = DenseMpo::<f64>::identity(&vec![2; scales.len()]);
+    let sites = id.sites().iter().zip(scales).map(|(s, &c)| s.scaled(c));
+    Mpo::from_sites(sites.collect())
 }
 
 #[test]
@@ -187,6 +192,14 @@ fn assert_unchanged(actual: &DenseMpo<f64>, expected: &DenseMpo<f64>) {
     }
 }
 
+/// The error of compressing `mpo`, which must leave it unchanged.
+fn compress_error(mpo: &DenseMpo<f64>, rel_tol: f64) -> CompressError {
+    let mut compressed = mpo.clone();
+    let result = compressed.compress(&NativeBackend::new(), rel_tol);
+    assert_unchanged(&compressed, mpo);
+    result.expect_err("the compression must fail")
+}
+
 #[test]
 fn an_mpo_without_a_bond_stays_as_it_is() {
     for mpo in [random_mpo::<f64>(&[(2, 3)], &[1, 1], 5), Mpo::empty()] {
@@ -203,14 +216,15 @@ fn rejects_an_invalid_tolerance() {
     for bonds in [&[1, 1][..], &[1, 2, 2, 1]] {
         let mpo = random_mpo::<f64>(&vec![(2, 2); bonds.len() - 1], bonds, 6);
         for rel_tol in [-1e-3, f64::NAN, f64::INFINITY] {
-            let mut compressed = mpo.clone();
-            let result = compressed.compress(&NativeBackend::new(), rel_tol);
+            let error = compress_error(&mpo, rel_tol);
             assert!(
-                matches!(result, Err(LinalgError::InvalidArgument(_))),
-                "{} sites, rel_tol = {rel_tol}: {result:?}",
+                matches!(
+                    error,
+                    CompressError::Linalg(LinalgError::InvalidArgument(_))
+                ),
+                "{} sites, rel_tol = {rel_tol}: {error:?}",
                 mpo.len()
             );
-            assert_unchanged(&compressed, &mpo);
         }
     }
 }
@@ -222,20 +236,14 @@ fn rejects_an_mpo_whose_neighboring_sites_do_not_fit() {
 }
 
 #[test]
-fn an_overflow_of_the_result_is_an_error() {
-    let id = DenseMpo::<f64>::identity(&[2; 2]);
-    let sites = id.sites().iter().map(|s| s.scaled(1.7e308)).collect();
-    let mpo = Mpo::from_sites(sites);
-
-    let mut compressed = mpo.clone();
-    let result = compressed.compress(&NativeBackend::new(), 1e-12);
-
-    let error = result.expect_err("the result overflows").to_string();
-    assert!(
-        error.contains("exceeds the range of the scalar type"),
-        "{error}"
-    );
-    assert_unchanged(&compressed, &mpo);
+fn a_result_out_of_range_is_an_error() {
+    for scale in [1.7e308, SUBNORMAL, f64::from_bits(1)] {
+        let error = compress_error(&scaled_identity(&[scale; 2]), 1e-12);
+        assert!(
+            matches!(error, CompressError::OutOfRange),
+            "scale {scale}: {error:?}"
+        );
+    }
 }
 
 #[test]
@@ -245,10 +253,10 @@ fn an_error_of_the_svd_leaves_the_mpo_as_it_was() {
         mpo.site_mut(j).set([0, 1, 0, 0], f64::INFINITY);
         mpo.set_canonical_form(CanonicalForm::Mixed { center: 1 });
 
-        let mut compressed = mpo.clone();
-        let result = compressed.compress(&NativeBackend::new(), 1e-12);
-
-        assert!(result.is_err(), "site {j}");
-        assert_unchanged(&compressed, &mpo);
+        let error = compress_error(&mpo, 1e-12);
+        assert!(
+            matches!(error, CompressError::Linalg(LinalgError::Backend(_))),
+            "site {j}: {error:?}"
+        );
     }
 }
