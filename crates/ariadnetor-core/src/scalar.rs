@@ -6,7 +6,7 @@
 //! `DenseTensorData<Complex<T: Float>>`.
 
 use num_complex::Complex;
-use num_traits::{One, Zero};
+use num_traits::{Float, One, Zero};
 
 use crate::backend::DispatchScalar;
 
@@ -211,6 +211,13 @@ impl Scalar for Complex<f64> {
     fn from_real_imag(re: Self::Real, im: Self::Real) -> Self {
         Complex::new(re, im)
     }
+}
+
+/// Whether the real and imaginary parts of every value are finite.
+pub fn all_finite<T: Scalar>(values: &[T]) -> bool {
+    values
+        .iter()
+        .all(|v| v.re().is_finite() && v.im().is_finite())
 }
 
 #[cfg(test)]

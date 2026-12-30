@@ -2,9 +2,9 @@
 //! conditions the shared sketch imposes, zero-coefficient pruning, and
 //! the coefficient-weighted panel/site combiner.
 
-use ariadnetor_core::Scalar;
+use ariadnetor_core::{Scalar, all_finite};
 use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, linear_combine};
-use num_traits::{Float, One, Zero};
+use num_traits::{One, Zero};
 
 use super::super::super::chain::TensorChain;
 use super::super::super::types::SumTerm;
@@ -24,12 +24,7 @@ pub(crate) type DenseTerm<'a, T> = SumTerm<'a, DenseStorage<T>, DenseLayout>;
 pub(super) fn validate_terms<T: Scalar>(terms: &[DenseTerm<'_, T>], coeffs: &[T]) -> usize {
     assert!(!terms.is_empty(), "terms must be non-empty");
     assert_eq!(coeffs.len(), terms.len(), "one coefficient per term");
-    assert!(
-        coeffs
-            .iter()
-            .all(|c| c.re().is_finite() && c.im().is_finite()),
-        "coefficients must be finite"
-    );
+    assert!(all_finite(coeffs), "coefficients must be finite");
     let n = terms[0].1.len();
     assert!(n > 0, "must have at least one site");
     for (op, psi) in terms {

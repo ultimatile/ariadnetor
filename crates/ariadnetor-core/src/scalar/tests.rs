@@ -132,3 +132,26 @@ fn test_from_real_imag_f32() {
     let x = f32::from_real_imag(2.5, 999.0);
     assert_eq!(x, 2.5);
 }
+
+#[test]
+fn all_finite_checks_both_parts_of_every_value() {
+    fn check<R>()
+    where
+        R: Scalar<Real = R> + Float,
+        Complex<R>: Scalar<Real = R>,
+    {
+        let (one, max) = (R::one(), R::max_value());
+        let z = Complex::new(one, one);
+        assert!(all_finite::<R>(&[]));
+        assert!(all_finite(&[one, max, -max]));
+        assert!(all_finite(&[z, Complex::new(max, -max)]));
+        for bad in [R::nan(), R::infinity(), R::neg_infinity()] {
+            assert!(!all_finite(&[one, bad]));
+            assert!(!all_finite(&[bad, one]));
+            assert!(!all_finite(&[z, Complex::new(bad, one)]));
+            assert!(!all_finite(&[z, Complex::new(one, bad)]));
+        }
+    }
+    check::<f32>();
+    check::<f64>();
+}

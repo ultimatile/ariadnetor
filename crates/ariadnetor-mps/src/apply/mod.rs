@@ -17,7 +17,7 @@ pub(crate) use variational::{apply_variational_bsp, apply_variational_dense};
 
 use std::num::NonZeroUsize;
 
-use ariadnetor_core::Scalar;
+use ariadnetor_core::{Scalar, all_finite};
 use ariadnetor_linalg::{
     TruncSvdParams, contract, diagonal_scale, fuse_legs_block_sparse_with_backend,
     permute_block_sparse_with_backend, qr, tensordot, trunc_svd,
@@ -41,11 +41,8 @@ use super::types::{ApplyError, CanonicalForm, Mpo, Mps, TruncateParams};
 /// so the error type stays non-generic. Shared across apply methods so
 /// a future fallible method reuses the same boundary predicate.
 pub(crate) fn check_finite<T: Scalar>(site: usize, t: &DenseTensor<T>) -> Result<(), ApplyError> {
-    use num_traits::{Float, ToPrimitive};
-    if t.data_slice()
-        .iter()
-        .all(|x| x.re().is_finite() && x.im().is_finite())
-    {
+    use num_traits::ToPrimitive;
+    if all_finite(t.data_slice()) {
         Ok(())
     } else {
         Err(ApplyError::NonFinite {

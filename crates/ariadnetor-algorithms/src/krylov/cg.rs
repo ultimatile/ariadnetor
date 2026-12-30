@@ -9,7 +9,7 @@
 //! CG solves that system without complex shifts, at the price of a
 //! condition number that is the square of that of `z + iη − H`.
 
-use ariadnetor_core::Scalar;
+use ariadnetor_core::{Scalar, all_finite};
 use ariadnetor_tensor::DenseTensor;
 use num_traits::{Float, One, Zero};
 
@@ -268,11 +268,7 @@ where
     }
 
     let relative_residual = residual(op, rhs, &x).norm() / rhs_norm;
-    let solution_is_finite = x
-        .data_slice()
-        .iter()
-        .all(|v| v.re().is_finite() && v.im().is_finite());
-    if !solution_is_finite || !relative_residual.is_finite() {
+    if !all_finite(x.data_slice()) || !relative_residual.is_finite() {
         return Err(CgError::NonFiniteResult {
             iters,
             relative_residual: to_f64_or_nan(relative_residual),
