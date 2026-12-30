@@ -40,11 +40,11 @@ impl<T: Scalar> Mpo<DenseStorage<T>, DenseLayout> {
     /// tolerance and be discarded.
     ///
     /// The method is the rescaled SVD of Hubig, McCulloch and Schollwöck,
-    /// [arXiv:1611.02498](https://arxiv.org/abs/1611.02498), which spreads the
-    /// norm of the operator over the sites, so that it does not overflow on a
-    /// long chain. The sites of the result are therefore not normalized, and
-    /// its canonical form is `Unknown`. An MPO of fewer than two sites stays
-    /// as it is.
+    /// [arXiv:1611.02498](https://arxiv.org/abs/1611.02498), which leaves the
+    /// norm of the operator spread over the sites, so that it does not
+    /// overflow on a long chain. The sites of the result are therefore not
+    /// normalized, and its canonical form is `Unknown`. An MPO of fewer than
+    /// two sites stays as it is.
     ///
     /// # Errors
     ///
@@ -75,26 +75,24 @@ impl<T: Scalar> Mpo<DenseStorage<T>, DenseLayout> {
             return Ok(());
         }
 
-        // The operator is `chain` times two to the power of `exponent`. A
-        // step multiplies a factor into a neighboring site, so all sites are
-        // rescaled before the first one.
+        // The operator is `chain` with each site `j` multiplied by two to the
+        // power of `exponents[j]`. A step multiplies a factor into a
+        // neighboring site, so all sites are rescaled before the first one.
         let mut chain = self.clone();
-        let mut exponent: i64 = (0..n).map(|j| take_exponent(chain.site_mut(j))).sum();
-        for j in 0..n - 1 {
-            exponent += take_exponent(chain.site_mut(j));
+        let mut exponents: Vec<i32> = (0..n).map(|j| take_exponent(chain.site_mut(j))).collect();
+        for (j, exponent) in exponents.iter_mut().enumerate().take(n - 1) {
+            *exponent += take_exponent(chain.site_mut(j));
             left_qr_step(&mut chain, j, backend);
         }
         for j in (1..n).rev() {
-            exponent += take_exponent(chain.site_mut(j));
+            exponents[j] += take_exponent(chain.site_mut(j));
             left_trunc_step(&mut chain, j, &params, SvdAbsorb::Right, backend)?;
         }
 
-        // The shares differ by at most one and add up to `exponent`.
-        for j in 0..n {
-            let share = (exponent + j as i64).div_euclid(n as i64);
+        for (j, exponent) in exponents.into_iter().enumerate() {
             let site = chain.site_mut(j);
             let is_zero = site.norm().is_zero();
-            scale_by_power_of_two(site, share);
+            scale_by_power_of_two(site, exponent);
             if !is_zero && !site.norm().is_normal() {
                 return Err(CompressError::OutOfRange);
             }
@@ -106,23 +104,23 @@ impl<T: Scalar> Mpo<DenseStorage<T>, DenseLayout> {
 
 /// Divide `site` by a power of two chosen by its norm, and return the
 /// exponent.
-fn take_exponent<T: Scalar>(site: &mut DenseTensor<T>) -> i64 {
+fn take_exponent<T: Scalar>(site: &mut DenseTensor<T>) -> i32 {
     let norm = site.norm();
     if norm.is_zero() {
         return 0;
     }
     // The norm of a site can overflow although its elements are finite.
-    let exponent = norm.min(T::Real::max_value()).log2().floor().to_i64();
-    let exponent = exponent.expect("the exponent of a finite float is an integer");
+    let exponent = norm.min(T::Real::max_value()).log2().floor().to_i32();
+    let exponent = exponent.expect("the exponent of a finite float fits i32");
     scale_by_power_of_two(site, -exponent);
     exponent
 }
 
 /// Multiply `site` by two to the power of `exponent`, in two steps because
 /// the power can leave the range of the scalar type where the result does not.
-fn scale_by_power_of_two<T: Scalar>(site: &mut DenseTensor<T>, exponent: i64) {
+fn scale_by_power_of_two<T: Scalar>(site: &mut DenseTensor<T>, exponent: i32) {
     let two = T::Real::one() + T::Real::one();
     let half = exponent / 2;
-    site.scale(two.powi(half as i32));
-    site.scale(two.powi((exponent - half) as i32));
+    site.scale(two.powi(half));
+    site.scale(two.powi(exponent - half));
 }

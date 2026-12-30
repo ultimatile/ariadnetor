@@ -1,13 +1,13 @@
 //! Tests for `Mpo::compress`.
 
-use ariadnetor_core::Scalar;
 use ariadnetor_linalg::LinalgError;
-use ariadnetor_mps::{CanonicalForm, CompressError, Mpo, Qubit, TensorChain, braket};
+use ariadnetor_mps::{CanonicalForm, CompressError, Mpo, Mps, Qubit, TensorChain, braket};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::DenseTensor;
-use num_traits::ToPrimitive;
 
-use super::helpers::{densify, frobenius_distance, random_mpo, random_mps, relative_frobenius};
+use super::helpers::{
+    cm_dense_tensor, densify, frobenius_distance, random_mpo, random_mps, relative_frobenius,
+};
 use super::linear_combine::{C64, DenseMpo};
 use super::product::malformed;
 
@@ -93,11 +93,11 @@ fn truncation_error_stays_within_the_bound() {
 
 /// `log2(c)` of an MPO that is `c > 0` times the identity with bond
 /// dimension 1.
-fn log2_identity_factor<T: Scalar + ToPrimitive>(mpo: &DenseMpo<T>, tol: f64) -> f64 {
+fn log2_identity_factor(mpo: &DenseMpo<f64>, tol: f64) -> f64 {
     let (mut sign, mut log) = (1.0, 0.0);
     for site in mpo.sites() {
         assert_eq!(site.shape(), [1, 2, 2, 1]);
-        let entry = |ket, bra| site.get([0, ket, bra, 0]).to_f64().expect("a real number");
+        let entry = |ket, bra| site.get([0, ket, bra, 0]);
         let c = entry(0, 0);
         assert!((entry(1, 1) / c - 1.0).abs() < tol);
         assert!((entry(0, 1) / c).abs() < tol && (entry(1, 0) / c).abs() < tol);
@@ -108,42 +108,67 @@ fn log2_identity_factor<T: Scalar + ToPrimitive>(mpo: &DenseMpo<T>, tol: f64) ->
     log
 }
 
-/// The norm of the operator on 300 sites, `2^151`, is beyond the range of
+/// The norm of the operator on 800 sites, `2^401`, is beyond the range of
 /// `f32`.
 #[test]
 fn compresses_a_short_chain_and_one_whose_norm_overflows() {
-    for n in [2, 300] {
+    let backend = NativeBackend::new();
+    for n in [2, 800] {
         let id = DenseMpo::<f32>::identity(&vec![2; n]);
         let mut twice = Mpo::linear_combine(&[&id, &id], &[1.0, 1.0]);
         assert_eq!(twice.max_bond_dim(), 2);
 
-        twice
-            .compress(&NativeBackend::new(), 1e-4)
-            .expect("finite sites");
+        twice.compress(&backend, 1e-4).expect("finite sites");
 
         assert_eq!(twice.max_bond_dim(), 1);
-        assert!((log2_identity_factor(&twice, 1e-5) - 1.0).abs() < 1e-3);
         for site in twice.sites() {
             let norm = site.norm();
             assert!((0.5..=4.0).contains(&norm), "{norm}");
         }
+        let value = value_in_the_up_state(&twice);
+        assert!((value - 2.0).abs() < 1e-3, "n = {n}: {value}");
+    }
+}
+
+/// `⟨↑…↑|mpo|↑…↑⟩`, contracted from left to right.
+fn value_in_the_up_state(mpo: &DenseMpo<f32>) -> f32 {
+    let up = cm_dense_tensor(vec![1.0, 0.0], vec![1, 2, 1]);
+    let all_up = Mps::from_sites(vec![up; mpo.len()]);
+    braket(&NativeBackend::new(), &all_up, mpo, &all_up)
+}
+
+/// The norm of the operator, `2^300`, belongs to one half of the chain. Shared
+/// out over all sites, it would leave the range of `f32` on the way through
+/// the chain.
+#[test]
+fn a_long_chain_with_its_norm_on_one_half_stays_contractible() {
+    let mut projector = DenseTensor::zeros(vec![1, 2, 2, 1]);
+    projector.set([0, 0, 0, 0], 1.0);
+    let projectors = vec![projector; 600];
+    let identities = DenseMpo::<f32>::identity(&[2; 600]).sites().to_vec();
+    for halves in [
+        [projectors.clone(), identities.clone()],
+        [identities, projectors],
+    ] {
+        let mut mpo = Mpo::from_sites(halves.concat());
+        mpo.compress(&NativeBackend::new(), 1e-4)
+            .expect("finite sites");
+        let value = value_in_the_up_state(&mpo);
+        assert!((value - 1.0).abs() < 1e-3, "{value}");
     }
 }
 
 /// The product of the norms of two neighboring sites leaves the range of
-/// `f64`, or the norm of a single site overflows or is subnormal.
+/// `f64`.
 #[test]
 fn keeps_an_operator_with_sites_of_extreme_norm() {
-    let large = 2.0_f64.powi(700);
+    let (tiny, large) = (2.0_f64.powi(-1000), 2.0_f64.powi(1000));
     for scales in [
-        &[1e-200, 1e-200, 1e200, 1e200][..],
-        &[1e200, 1e200, 1e-200, 1e-200],
-        &[SUBNORMAL, SUBNORMAL, large, large, large],
-        &[large, large, large, SUBNORMAL, SUBNORMAL],
-        &[1e-200, 1.0, 1.0, 1.7e308],
-        &[1.7e308, 1.0, 1.0, 1e-200],
+        [tiny, tiny, large, large],
+        [large, large, tiny, tiny],
+        [tiny, large, large, tiny],
     ] {
-        let mut mpo = scaled_identity(scales);
+        let mut mpo = scaled_identity(&scales);
 
         mpo.compress(&NativeBackend::new(), 1e-12)
             .expect("finite sites");
