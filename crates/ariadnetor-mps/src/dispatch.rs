@@ -506,9 +506,7 @@ where
     /// reaches a result boundary of the underlying SRC sweep, or when an
     /// elementwise-finite panel's column norm overflow degenerates that
     /// sweep's QR factorization; `self` is left unmodified in either
-    /// case. See
-    /// [`ApplyMethod::SuccessiveRandomized`](super::types::ApplyMethod::SuccessiveRandomized)
-    /// for the exact contract.
+    /// case. See [`ApplyError::NonFinite`] for the exact contract.
     pub fn round_successive_randomized<T, B>(
         &mut self,
         backend: &B,

@@ -423,11 +423,11 @@ fn halves_outside_the_range_are_combined() {
 #[test]
 fn products_of_two_sites_outside_the_range_are_combined() {
     let (_, unit) = product_pair::<f64>(3, |_| 1.0);
-    for small in [1e-200, 1e200] {
+    for factor in [1e-200, 1e200] {
         for j in 0..3 {
-            let amplitude = |i| if i == j { small } else { 1.0 / small };
+            let amplitude = |i| if i == j { factor } else { 1.0 / factor };
             let (mut op, psi) = product_pair::<f64>(3, amplitude);
-            op.site_mut(j).scale(small);
+            op.site_mut(j).scale(factor);
             let out = run(&(op, psi), src(1));
             let overlap: f64 = inner(&NativeBackend::new(), &unit, &out);
             assert!((overlap - 1.0).abs() < 1e-10, "site {j}: overlap {overlap}");
@@ -487,7 +487,8 @@ fn forbidden_charge_gives_the_zero_state() {
     assert_eq!(finished.norm(&backend), 0.0);
     let out = run(&pair, src(4));
     assert_eq!(out.norm(&backend), 0.0);
-    // The bonds of `out` have dimension zero, which a second apply accepts.
+    // A bond of `out` has dimension zero, which a second apply accepts.
+    assert!(out.sites().iter().any(|site| site.shape()[0] == 0));
     let again = run(&(pair.0, out), src(4));
     assert_eq!(again.norm(&backend), 0.0);
 }

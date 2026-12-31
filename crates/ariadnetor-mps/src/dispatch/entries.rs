@@ -170,7 +170,7 @@ where
 /// result boundary of the sweep (a growth round's summed sketch panel or
 /// an assembled site tensor), or when an elementwise-finite panel's
 /// column norm overflow degenerates the sweep's QR factorization. See
-/// [`ApplyMethod::SuccessiveRandomized`] for the exact contract.
+/// [`ApplyError::NonFinite`] for the exact contract.
 pub fn apply_sum_successive_randomized<T, St, L, B>(
     backend: &B,
     terms: &[SumTerm<'_, St, L>],
