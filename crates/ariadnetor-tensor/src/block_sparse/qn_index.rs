@@ -12,7 +12,7 @@ use crate::sector::Sector;
 /// - `blocks` is sorted by sector (`Ord`)
 /// - No duplicate sectors
 /// - Every block dimension is > 0
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QNIndex<S: Sector> {
     /// Sector → block dimension pairs, sorted by sector, no duplicates.
     blocks: Vec<(S, usize)>,

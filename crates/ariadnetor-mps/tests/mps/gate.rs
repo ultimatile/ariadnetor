@@ -1,4 +1,4 @@
-//! Tests for `Mps::apply_two_site_gate`.
+//! Tests for `Mps::apply_two_site_gate` on dense chains.
 //!
 //! References are dense: the chain is contracted to its full state tensor
 //! and the gate is applied to the two physical axes directly. Gates are
@@ -33,7 +33,7 @@ const PHYS: [usize; 5] = [2, 3, 2, 3, 2];
 /// Bond dimensions of the 5-site fixture, boundaries included.
 const BONDS: [usize; 6] = [1, 2, 4, 4, 3, 1];
 
-const NO_TRUNC: TruncSvdParams = TruncSvdParams {
+pub(super) const NO_TRUNC: TruncSvdParams = TruncSvdParams {
     chi_max: None,
     target_trunc_err: None,
 };
@@ -67,12 +67,12 @@ fn unitary_gate(d_l: usize, d_r: usize, seed: u64) -> DenseTensor<Complex<f64>> 
 }
 
 /// The full state tensor `(1, d_0, ..., d_{N-1}, 1)` in column-major order.
-fn dense_state<T: Scalar>(mps: &DenseMps<T>) -> DenseTensor<T> {
+pub(super) fn dense_state<T: Scalar>(mps: &DenseMps<T>) -> DenseTensor<T> {
     densify(&NativeBackend::new(), mps).reordered(MemoryOrder::ColumnMajor)
 }
 
 /// Apply `gate` to physical axes `site + 1`, `site + 2` of a dense state.
-fn apply_gate_dense<T: Scalar>(
+pub(super) fn apply_gate_dense<T: Scalar>(
     state: &DenseTensor<T>,
     gate: &DenseTensor<T>,
     site: usize,

@@ -93,6 +93,20 @@ fn qnindex_reversed_flips_only_the_direction() {
     }
 }
 
+/// The order in which the blocks are given does not matter.
+#[test]
+fn qnindex_equality_compares_sectors_dimensions_and_direction() {
+    let leg = QNIndex::new(vec![(U1Sector(0), 1), (U1Sector(2), 3)], Direction::Out);
+    let permuted = QNIndex::new(vec![(U1Sector(2), 3), (U1Sector(0), 1)], Direction::Out);
+    assert_eq!(leg, permuted);
+
+    let sector = QNIndex::new(vec![(U1Sector(0), 1), (U1Sector(1), 3)], Direction::Out);
+    let dimension = QNIndex::new(vec![(U1Sector(0), 1), (U1Sector(2), 2)], Direction::Out);
+    for other in [sector, dimension, leg.reversed()] {
+        assert_ne!(leg, other);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // BlockCoord
 // ---------------------------------------------------------------------------

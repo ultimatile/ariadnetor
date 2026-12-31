@@ -35,6 +35,8 @@ mod col_major;
 mod compress;
 #[path = "mps/gate.rs"]
 mod gate;
+#[path = "mps/gate_block_sparse.rs"]
+mod gate_block_sparse;
 #[path = "mps/inner_block_sparse.rs"]
 mod inner_block_sparse;
 #[path = "mps/inner_product.rs"]

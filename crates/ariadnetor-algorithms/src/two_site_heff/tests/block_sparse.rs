@@ -10,7 +10,7 @@ use ariadnetor_core::ComputeBackend;
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain};
 use ariadnetor_tensor::test_fixtures::{
     build_dense_psi_from_flat, dense_to_template_flat, densify_bsp, legs, random_mps_sites,
-    template_from_mps_pair,
+    template_from_mps_pair, u1_sectors as u1,
 };
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, BlockSparseTensorData,
@@ -61,10 +61,6 @@ fn mpo_legs(i: usize) -> [Leg; 4] {
         (PHYS[i], Out),
         (W_BONDS[i + 1], In),
     ]
-}
-
-fn u1(sectors: Sectors) -> Vec<(U1Sector, usize)> {
-    sectors.iter().map(|&(q, d)| (U1Sector(q), d)).collect()
 }
 
 fn u1_legs(specs: &[Leg]) -> Vec<QNIndex<U1Sector>> {
