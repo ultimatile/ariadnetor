@@ -1,6 +1,6 @@
 //! Fixed-rank `ApplyMethod::SuccessiveRandomized` on block-sparse chains.
 
-use ariadnetor_core::{Complex, Scalar};
+use ariadnetor_core::{Complex, Scalar, try_real_from_f64};
 use ariadnetor_mps::{
     ApplyError, ApplyMethod, CanonicalForm, Mpo, Mps, SuccessiveRandomizedParams, TensorChain,
     TruncateParams, apply, apply_with_method, braket, inner,
@@ -11,7 +11,6 @@ use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseTensor, Direction, Sector,
     U1Sector, Z2Sector,
 };
-use num_traits::{NumCast, Zero};
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
@@ -61,9 +60,9 @@ fn u1_spec<'a>() -> Spec<'a, U1Sector> {
     }
 }
 
-fn real<T: Scalar>(x: f64) -> T {
-    let x = <T::Real as NumCast>::from(x).expect("representable");
-    T::from_real_imag(x, T::Real::zero())
+fn scalar<T: Scalar>(re: f64, im: f64) -> T {
+    let real = |x| try_real_from_f64::<T>(x).expect("representable");
+    T::from_real_imag(real(re), real(im))
 }
 
 fn random_pair<T: Scalar, S: Sector>(
@@ -79,13 +78,7 @@ fn random_pair<T: Scalar, S: Sector>(
         };
         Site::from_block_fn(legs(indices), flux, |_, shape| {
             (0..shape.iter().product())
-                .map(|_| {
-                    let mut x = || {
-                        <T::Real as NumCast>::from(rng.random::<f64>() - 0.5)
-                            .expect("representable")
-                    };
-                    T::from_real_imag(x(), x())
-                })
+                .map(|_| scalar(rng.random::<f64>() - 0.5, rng.random::<f64>() - 0.5))
                 .collect()
         })
     };
@@ -131,7 +124,7 @@ fn product_pair<T: Scalar>(
     let one = |q: usize| vec![(U1Sector(i32::try_from(q).expect("small charge")), 1)];
     let phys = || vec![(U1Sector(0), 1), (U1Sector(1), 1)];
     let site = |indices, x: f64| {
-        Site::from_block_fn(legs(indices), U1Sector(0), |_, _| vec![real::<T>(x)])
+        Site::from_block_fn(legs(indices), U1Sector(0), |_, _| vec![scalar(x, 0.0)])
     };
     let psi = (0..n)
         .map(|j| {
@@ -390,8 +383,8 @@ fn seed_determines_the_result() {
 // Range of the scalar
 // ===========================================================================
 
-/// Without the normalization, a sketch column is a product of 200 Gaussians
-/// and underflows.
+/// Without the normalization, a sketch column is a product of one Gaussian per
+/// site and underflows.
 #[test]
 fn long_chain_keeps_the_sketch_in_range() {
     let pair = product_pair::<f32>(200, |_| 1.0);
@@ -472,20 +465,25 @@ fn forbidden_charge_gives_the_zero_state() {
 // Errors
 // ===========================================================================
 
-fn assert_non_finite<T: Scalar, S: Sector>((op, psi): (Operator<T, S>, State<T, S>)) {
+fn assert_non_finite<T: Scalar, S: Sector>(
+    (op, psi): (Operator<T, S>, State<T, S>),
+    expected_site: usize,
+) {
     let result = apply_with_method(&NativeBackend::new(), &op, &psi, None, src(4));
-    let Err(ApplyError::NonFinite { norm, .. }) = result else {
+    let Err(ApplyError::NonFinite { site, norm }) = result else {
         panic!("expected ApplyError::NonFinite");
     };
+    assert_eq!(site, expected_site);
     assert!(!norm.is_finite());
 }
 
+/// The first panel, which is that of the last site, contains every site.
 #[test]
 fn non_finite_element_is_an_error_at_every_site() {
     let (op, psi) = random_pair::<f64, _>(&u1_spec(), 5);
     for bad in [f64::NAN, f64::INFINITY] {
         for j in 0..psi.len() {
-            assert_non_finite((op.clone(), scaled(&psi, j, bad)));
+            assert_non_finite((op.clone(), scaled(&psi, j, bad)), 5);
         }
     }
     let single = Spec {
@@ -494,18 +492,18 @@ fn non_finite_element_is_an_error_at_every_site() {
         ..u1_spec()
     };
     let (op, psi) = random_pair::<f64, _>(&single, 5);
-    assert_non_finite((op, scaled(&psi, 0, f64::NAN)));
+    assert_non_finite((op, scaled(&psi, 0, f64::NAN)), 0);
 }
 
 /// The product of the MPO and the MPS overflows at the first site. On four
-/// sites a sketch panel shows it. On one site there is no sketch, so only the
-/// scan of the result can find it.
+/// sites the panel of the last site shows it. On one site there is no sketch,
+/// so only the scan of the result can find it.
 #[test]
 fn overflow_at_the_first_site_is_an_error() {
-    for n in [1, 4] {
+    for (n, expected_site) in [(1, 0), (4, 3)] {
         let (mut op, psi) = product_pair::<f64>(n, |_| 1.0);
         op.site_mut(0).scale(1e200);
-        assert_non_finite((op, scaled(&psi, 0, 1e200)));
+        assert_non_finite((op, scaled(&psi, 0, 1e200)), expected_site);
     }
 }
 
@@ -513,7 +511,7 @@ fn overflow_at_the_first_site_is_an_error() {
 /// 800, is not.
 #[test]
 fn overflow_of_the_norm_is_an_error() {
-    assert_non_finite(product_pair::<f64>(800, |_| 10.0));
+    assert_non_finite(product_pair::<f64>(800, |_| 10.0), 0);
 }
 
 // ===========================================================================
@@ -558,15 +556,25 @@ fn incompatible_physical_legs_panic() {
     run(&(op, psi), src(2));
 }
 
-/// Remove the last site, so that the right outer bond has dimension 6.
-#[test]
-#[should_panic(expected = "outer bonds of dimension 1")]
-fn wide_outer_bond_panics() {
+/// Apply the MPO to the state after cutting both to the sites `range`, which
+/// leaves an outer bond of dimension above 1 where the chain is cut.
+fn run_on_part(range: std::ops::Range<usize>) {
     let (op, psi) = random_pair::<f64, _>(&u1_spec(), 5);
-    let n = psi.len() - 1;
-    let op = Mpo::from_sites(op.sites()[..n].to_vec());
-    let psi = Mps::from_sites(psi.sites()[..n].to_vec());
+    let op = Mpo::from_sites(op.sites()[range.clone()].to_vec());
+    let psi = Mps::from_sites(psi.sites()[range].to_vec());
     run(&(op, psi), src(2));
+}
+
+#[test]
+#[should_panic(expected = "outer bonds must have dimension 1")]
+fn wide_left_outer_bond_panics() {
+    run_on_part(1..6);
+}
+
+#[test]
+#[should_panic(expected = "outer bonds must have dimension 1")]
+fn wide_right_outer_bond_panics() {
+    run_on_part(0..5);
 }
 
 fn run_on_one_site<T: Scalar>(params: SuccessiveRandomizedParams) {

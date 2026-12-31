@@ -55,12 +55,8 @@ pub(crate) fn target_only(target: TruncErrTarget) -> TruncSvdParams {
     }
 }
 
-/// `apply_with_method` unwrapped: shared by tests whose inputs are finite
-/// and at ordinary magnitude, where an `Err` can only mean the apply
-/// contract itself broke. Finiteness alone is not enough — a sketch panel
-/// whose column norm outruns the scalar's range degenerates the dense SRC
-/// sweep's QR and errors on elementwise-finite input. Tests that exercise
-/// the error path call `apply_with_method` directly.
+/// `apply_with_method` unwrapped, for tests on which the apply must succeed.
+/// Tests that exercise the error path call `apply_with_method` directly.
 pub(crate) fn apply_ok<T, St, L, B>(
     backend: &B,
     op: &Mpo<St, L>,
@@ -75,8 +71,7 @@ where
     Mps<St, L>: MpsOps<T, Storage = St, Layout = L>,
     B: OpsFor<St>,
 {
-    apply_with_method(backend, op, psi, params, method)
-        .expect("apply must succeed on finite inputs of ordinary magnitude")
+    apply_with_method(backend, op, psi, params, method).expect("apply must succeed on this input")
 }
 
 /// Build a `DenseTensor<f64>` whose logical content matches `data` read

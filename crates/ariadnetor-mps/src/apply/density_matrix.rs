@@ -167,7 +167,7 @@ where
 // ===========================================================================
 
 /// Flip a block-sparse leg direction (Out ↔ In).
-fn flip_dir(d: Direction) -> Direction {
+pub(super) fn flip_dir(d: Direction) -> Direction {
     match d {
         Direction::Out => Direction::In,
         Direction::In => Direction::Out,

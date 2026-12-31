@@ -179,8 +179,8 @@ pub struct SuccessiveRandomizedParams {
 }
 
 impl Default for SuccessiveRandomizedParams {
-    /// Adaptive mode at `cutoff = 1e-6` with a small initial sketch —
-    /// practical defaults for small problems; tune `sketch_dim` /
+    /// Adaptive mode (see [`SuccessiveRandomizedParams`] for its limits) at
+    /// `cutoff = 1e-6` with a small initial sketch — practical defaults for small problems; tune `sketch_dim` /
     /// `sketch_increment` per workload.
     fn default() -> Self {
         Self {
@@ -315,10 +315,10 @@ pub enum ApplyMethod {
     /// chosen adaptively from a leave-one-out error estimate (see
     /// [`SuccessiveRandomizedParams`]). Algorithm from arXiv:2504.06475.
     ///
-    /// On block-sparse chains only the fixed rank is implemented. The sketch
-    /// keeps the charge sectors apart, and each site consists of the leading
-    /// singular vectors of the sketch over all sectors, so the requested
-    /// rank is the total over the sectors of a bond.
+    /// On block-sparse chains the sketch keeps the charge sectors apart, and
+    /// each site but the first consists of the leading singular vectors of
+    /// the sketch over all sectors, so the requested rank is the total over
+    /// the sectors of a bond.
     ///
     /// The result is a random variable of the seed: exact with
     /// probability one whenever the product is exactly representable at
@@ -344,10 +344,9 @@ pub enum ApplyMethod {
     ///
     /// # Panics
     ///
-    /// Panics on empty chains, and on an MPO and an MPS whose lengths or
-    /// connecting legs differ. Panics on block-sparse chains in adaptive
-    /// mode, or if one of their outer bonds has a dimension other than 1.
-    /// Also panics on parameter
+    /// Panics on empty chains, on an MPO and an MPS whose lengths or
+    /// connecting legs differ, on an outer bond of a dimension other than 1,
+    /// and on block-sparse chains in adaptive mode. Also panics on parameter
     /// violations documented in [`SuccessiveRandomizedParams`]
     /// (zero dimensions; a missing `cutoff` in adaptive mode; a
     /// non-finite, negative, or not-representable-in-the-scalar's-real-type

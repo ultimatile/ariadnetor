@@ -204,8 +204,8 @@ fn u1_phys() -> Vec<(U1Sector, usize)> {
     vec![(U1Sector(0), 1), (U1Sector(1), 1)]
 }
 
-/// Random MPS of `n` sites with total charge `n / 2` and about `chi` states
-/// per bond. They are shared out among the charges in proportion to the
+/// Random MPS of `n` sites with total charge `n / 2` and at most about `chi`
+/// states per bond. They are shared out among the charges in proportion to the
 /// largest possible Schmidt rank of each.
 fn random_u1_mps(n: usize, chi: usize, rng: &mut StdRng) -> U1Mps {
     let total = n / 2;

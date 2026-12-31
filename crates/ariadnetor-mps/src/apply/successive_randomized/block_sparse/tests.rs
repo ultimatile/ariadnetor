@@ -1,6 +1,4 @@
-//! Tests of the two element-wise kernels.
-
-use ariadnetor_core::ComputeBackend;
+use ariadnetor_core::{Complex, ComputeBackend};
 use ariadnetor_tensor::test_fixtures::{densify_bsp, legs};
 use ariadnetor_tensor::{Host, U1Sector};
 
@@ -156,6 +154,24 @@ fn merge_sums_over_the_output_leg_in_both_orders() {
     check_merge(&unmerged(MemoryOrder::RowMajor), &omega);
 }
 
+/// A phase common to all elements does not change the norms.
+#[test]
+fn normalization_counts_both_components() {
+    let mut real = unmerged(Host::shared().preferred_order());
+    let phase = Complex::new(0.6, 0.8);
+    let mut complex =
+        BlockSparseTensor::from_block_fn(real.indices().to_vec(), *real.flux(), |coord, _| {
+            let block = real.block_data(coord).expect("same legs");
+            block.iter().map(|x| phase * *x).collect()
+        });
+    normalize_columns(&mut real, COLS);
+    normalize_columns(&mut complex, COLS);
+    let real = real.data().storage().data();
+    for (x, z) in real.iter().zip(complex.data().storage().data()) {
+        assert!((phase * *x - *z).norm() < 1e-14);
+    }
+}
+
 /// Column 0 is ordinary, column 1 is zero, and the norm of column 2
 /// overflows although its elements are finite.
 #[test]
@@ -164,19 +180,7 @@ fn columns_get_unit_norm_over_all_sectors_in_both_orders() {
     for order in [MemoryOrder::ColumnMajor, MemoryOrder::RowMajor] {
         let original = unmerged(order);
         let mut t = original.clone();
-        let coords: Vec<BlockCoord> = t.block_metas().iter().map(|m| m.coord.clone()).collect();
-        for coord in &coords {
-            let shape = t.block_shape(coord).expect("stored block");
-            let rest: usize = shape[1..].iter().product();
-            let step = flat_index(&[1, 0, 0, 0], &shape, order);
-            let block = t.block_data_mut(coord).expect("stored block");
-            for (c, factor) in factors.iter().enumerate() {
-                for i in 0..rest {
-                    let other = if step == 1 { COLS } else { 1 };
-                    block[c * step + i * other] *= factor;
-                }
-            }
-        }
+        for_each_with_column(&mut t, &mut factors.clone(), |x, factor| *x *= *factor);
         normalize_columns(&mut t, COLS);
 
         let (dense, reference) = (densify_bsp(&t), densify_bsp(&original));
@@ -198,7 +202,8 @@ fn columns_get_unit_norm_over_all_sectors_in_both_orders() {
         assert!(rows(1).iter().all(|(x, _)| *x == 0.0));
         for c in [0, 2] {
             let norm = rows(c).iter().map(|(_, y)| y * y).sum::<f64>().sqrt();
-            assert!(norm > 1.0, "the norm of column 2 must overflow");
+            // Times the factor of column 2, the norm overflows.
+            assert!(norm > 1.0, "norm {norm} of column {c}");
             for (x, y) in rows(c) {
                 assert!((x - y / norm).abs() < 1e-14, "{order:?}, column {c}");
             }

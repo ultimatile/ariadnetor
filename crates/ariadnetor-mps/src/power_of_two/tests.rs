@@ -14,9 +14,8 @@ fn check<R: Float>(exponent: i32) {
     assert_eq!(sum, exponent);
 }
 
-/// A power whose inverse is a normal number too is a single factor.
 #[test]
-fn representable_power_is_one_factor() {
+fn small_exponent_gives_one_factor() {
     for exponent in [-125, 0, 125] {
         assert_eq!(power_of_two_factors::<f32>(exponent).count(), 1);
     }

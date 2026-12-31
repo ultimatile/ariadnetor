@@ -34,6 +34,7 @@ use rand::rngs::StdRng;
 
 use super::env::gaussian_block;
 use super::{real_from_f64, validate};
+use crate::apply::density_matrix::flip_dir;
 use crate::apply::{check_finite, finish_bsp};
 use crate::power_of_two::{exponent_near, power_of_two_factors};
 use crate::{
@@ -92,8 +93,8 @@ where
     let mut envs = vec![boundary(
         order,
         (Direction::Out, cols),
-        mirrored_leg(psi.site(0), 0),
-        mirrored_leg(op.site(0), 0),
+        mirrored(&psi.site(0).indices()[0]),
+        mirrored(&op.site(0).indices()[0]),
     )];
     let mut rng = StdRng::seed_from_u64(src.seed);
     for j in 0..n - 1 {
@@ -109,8 +110,8 @@ where
     let mut cap = boundary(
         order,
         (Direction::In, 1),
-        mirrored_leg(op.site(n - 1), 3),
-        mirrored_leg(psi.site(n - 1), 2),
+        mirrored(&op.site(n - 1).indices()[3]),
+        mirrored(&psi.site(n - 1).indices()[2]),
     );
     let mut exponent = 0;
     let mut sites = Vec::with_capacity(n);
@@ -177,9 +178,9 @@ fn bond_ranks<T: Scalar, S: Sector>(
     ranks
 }
 
-/// Leg `axis` of `t` with the opposite direction.
-fn mirrored_leg<T: Scalar, S: Sector>(t: &BlockSparseTensor<T, S>, axis: usize) -> QNIndex<S> {
-    t.dagger().indices()[axis].clone()
+/// `leg` with the opposite direction.
+fn mirrored<S: Sector>(leg: &QNIndex<S>) -> QNIndex<S> {
+    QNIndex::new(leg.blocks().to_vec(), flip_dir(leg.direction()))
 }
 
 /// Tensor of ones that closes one end of the chain, with identity flux and
@@ -196,12 +197,7 @@ fn boundary<T: Scalar, S: Sector>(
 ) -> BlockSparseTensor<T, S> {
     let mut charge = S::identity();
     for leg in [&leg, &other] {
-        assert_eq!(
-            leg.total_dim(),
-            1,
-            "ApplyMethod::SuccessiveRandomized needs outer bonds of dimension 1 on \
-             block-sparse chains"
-        );
+        assert_eq!(leg.total_dim(), 1, "outer bonds must have dimension 1");
         charge = charge.fuse(&leg.direction().apply(leg.sector(0)));
     }
     let (direction, dim) = lead;
@@ -215,8 +211,8 @@ fn boundary<T: Scalar, S: Sector>(
 }
 
 /// Contract the output leg of `t` with the Gaussians `omega[c, b]`, where `c`
-/// is the sketch column of the element of `t`, and add the charge of the
-/// output leg to the charge of the sketch leg.
+/// is the sketch column of the element of `t`, and move the charge of the
+/// output leg and the flux of `t` into the charge of the sketch leg.
 ///
 /// The legs of `t` are (sketch, MPS bond, output, MPO bond), the first one
 /// outgoing. The result has the legs (sketch, MPS bond, MPO bond) and
@@ -228,6 +224,8 @@ fn merge_output_leg<T: Scalar, S: Sector>(
     let order = t.order();
     let cols = omega.shape()[0];
     let (sketch, output) = (&t.indices()[0], &t.indices()[2]);
+    debug_assert_eq!(sketch.direction(), Direction::Out);
+    debug_assert!(sketch.blocks().iter().all(|(_, dim)| *dim == cols));
     let charge = |coord: &BlockCoord| {
         let out = output.direction().apply(output.sector(coord.0[2]));
         sketch.sector(coord.0[0]).fuse(&out).fuse(&t.flux().dual())
@@ -297,7 +295,9 @@ fn add_products<'a, T: Scalar>(
 /// is.
 ///
 /// The norm can overflow although the elements are finite, so a column is
-/// first divided by its largest component.
+/// first divided by its largest component. `ariadnetor_core::NormAccumulator`
+/// gives the same norm, but its branches keep the loops from being vectorized,
+/// which shows in the run time of the whole sweep.
 fn normalize_columns<T: Scalar, S: Sector>(t: &mut BlockSparseTensor<T, S>, cols: usize) {
     let (zero, one) = (T::Real::zero(), T::Real::one());
     let nonzero_or_one = |x: &mut T::Real| {
@@ -331,6 +331,8 @@ fn for_each_with_column<T: Scalar, S: Sector>(
     columns: &mut [T::Real],
     f: impl Fn(&mut T, &mut T::Real),
 ) {
+    let mut sectors = t.indices()[0].blocks().iter();
+    debug_assert!(sectors.all(|(_, dim)| *dim == columns.len()));
     let order = t.order();
     let coords: Vec<BlockCoord> = t.block_metas().iter().map(|m| m.coord.clone()).collect();
     for coord in &coords {
