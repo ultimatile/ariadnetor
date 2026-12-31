@@ -33,9 +33,9 @@ mod types;
 pub use dispatch::MpsOps;
 
 // Multi-arg free functions (dispatch via the MpsOps trait). The single-chain
-// operations `canonicalize` / `truncate` / `norm` /
+// operations `canonicalize` / `truncate` / `norm` / `apply_two_site_gate` /
 // `round_successive_randomized` are inherent methods on `Mps` rather than
-// free functions, as is the Dense-only `apply_two_site_gate`.
+// free functions.
 pub use dispatch::{apply, apply_sum_successive_randomized, apply_with_method, braket, inner};
 
 // Dense-only free function; does not go through the MpsOps trait.

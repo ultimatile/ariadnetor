@@ -8,8 +8,8 @@
 use std::cell::Cell;
 
 use ariadnetor_core::Scalar;
-use ariadnetor_linalg::{DenseHostOps, contract, eigh_with_backend};
-use ariadnetor_mps::{Mpo, Mps, TruncSvdParams};
+use ariadnetor_linalg::{DenseHostOps, contract, eigh_with_backend, tensordot};
+use ariadnetor_mps::{Mpo, Mps, TensorChain, TruncSvdParams};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::{
     ComputeBackendTensorExt, DenseLayout, DenseStorage, DenseTensor, Host, add_all,
@@ -243,6 +243,18 @@ pub fn matvec<T: Scalar>(a: &DenseTensor<T>, v: &DenseTensor<T>) -> DenseTensor<
 /// Matrix-matrix product `a b` of two dense matrices.
 pub fn matmul<T: Scalar>(a: &DenseTensor<T>, b: &DenseTensor<T>) -> DenseTensor<T> {
     contract(&NativeBackend::new(), a, b, "ij,jk->ik").expect("matmul")
+}
+
+/// State vector of the chain, flattened row-major over `(d_0, …, d_{n-1})`.
+pub fn state_vector<T: Scalar>(psi: &Mps<DenseStorage<T>, DenseLayout>) -> DenseTensor<T> {
+    let backend = NativeBackend::new();
+    let mut acc = psi.site(0).clone();
+    for j in 1..psi.len() {
+        let last = acc.rank() - 1;
+        acc = tensordot(&backend, &acc, psi.site(j), &[last], &[0]).expect("chain contraction");
+    }
+    let dim = acc.shape().iter().product();
+    acc.reshape_logical(vec![dim])
 }
 
 /// The operator `op`, adding one to `count` before each application.

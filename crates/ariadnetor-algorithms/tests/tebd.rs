@@ -1,4 +1,5 @@
-//! Tests for the Dense TEBD driver and stepper against dense references.
+//! Tests of the TEBD driver and stepper on dense chains against dense
+//! references.
 //!
 //! The chain is contracted to its state vector, each bond term is embedded
 //! into the full space, and the dense Trotter steps and propagators the
@@ -16,9 +17,10 @@ use ariadnetor_algorithms::tebd::{
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
     NO_TRUNC, bond_term_hamiltonian, distance, embed_bond_term, matmul, matvec,
     random_bond_terms_c64, random_mps_c64, random_mps_unknown_f64, smallest_eigenvalue,
+    state_vector,
 };
 use ariadnetor_core::Scalar;
-use ariadnetor_linalg::{expm_antihermitian_with_backend, expm_with_backend, tensordot};
+use ariadnetor_linalg::{expm_antihermitian_with_backend, expm_with_backend};
 use ariadnetor_mps::{
     CanonicalForm, GateCenter, Mps, SpinHalf, TensorChain, TruncErrTarget, TruncSvdParams,
     TruncateParams, inner,
@@ -70,18 +72,6 @@ fn run<T: Scalar>(
         trunc,
     };
     tebd(psi, terms, &params).expect("tebd")
-}
-
-/// State vector of the chain, flattened row-major over `(d_0, …, d_{n-1})`.
-fn state_vector<T: Scalar>(psi: &DenseMps<T>) -> DenseTensor<T> {
-    let backend = NativeBackend::new();
-    let mut acc = psi.site(0).clone();
-    for j in 1..psi.len() {
-        let last = acc.rank() - 1;
-        acc = tensordot(&backend, &acc, psi.site(j), &[last], &[0]).expect("chain contraction");
-    }
-    let dim = acc.shape().iter().product();
-    acc.reshape_logical(vec![dim])
 }
 
 /// `exp(-w A)` for `w` the half step: `i dt / 2` in real time, `tau / 2` in

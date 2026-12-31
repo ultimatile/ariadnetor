@@ -1,4 +1,4 @@
-//! Error paths of the Dense TEBD driver and stepper. Every rejected input
+//! Error paths of the TEBD driver and stepper on dense chains. Every rejected input
 //! returns before touching the state; a state whose norm breaks down is left as the
 //! failing step produced it.
 

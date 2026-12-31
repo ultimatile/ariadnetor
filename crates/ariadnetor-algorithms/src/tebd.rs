@@ -1,4 +1,4 @@
-//! Time-evolving block decimation (TEBD) on a Dense MPS.
+//! Time-evolving block decimation (TEBD) on an MPS.
 //!
 //! [`tebd`] evolves an MPS under `H = Σ_i h_i`, where each bond term `h_i`
 //! acts on sites `i` and `i + 1`, by repeated second-order Trotter steps.
@@ -21,16 +21,23 @@
 //! center is already on the gated pair. No gauge step runs between gates,
 //! and, given a canonical-form tag that holds, each gate's truncation error
 //! is the exact state error it introduces.
+//!
+//! The chain is dense or block-sparse. The bond terms of a block-sparse chain
+//! have identity flux and are exponentiated per charge sector, so the state
+//! keeps its total charge.
 
 use ariadnetor_core::{Scalar, try_real_from_f64};
-use ariadnetor_linalg::{
-    LinalgError, TruncSvdParams, expm_antihermitian_with_backend, expm_hermitian_with_backend,
+use ariadnetor_linalg::{LinalgError, TruncSvdParams};
+use ariadnetor_mps::{CanonicalForm, GateCenter, Mps, MpsOps, TensorChain};
+use ariadnetor_tensor::{
+    DenseLayout, DenseStorage, Host, OpsFor, Storage, StorageFor, Tensor, TensorLayout,
 };
-use ariadnetor_mps::{CanonicalForm, GateCenter, Mps, TensorChain};
-use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, Host};
 use num_traits::{Float, One, Zero};
 
 use crate::trunc_params::validate_trunc_params;
+
+mod dispatch;
+pub use dispatch::TebdOps;
 
 /// Kind and length of one Trotter step.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -112,6 +119,17 @@ pub enum TebdError {
         /// The shape supplied.
         found: Vec<usize>,
     },
+    /// A block-sparse bond term has the right shape, but a leg whose sectors
+    /// or direction do not match its site.
+    #[error("bond term {bond} has legs {found}, expected {expected}")]
+    BondTermLegs {
+        /// Index of the bond.
+        bond: usize,
+        /// The physical legs of the two sites, then the same legs reversed.
+        expected: String,
+        /// The legs supplied.
+        found: String,
+    },
     /// The time step or the truncation parameters failed validation.
     /// `detail` names the constraint that fired.
     #[error("invalid TEBD parameters: {detail}")]
@@ -120,7 +138,8 @@ pub enum TebdError {
         detail: &'static str,
     },
     /// Exponentiating a bond term failed, for example for a term that is
-    /// not Hermitian within the exponential's tolerance.
+    /// not Hermitian within the exponential's tolerance, or for a
+    /// block-sparse one whose flux is not the identity.
     #[error("building the gate of bond {bond} failed")]
     GateConstruction {
         /// Index of the bond.
@@ -155,9 +174,14 @@ pub enum TebdError {
 ///
 /// The evolution is host-pinned: every kernel runs on the substrate
 /// [`Host::shared`] returns.
-pub struct TebdStepper<'a, T: Scalar> {
-    psi: &'a mut Mps<DenseStorage<T>, DenseLayout>,
-    gates: Vec<DenseTensor<T>>,
+pub struct TebdStepper<'a, T, St = DenseStorage<T>, L = DenseLayout>
+where
+    T: Scalar,
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+{
+    psi: &'a mut Mps<St, L>,
+    gates: Vec<Tensor<St, L>>,
     trunc: TruncSvdParams,
     /// Steps that returned `Ok`.
     n_done: usize,
@@ -165,17 +189,22 @@ pub struct TebdStepper<'a, T: Scalar> {
     total_trunc_err: T::Real,
 }
 
-impl<'a, T: Scalar> TebdStepper<'a, T> {
+impl<'a, T, St, L> TebdStepper<'a, T, St, L>
+where
+    T: Scalar,
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+    Mps<St, L>: TebdOps<T> + MpsOps<T, Storage = St, Layout = L>,
+    Host: OpsFor<St>,
+{
     /// Check the inputs and build the half-step gate of every bond, leaving
     /// `psi` as it is.
     ///
     /// `bond_terms[i]` is the Hermitian term acting on sites `i` and `i + 1`,
-    /// with legs `(out_i, out_i+1, in_i, in_i+1)`: it is the
-    /// `reshape_logical([d_i, d_i+1, d_i, d_i+1])` of a
-    /// `d_i·d_i+1 × d_i·d_i+1` matrix whose rows are outputs, the leg order
-    /// [`Mps::apply_two_site_gate`] takes. On-site terms are folded into the
-    /// bond terms by the caller. `time_step` and `trunc` are those of
-    /// [`TebdParams`].
+    /// with legs `(out_i, out_i+1, in_i, in_i+1)` as
+    /// [`Mps::apply_two_site_gate`] takes them. A block-sparse term must have
+    /// identity flux. On-site terms are folded into the bond terms by the
+    /// caller. `time_step` and `trunc` are those of [`TebdParams`].
     ///
     /// # Errors
     ///
@@ -184,6 +213,8 @@ impl<'a, T: Scalar> TebdStepper<'a, T> {
     ///   `bond_terms.len() != psi.len() - 1`.
     /// - [`TebdError::BondTermShape`] if a term's shape does not match its
     ///   sites.
+    /// - [`TebdError::BondTermLegs`] if a leg of a block-sparse term does not
+    ///   match its site in sectors or direction.
     /// - [`TebdError::InvalidParams`] if the step length or its half in the
     ///   real scalar type is not finite and positive, the step is real time
     ///   on a real scalar type, `trunc.chi_max` is `Some(0)`, or the value of
@@ -195,8 +226,8 @@ impl<'a, T: Scalar> TebdStepper<'a, T> {
     /// `psi` must be a well-formed chain, as [`step`](Self::step) requires.
     /// This is not checked here; a site of rank below 2 panics.
     pub fn new(
-        psi: &'a mut Mps<DenseStorage<T>, DenseLayout>,
-        bond_terms: &[DenseTensor<T>],
+        psi: &'a mut Mps<St, L>,
+        bond_terms: &[Tensor<St, L>],
         time_step: TimeStep,
         trunc: TruncSvdParams,
     ) -> Result<Self, TebdError> {
@@ -224,29 +255,10 @@ impl<'a, T: Scalar> TebdStepper<'a, T> {
         }
 
         let half = validate_params::<T>(time_step, &trunc)?;
-        let zero = T::Real::zero();
-        let backend = Host::shared();
         let gates = bond_terms
             .iter()
             .enumerate()
-            .map(|(bond, term)| {
-                let shape = term.shape().to_vec();
-                let matrix = term.reshape_logical(vec![shape[0] * shape[1], shape[2] * shape[3]]);
-                let exp = match time_step {
-                    TimeStep::Real(_) => expm_antihermitian_with_backend(
-                        backend.as_ref(),
-                        &matrix.scaled(T::from_real_imag(zero, -half)),
-                        1,
-                    ),
-                    TimeStep::Imaginary(_) => expm_hermitian_with_backend(
-                        backend.as_ref(),
-                        &matrix.scaled(T::from_real_imag(-half, zero)),
-                        1,
-                    ),
-                };
-                exp.map(|gate| gate.reshape_logical(shape))
-                    .map_err(|source| TebdError::GateConstruction { bond, source })
-            })
+            .map(|(bond, term)| psi.bond_gate_k(bond, term, time_step, half))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             psi,
@@ -254,7 +266,7 @@ impl<'a, T: Scalar> TebdStepper<'a, T> {
             trunc,
             n_done: 0,
             norm_product: T::Real::one(),
-            total_trunc_err: zero,
+            total_trunc_err: T::Real::zero(),
         })
     }
 
@@ -296,18 +308,18 @@ impl<'a, T: Scalar> TebdStepper<'a, T> {
         }
 
         // The return pass leaves sites 1.. right-isometric, so site 0
-        // carries the whole norm.
+        // carries the whole norm, and `norm` reads it there.
         debug_assert_eq!(
             *self.psi.canonical_form(),
             CanonicalForm::Mixed { center: 0 }
         );
         let step = self.n_done;
-        let norm = self.psi.site(0).norm();
+        let norm = self.psi.norm::<T, _>(backend.as_ref());
         if !(norm.is_finite() && norm > zero) {
             return Err(TebdError::NormBreakdown { step });
         }
-        self.psi.site_mut(0).normalize();
-        // `site_mut` resets the form to `Unknown`; without the re-tag the
+        self.psi.normalize_site_k(0);
+        // Writing a site resets the form to `Unknown`; without the re-tag the
         // next step's first gate would re-canonicalize the whole chain.
         self.psi
             .set_canonical_form(CanonicalForm::Mixed { center: 0 });
@@ -328,7 +340,7 @@ impl<'a, T: Scalar> TebdStepper<'a, T> {
 
     /// The current state: the one given to [`new`](Self::new) before the
     /// first step, and of unit norm after a step that returned `Ok`.
-    pub fn state(&self) -> &Mps<DenseStorage<T>, DenseLayout> {
+    pub fn state(&self) -> &Mps<St, L> {
         self.psi
     }
 
@@ -362,7 +374,7 @@ impl<'a, T: Scalar> TebdStepper<'a, T> {
 /// `H = Σ_i bond_terms[i]`, renormalizing the state after every step.
 ///
 /// Returns one record per step. This runs a [`TebdStepper`] built from the
-/// same arguments, whose docs state the leg order of `bond_terms` and what is
+/// same arguments, whose docs state the legs of `bond_terms` and what is
 /// assumed about `psi`. After each step the canonical form is
 /// `Mixed { center: 0 }` and the state has unit norm; with `n_steps == 0`,
 /// `psi` is left unchanged.
@@ -377,11 +389,18 @@ impl<'a, T: Scalar> TebdStepper<'a, T> {
 /// # Panics
 ///
 /// As [`TebdStepper::new`] and [`TebdStepper::step`].
-pub fn tebd<T: Scalar>(
-    psi: &mut Mps<DenseStorage<T>, DenseLayout>,
-    bond_terms: &[DenseTensor<T>],
+pub fn tebd<T, St, L>(
+    psi: &mut Mps<St, L>,
+    bond_terms: &[Tensor<St, L>],
     params: &TebdParams,
-) -> Result<Vec<TebdStepRecord<T::Real>>, TebdError> {
+) -> Result<Vec<TebdStepRecord<T::Real>>, TebdError>
+where
+    T: Scalar,
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+    Mps<St, L>: TebdOps<T> + MpsOps<T, Storage = St, Layout = L>,
+    Host: OpsFor<St>,
+{
     let mut stepper = TebdStepper::new(psi, bond_terms, params.time_step, params.trunc.clone())?;
     (0..params.n_steps).map(|_| stepper.step()).collect()
 }

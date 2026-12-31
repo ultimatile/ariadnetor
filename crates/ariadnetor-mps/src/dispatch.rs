@@ -14,12 +14,11 @@
 //! [`entries`] ([`inner`], [`braket`], [`apply`], [`apply_with_method`],
 //! [`apply_sum_successive_randomized`]) plus the single-chain inherent
 //! methods on [`Mps`] (`canonicalize`, `truncate`, `norm`,
-//! `round_successive_randomized`). Both are generic over `Mps<St, L>` and
-//! dispatch through the sealed trait; neither names a storage or layout
-//! primitive on its own bounds beyond the chain's own type parameters.
-//! Two operations defined only for Dense chains sit outside this trait: the
-//! inherent method `apply_two_site_gate` and the free function
-//! `braket_each_site`.
+//! `apply_two_site_gate`, `round_successive_randomized`). Both are generic
+//! over `Mps<St, L>` and dispatch through the sealed trait; neither names a
+//! storage or layout primitive on its own bounds beyond the chain's own type
+//! parameters. The free function `braket_each_site`, defined only for Dense
+//! chains, sits outside this trait.
 //!
 //! # Operation authority
 //!
@@ -39,11 +38,13 @@ use std::num::NonZeroUsize;
 
 use crate::chain::TensorChain;
 use ariadnetor_core::Scalar;
+use ariadnetor_linalg::TruncSvdParams;
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, DenseLayout, DenseStorage, OpsFor, Sector, Storage,
-    StorageFor, TensorLayout,
+    StorageFor, Tensor, TensorLayout,
 };
 
+use super::gate::GateCenter;
 use super::types::{
     ApplyError, Mpo, Mps, SuccessiveRandomizedParams, SumTerm, TruncResult, TruncateParams,
     VariationalInit,
@@ -80,8 +81,8 @@ mod sealed {
 /// The methods are the kernels the public free functions ([`inner`],
 /// [`braket`], [`apply`], [`apply_sum_successive_randomized`]) and the
 /// [`Mps`] inherent methods (`canonicalize`, `truncate`, `norm`,
-/// `round_successive_randomized`) forward to; they are not called
-/// directly.
+/// `apply_two_site_gate`, `round_successive_randomized`) forward to; they
+/// are not called directly.
 pub trait MpsOps<T: Scalar>: sealed::Sealed {
     /// Layout type paired with this chain. Needed to name the sibling
     /// chain type [`Mpo<Self::Storage, Self::Layout>`](Mpo) in the
@@ -214,6 +215,17 @@ pub trait MpsOps<T: Scalar>: sealed::Sealed {
         chain: &mut Self,
         params: &TruncateParams,
     ) -> TruncResult<T>;
+
+    /// Apply a two-site gate to sites `site` and `site + 1` (see
+    /// [`Mps::apply_two_site_gate`]).
+    fn apply_two_site_gate_k<B: OpsFor<Self::Storage>>(
+        backend: &B,
+        chain: &mut Self,
+        site: usize,
+        gate: &Tensor<Self::Storage, Self::Layout>,
+        svd: &TruncSvdParams,
+        center: GateCenter,
+    ) -> TruncResult<T>;
 }
 
 // ---------------------------------------------------------------------------
@@ -332,6 +344,17 @@ impl<T: Scalar> MpsOps<T> for Mps<DenseStorage<T>, DenseLayout> {
     ) -> TruncResult<T> {
         super::truncate::truncate_dense(backend, chain, params)
     }
+
+    fn apply_two_site_gate_k<B: OpsFor<DenseStorage<T>>>(
+        backend: &B,
+        chain: &mut Self,
+        site: usize,
+        gate: &Tensor<DenseStorage<T>, DenseLayout>,
+        svd: &TruncSvdParams,
+        center: GateCenter,
+    ) -> TruncResult<T> {
+        super::gate::apply_two_site_gate_dense(backend, chain, site, gate, svd, center)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -445,6 +468,17 @@ impl<T: Scalar, S: Sector> MpsOps<T> for Mps<BlockSparseStorage<T>, BlockSparseL
     ) -> TruncResult<T> {
         super::truncate::truncate_bsp(backend, chain, params)
     }
+
+    fn apply_two_site_gate_k<B: OpsFor<BlockSparseStorage<T>>>(
+        backend: &B,
+        chain: &mut Self,
+        site: usize,
+        gate: &Tensor<BlockSparseStorage<T>, BlockSparseLayout<S>>,
+        svd: &TruncSvdParams,
+        center: GateCenter,
+    ) -> TruncResult<T> {
+        super::gate::apply_two_site_gate_bsp(backend, chain, site, gate, svd, center)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -476,6 +510,60 @@ where
         B: OpsFor<St>,
     {
         <Self as MpsOps<T>>::trunc_k(backend, self, params)
+    }
+
+    /// Apply the two-site operator `gate` to sites `site` and `site + 1`,
+    /// truncating the new bond between them according to `svd`.
+    ///
+    /// `gate` has legs `(out_site, out_site+1, in_site, in_site+1)`, outputs
+    /// before inputs like the rows and columns of the
+    /// [`SiteOps`](crate::SiteOps) matrices. It need not be unitary.
+    ///
+    /// - A dense gate is the `reshape_logical([d, d', d, d'])` of a
+    ///   `d·d' × d·d'` operator matrix whose rows are outputs.
+    /// - Each output leg of a block-sparse gate equals the physical leg of its
+    ///   site, and each input leg is that leg
+    ///   [`reversed`](ariadnetor_tensor::QNIndex::reversed). The gate may have
+    ///   any flux, by which it shifts the total charge of the state.
+    ///
+    /// The sites outside the pair must be isometric toward it. Whatever part
+    /// of that the canonical form does not already guarantee is established
+    /// first by QR / LQ steps that move the gauge toward the pair, so a center
+    /// `k` sites away costs `k` steps and a center on the pair costs none
+    /// (`Unknown` canonicalizes the whole chain). On return the form is
+    /// `Mixed` with the center on the site `center` selects.
+    ///
+    /// Returns the Frobenius norm of the discarded singular values. The
+    /// sites the canonical form covers are trusted to be isometric as it
+    /// claims, not re-checked; when they are, this equals the absolute state
+    /// error the truncation introduced. The state is not
+    /// renormalized.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `site + 1 >= self.len()`, if `gate.shape()` is not
+    /// `[d_site, d_site+1, d_site, d_site+1]` for the physical dimensions of
+    /// the two sites, if the legs of a block-sparse gate are not those stated
+    /// above, if [`TruncSvdParams::validate`] rejects `svd`, or if the stored
+    /// canonical form is inconsistent with the chain length `n` (a `Mixed`
+    /// center at or past `n`, a `Partial` `right_start` past `n`, or a
+    /// `Partial` whose `left_end` exceeds its `right_start`). Also panics if the chain is
+    /// malformed (a site that is not rank 3, or adjacent bonds
+    /// that disagree) or if an internal linear-algebra call returns an error.
+    pub fn apply_two_site_gate<T, B>(
+        &mut self,
+        backend: &B,
+        site: usize,
+        gate: &Tensor<St, L>,
+        svd: &TruncSvdParams,
+        center: GateCenter,
+    ) -> TruncResult<T>
+    where
+        T: Scalar,
+        Mps<St, L>: MpsOps<T, Storage = St, Layout = L>,
+        B: OpsFor<St>,
+    {
+        <Self as MpsOps<T>>::apply_two_site_gate_k(backend, self, site, gate, svd, center)
     }
 
     /// Round (compress) the MPS in place via successive randomized

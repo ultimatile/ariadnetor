@@ -91,7 +91,7 @@ pub(crate) fn rm_dense_tensor(data: Vec<f64>, shape: Vec<usize>) -> DenseTensor<
         .expect("rm_dense_tensor: reverse-axis permute")
 }
 
-fn random_scalar<T: ariadnetor_core::Scalar<Real = f64>>(rng: &mut StdRng) -> T {
+pub(crate) fn random_scalar<T: ariadnetor_core::Scalar<Real = f64>>(rng: &mut StdRng) -> T {
     let re = rand::RngExt::random_range(rng, -0.5_f64..0.5);
     let im = rand::RngExt::random_range(rng, -0.5_f64..0.5);
     T::from_real_imag(re, im)

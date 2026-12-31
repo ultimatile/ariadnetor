@@ -16,9 +16,9 @@
 //! that historically derived authority from an operand tensor —
 //! `canonicalize` / `truncate` (per-site decompositions) and `apply`
 //! (the MPO-MPS contraction) — are the load-bearing cases and are the
-//! ones exercised below, together with the operations that sit outside the
-//! dispatch trait: `apply_two_site_gate` (pair contraction and SVD) and
-//! `braket_each_site` (environment contractions).
+//! ones exercised below, together with `apply_two_site_gate` (pair
+//! contraction and SVD) and `braket_each_site` (environment contractions),
+//! which sits outside the dispatch trait.
 
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 use std::num::NonZeroUsize;
@@ -338,7 +338,7 @@ fn truncate_bsp_routes_kernels_to_call_site_backend() {
 // contraction and SVD are what dispatch, not a preceding canonicalize.
 
 #[test]
-fn apply_two_site_gate_routes_kernels_to_call_site_backend() {
+fn apply_two_site_gate_dense_routes_kernels_to_call_site_backend() {
     let backend = CountingBackend::new();
     let mut mps = dense_mps();
     mps.set_canonical_form(CanonicalForm::Mixed { center: 1 });
@@ -348,7 +348,32 @@ fn apply_two_site_gate_routes_kernels_to_call_site_backend() {
 
     assert!(
         backend.count() > 0,
-        "apply_two_site_gate: call-site backend recorded no kernel dispatch",
+        "apply_two_site_gate (dense): call-site backend recorded no kernel dispatch",
+    );
+}
+
+#[test]
+fn apply_two_site_gate_bsp_routes_kernels_to_call_site_backend() {
+    let backend = CountingBackend::new();
+    let mut mps = u1_mps();
+    mps.set_canonical_form(CanonicalForm::Mixed { center: 1 });
+    let phys = || vec![(U1Sector(0), 1), (U1Sector(1), 1)];
+    let mut gate = BlockSparseTensor::<f64, U1Sector>::zeros(
+        legs([
+            (phys(), Direction::Out),
+            (phys(), Direction::Out),
+            (phys(), Direction::In),
+            (phys(), Direction::In),
+        ]),
+        U1Sector(0),
+    );
+    fill_blocks(&mut gate, &mut 0.1);
+
+    mps.apply_two_site_gate(&backend, 1, &gate, &trunc_params(2).svd, GateCenter::Right);
+
+    assert!(
+        backend.count() > 0,
+        "apply_two_site_gate (block-sparse): call-site backend recorded no kernel dispatch",
     );
 }
 
