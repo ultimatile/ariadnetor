@@ -46,3 +46,21 @@ pub fn random_mps_sites<T: Scalar, S: Sector>(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::random_mps_sites;
+    use crate::U1Sector;
+
+    #[test]
+    #[should_panic(expected = "one bond per site boundary")]
+    fn random_mps_sites_rejects_a_missing_outer_bond() {
+        let leg = vec![(U1Sector(0), 1)];
+        random_mps_sites(
+            &vec![leg.clone(); 2],
+            &vec![leg; 2],
+            |_| U1Sector(0),
+            || 1.0,
+        );
+    }
+}
