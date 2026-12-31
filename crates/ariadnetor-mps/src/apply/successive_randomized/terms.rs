@@ -30,6 +30,13 @@ pub(super) fn validate_terms<T: Scalar>(terms: &[DenseTerm<'_, T>], coeffs: &[T]
     for (op, psi) in terms {
         assert_eq!(op.len(), n, "all terms' chains must have equal length");
         assert_eq!(psi.len(), n, "all terms' chains must have equal length");
+        let ends = [
+            op.site(0).shape()[0],
+            op.site(n - 1).shape()[3],
+            psi.site(0).shape()[0],
+            psi.site(n - 1).shape()[2],
+        ];
+        assert_eq!(ends, [1; 4], "outer bonds must have dimension 1");
     }
     for i in 0..n {
         let d_out = terms[0].0.site(i).shape()[2];

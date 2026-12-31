@@ -186,8 +186,7 @@ pub trait MpsOps<T: Scalar>: sealed::Sealed {
 
     /// Apply a coefficient-weighted sum of MPO-MPS products via SRC in one
     /// sweep, sharing the Gaussian sketch across terms (see
-    /// [`apply_sum_successive_randomized`]). Not implemented for
-    /// block-sparse chains, where it panics.
+    /// [`apply_sum_successive_randomized`]).
     fn apply_sum_successive_randomized_k<B: OpsFor<Self::Storage>>(
         backend: &B,
         terms: &[SumTerm<'_, Self::Storage, Self::Layout>],
@@ -199,8 +198,7 @@ pub trait MpsOps<T: Scalar>: sealed::Sealed {
         Self: Sized;
 
     /// Round (compress) the chain in place via SRC with an identity MPO
-    /// (see [`Mps::round_successive_randomized`]). Not implemented for
-    /// block-sparse chains, where it panics.
+    /// (see [`Mps::round_successive_randomized`]).
     fn round_successive_randomized_k<B: OpsFor<Self::Storage>>(
         backend: &B,
         chain: &mut Self,
@@ -497,7 +495,8 @@ where
     /// # Panics
     ///
     /// Panics on block-sparse chains, for which the rounding is not
-    /// implemented, on an empty chain, on a
+    /// implemented, on an empty chain, on an outer bond of a dimension other
+    /// than 1, on a
     /// site with a zero physical dimension (via the [`Mpo::identity`]
     /// construction), and on the parameter violations documented in
     /// [`SuccessiveRandomizedParams`].

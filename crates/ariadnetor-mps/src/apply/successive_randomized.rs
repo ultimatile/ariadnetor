@@ -212,8 +212,9 @@ where
 ///
 /// Panics on an empty term list, zero-length chains, mismatched chain
 /// lengths, a coefficient count differing from the term count, non-finite
-/// coefficients, a within-term MPO-ket / MPS-physical dimension mismatch,
-/// or MPO output dimensions differing across terms — and on the parameter
+/// coefficients, an outer bond of a dimension other than 1, a within-term
+/// MPO-ket / MPS-physical dimension mismatch, or MPO output dimensions
+/// differing across terms — and on the parameter
 /// violations documented in [`SuccessiveRandomizedParams`].
 ///
 /// # Errors

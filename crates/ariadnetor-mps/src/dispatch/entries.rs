@@ -75,20 +75,18 @@ where
 ///   method is **host-pinned**: it builds on the host-resident `BraketEnvs`
 ///   primitive, so `backend` is not consulted for it.
 /// - `ApplyMethod::SuccessiveRandomized` computes the compressed product
-///   directly via a single right-to-left randomized sweep with adaptive
-///   (dense chains only) or fixed-rank bond selection.
+///   directly via a single right-to-left randomized sweep, with the bond
+///   selection that [`SuccessiveRandomizedParams`] describes.
 ///
 /// # Errors
 ///
 /// Returns [`ApplyError::NonFinite`] when the computation was poisoned by
-/// non-finite values (NaN/inf) and the poison reached a result boundary,
-/// and, on dense chains with elements everywhere finite, when a sketch
-/// panel's column norm overflows past the point where the backend QR can
-/// return a usable factor. The checks run before the optional `canonicalize` +
+/// non-finite values (NaN/inf) or an overflow; see there for the exact
+/// contract. The checks run before the optional `canonicalize` +
 /// `truncate` finishing pass, so `Ok` certifies the state as assembled,
-/// not the finishing pass's output (see [`ApplyError::NonFinite`] for
-/// the exact contract). Only `ApplyMethod::SuccessiveRandomized` performs
-/// them; the other methods never return `Err`.
+/// not the finishing pass's output. Only
+/// `ApplyMethod::SuccessiveRandomized` performs them; the other methods
+/// never return `Err`.
 pub fn apply_with_method<T, St, L, B>(
     backend: &B,
     op: &Mpo<St, L>,
@@ -160,10 +158,10 @@ where
 /// # Panics
 ///
 /// Panics on block-sparse chains, for which the sum is not implemented,
-/// on an empty term list,
-/// zero-length chains, mismatched chain lengths, a coefficient count
-/// differing from the term count, non-finite coefficients, incompatible
-/// site dimensions (see above), and on the parameter violations
+/// on an empty term list, zero-length chains, mismatched chain lengths, a
+/// coefficient count differing from the term count, non-finite
+/// coefficients, incompatible site dimensions (see above), an outer bond
+/// of a dimension other than 1, and on the parameter violations
 /// documented in [`SuccessiveRandomizedParams`].
 ///
 /// # Errors
