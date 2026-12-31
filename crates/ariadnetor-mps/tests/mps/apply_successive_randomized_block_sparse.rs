@@ -243,8 +243,8 @@ fn full_rank_is_exact_wherever_the_charge_sits() {
     };
     check_full_rank::<f64, _>("sites", &sites, 1e-10);
     let bonds = Spec {
-        ends: (U1Sector(-1), U1Sector(2)),
-        op_ends: (U1Sector(1), U1Sector(-1)),
+        ends: (U1Sector(1), U1Sector(2)),
+        op_ends: (U1Sector(1), U1Sector(1)),
         ..u1_spec()
     };
     check_full_rank::<f64, _>("outer bonds", &bonds, 1e-10);
@@ -508,13 +508,15 @@ fn assert_non_finite<T: Scalar, S: Sector>(
     assert!(!norm.is_finite());
 }
 
-/// The first panel, which is that of the last site, contains every site.
 #[test]
 fn non_finite_element_is_an_error_at_every_site() {
     let (op, psi) = random_pair::<f64, _>(&u1_spec(), 5);
     for bad in [f64::NAN, f64::INFINITY] {
         for j in 0..psi.len() {
-            assert_non_finite((op.clone(), scaled(&psi, j, bad)), 5);
+            assert_non_finite((op.clone(), scaled(&psi, j, bad)), j);
+            let mut op = op.clone();
+            op.site_mut(j).scale(bad);
+            assert_non_finite((op, psi.clone()), j);
         }
     }
     let single = Spec {
@@ -524,6 +526,17 @@ fn non_finite_element_is_an_error_at_every_site() {
     };
     let (op, psi) = random_pair::<f64, _>(&single, 5);
     assert_non_finite((op, scaled(&psi, 0, f64::NAN)), 0);
+}
+
+/// The state has no element that the infinite block of the MPO acts on.
+#[test]
+fn non_finite_element_outside_the_product_is_an_error() {
+    let (mut op, psi) = product_pair::<f64>(4, |_| 1.0);
+    let site = op.site_mut(1);
+    // Site 1 of the state has the charge 1.
+    let unused = site.block_metas()[0].coord.clone();
+    site.block_data_mut(&unused).expect("stored block")[0] = f64::INFINITY;
+    assert_non_finite((op, psi), 1);
 }
 
 /// The first site carries the norm of the result, 1e400 or 1e800.

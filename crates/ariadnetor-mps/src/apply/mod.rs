@@ -31,7 +31,7 @@ use ariadnetor_tensor::{
 use super::chain::TensorChain;
 use super::types::{ApplyError, CanonicalForm, Mpo, Mps, TruncateParams};
 
-/// Return the result-boundary error when `elements` contains a non-finite
+/// Return [`ApplyError::NonFinite`] when `elements` contains a non-finite
 /// element (NaN/inf in either component), attributing it to `site`.
 ///
 /// The detector is an elementwise scan, not a norm fold: a norm

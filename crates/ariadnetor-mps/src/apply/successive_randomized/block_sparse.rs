@@ -78,10 +78,13 @@ where
     // The product of the given chains is that of the rescaled ones times two to
     // the power of `exponent`, which goes into the first site at the end. So a
     // part of the product may leave the range of the scalar if the whole does
-    // not.
+    // not. A value that is not finite would spoil the power of its site, also
+    // if nothing in the product depends on it.
     let (mut op, mut psi) = (op.clone(), psi.clone());
     let mut exponent = 0;
     for j in 0..n {
+        check_finite(j, op.site(j).data().storage().data())?;
+        check_finite(j, psi.site(j).data().storage().data())?;
         exponent += take_exponent(op.site_mut(j)) + take_exponent(psi.site_mut(j));
     }
 
@@ -127,14 +130,13 @@ where
     for j in (1..n).rev() {
         let env = envs.pop().expect("one environment per site");
         let mut panel = dot(&absorb(&env, j), &cap, &[3, 1], &[1, 2]);
-        check_finite(j, panel.data().storage().data())?;
         normalize_columns(&mut panel, cols);
         let svd_params = TruncSvdParams {
             chi_max: Some(ranks[j]),
             target_trunc_err: None,
         };
         let (_u, _s, site, _err) = trunc_svd(backend, &panel, 1, &svd_params)
-            .expect("sketch SVD: the panel is finite and its columns are normalized");
+            .expect("sketch SVD: the sites are finite and rescaled, and so is the panel");
 
         let t = dot(&site.dagger(), &cap, &[2], &[0]);
         let t = dot(&t, op.site(j), &[1, 2], &[2, 3]);

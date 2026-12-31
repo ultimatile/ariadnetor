@@ -375,13 +375,14 @@ impl Default for ApplyMethod {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ApplyError {
-    /// A non-finite quantity (NaN/inf) reached a result boundary: an
-    /// overflowed contraction produced `inf`, or `inf - inf` /
-    /// `0 * inf` produced NaN downstream. For
-    /// [`ApplyMethod::SuccessiveRandomized`] the scanned quantities are
-    /// every sketch panel (in adaptive mode, that of each growth round) and
-    /// every assembled site tensor, so an `Ok` state contains only finite
-    /// elements. A poisoned state must not flow on as a normal result,
+    /// A scan found a non-finite quantity (NaN/inf): the input held one, an
+    /// overflowed contraction produced `inf`, or `inf - inf` / `0 * inf`
+    /// produced NaN downstream. For
+    /// [`ApplyMethod::SuccessiveRandomized`] the scanned quantities are, on
+    /// dense chains, every sketch panel (in adaptive mode, that of each
+    /// growth round), on block-sparse chains, every given site tensor, and
+    /// on both, every assembled site tensor, so an `Ok` state contains only
+    /// finite elements. A poisoned state must not flow on as a normal result,
     /// where it would silently corrupt every downstream computation. Only
     /// entry points that perform the scan can report this error — the
     /// SRC-based ones alone (`ApplyMethod::SuccessiveRandomized`, the
@@ -406,12 +407,12 @@ pub enum ApplyError {
         "MPO-MPS apply produced a non-finite quantity (detected at site {site}): norm = {norm}"
     )]
     NonFinite {
-        /// Site index (0-based) where the sweep detected the poison.
-        /// This is the detection locus, not the poison's origin: the
+        /// Site index (0-based) where the poison was detected. This is the
+        /// detection locus, not necessarily the poison's origin: the
         /// first scanned quantity that folds the poisoned data reports
-        /// it, so poison already present in the inputs is detected at
-        /// the sweep's first processed site. The locus follows the
-        /// sweep's internal check placement and is informational, not a
+        /// it, so on dense chains, poison already present in the inputs is
+        /// detected at the sweep's first processed site. The locus follows
+        /// the sweep's internal check placement and is informational, not a
         /// stable contract.
         site: usize,
         /// The offending non-finite quantity (lossily cast to `f64`,
