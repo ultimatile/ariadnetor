@@ -257,8 +257,8 @@ fn src_fixed_mode_rejects_span_collapsed_basis() {
 fn src_sum_surfaces_degenerated_qr_factor_as_error() {
     let backend = NativeBackend::new();
     // The three SRC entry points share one dense sweep, but a shared mechanism
-    // is not shared coverage: each documents the degenerated-factor
-    // error on its own `# Errors` section, so each is pinned. Here the
+    // is not shared coverage, so the degenerated-factor error is pinned for
+    // each of them. Here the
     // linear-combination entry runs the fixture as a single
     // coefficient-one term, which the sum kernel's bypass makes
     // arithmetically identical to the single-pair sweep.
