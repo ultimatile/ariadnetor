@@ -3,12 +3,17 @@
 //! The workspace's BlockSparse tests hand-roll `QNIndex` leg pairs at many
 //! sites. These builders centralize that construction: the leg-shape intent
 //! (square / non-square / general) reads at the call site, and a `QNIndex::new`
-//! signature change is absorbed here rather than at every test call site. They
-//! are generic over the sector type so both `U1Sector` and `Z2Sector` fixtures
-//! share them.
+//! signature change is absorbed here rather than at every test call site. The
+//! leg builders are generic over the sector type so both `U1Sector` and
+//! `Z2Sector` fixtures share them.
 
 use crate::block_sparse::{Direction, QNIndex};
-use crate::sector::Sector;
+use crate::sector::{Sector, U1Sector};
+
+/// The sector list of a U(1) leg from its `(charge, dimension)` pairs.
+pub fn u1_sectors(sectors: &[(i32, usize)]) -> Vec<(U1Sector, usize)> {
+    sectors.iter().map(|&(q, d)| (U1Sector(q), d)).collect()
+}
 
 /// Build one `QNIndex` leg per `(sectors, direction)` spec, in order.
 ///

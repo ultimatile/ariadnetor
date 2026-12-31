@@ -242,9 +242,7 @@ where
             });
         }
         for (bond, term) in bond_terms.iter().enumerate() {
-            let d_l = psi.site(bond).shape()[1];
-            let d_r = psi.site(bond + 1).shape()[1];
-            let expected = [d_l, d_r, d_l, d_r];
+            let expected = dispatch::bond_term_shape(psi, bond);
             if term.shape() != expected {
                 return Err(TebdError::BondTermShape {
                     bond,
@@ -283,7 +281,7 @@ where
     /// # Panics
     ///
     /// The state must be a well-formed chain (every site rank 3, adjacent
-    /// bond dimensions equal) whose canonical-form tag is consistent with its
+    /// bonds in agreement) whose canonical-form tag is consistent with its
     /// length; [`new`](Self::new) does not check it. Panics where
     /// [`Mps::apply_two_site_gate`] does: on a violation of these conditions,
     /// and if a linear-algebra call inside it fails. In imaginary time the

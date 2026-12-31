@@ -1,8 +1,9 @@
 //! Tests for `Mps::apply_two_site_gate` on block-sparse chains.
 //!
 //! The reference is the gate applied to the full state tensor of the chain,
-//! as in the dense tests. Chains and gates are random draws; neighboring
-//! sites differ in dimension, and some sectors are wider than 1.
+//! as in the dense tests. The chains, and the gates whose result is compared,
+//! are random draws; neighboring sites differ in dimension, and some sectors
+//! are wider than 1.
 
 use ariadnetor_core::{Complex, Scalar};
 use ariadnetor_mps::{
@@ -10,7 +11,9 @@ use ariadnetor_mps::{
     inner,
 };
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::test_fixtures::{densify_bsp, legs, random_bsp, random_mps_sites};
+use ariadnetor_tensor::test_fixtures::{
+    densify_bsp, legs, random_bsp, random_mps_sites, u1_sectors as u1,
+};
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseLayout, DenseStorage,
     DenseTensor, Direction, Sector, U1Sector, Z2Sector,
@@ -38,10 +41,6 @@ struct Spec<S> {
     phys: Vec<Sectors<S>>,
     bonds: Vec<Sectors<S>>,
     last_flux: S,
-}
-
-fn u1(sectors: &[(i32, usize)]) -> Sectors<U1Sector> {
-    sectors.iter().map(|&(q, d)| (U1Sector(q), d)).collect()
 }
 
 /// A U(1) chain of total charge 3, stored on the right outer bond or in the

@@ -78,11 +78,8 @@ mod sealed {
 /// in-crate impls exist, and the trait carries the storage / layout taxa as
 /// associated types rather than exposing them on a `pub` bound surface.
 ///
-/// The methods are the kernels the public free functions ([`inner`],
-/// [`braket`], [`apply`], [`apply_sum_successive_randomized`]) and the
-/// [`Mps`] inherent methods (`canonicalize`, `truncate`, `norm`,
-/// `apply_two_site_gate`, `round_successive_randomized`) forward to; they
-/// are not called directly.
+/// The methods are the kernels that the public free functions and the
+/// inherent methods of [`Mps`] forward to; they are not called directly.
 pub trait MpsOps<T: Scalar>: sealed::Sealed {
     /// Layout type paired with this chain. Needed to name the sibling
     /// chain type [`Mpo<Self::Storage, Self::Layout>`](Mpo) in the

@@ -2,7 +2,7 @@
 //! returns before touching the state; a state whose norm breaks down is left as the
 //! failing step produced it.
 
-use ariadnetor_algorithms::tebd::{TebdError, TebdParams, TebdStepper, TimeStep, tebd};
+use ariadnetor_algorithms::tebd::{TebdError, TebdOps, TebdParams, TebdStepper, TimeStep, tebd};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{
     NO_TRUNC, random_bond_terms_c64, random_mps_c64, random_mps_unknown_f64,
 };
@@ -151,6 +151,15 @@ fn rejects_a_bond_term_of_the_wrong_shape() {
         } => assert_eq!(found, [3, 2, 3, 2]),
         other => panic!("{other:?}"),
     }
+}
+
+/// The dispatch method below [`TebdStepper::new`], which checks the shape
+/// first and returns an error.
+#[test]
+#[should_panic(expected = "shape of the term on bond 0")]
+fn bond_gate_panics_on_a_term_of_the_wrong_shape() {
+    let (psi, terms) = fixture();
+    let _ = psi.bond_gate_k(0, &terms[1], TimeStep::Real(0.1), 0.05);
 }
 
 #[test]

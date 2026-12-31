@@ -8,7 +8,7 @@ use ariadnetor_linalg::{
 use ariadnetor_mps::{Mps, MpsOps, TensorChain};
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseLayout, DenseStorage,
-    DenseTensor, Host, Sector, Tensor,
+    DenseTensor, Host, Sector, Storage, StorageFor, Tensor, TensorLayout,
 };
 use num_traits::Zero;
 
@@ -18,20 +18,23 @@ use super::{TebdError, TimeStep};
 ///
 /// Keyed on the [`Mps`] chain with [`MpsOps<T>`] as supertrait, whose
 /// [`Storage`](MpsOps::Storage) and [`Layout`](MpsOps::Layout) name the
-/// chain's own. Sealed transitively through [`MpsOps`]. The methods are
-/// called by [`TebdStepper`](super::TebdStepper) only, and run on
-/// [`Host::shared`].
+/// chain's own. Sealed transitively through [`MpsOps`]. The methods are the
+/// steps of [`TebdStepper`](super::TebdStepper) that depend on the storage;
+/// they are not called directly.
 pub trait TebdOps<T: Scalar>: MpsOps<T> {
     /// The gate of `bond`: `exp(-i half term)` for a real-time step and
     /// `exp(-half term)` for an imaginary-time one, with the legs of `term`.
-    ///
-    /// The shape of `term` must match the two sites of `bond`.
+    /// Computed on [`Host::shared`].
     ///
     /// # Errors
     ///
     /// - [`TebdError::BondTermLegs`] if the legs of a block-sparse term do
     ///   not match its sites.
     /// - [`TebdError::GateConstruction`] if the exponential fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the shape of `term` does not match the two sites of `bond`.
     fn bond_gate_k(
         &self,
         bond: usize,
@@ -46,6 +49,17 @@ pub trait TebdOps<T: Scalar>: MpsOps<T> {
     ///
     /// Panics if the site has norm zero.
     fn normalize_site_k(&mut self, site: usize);
+}
+
+/// The shape a term on `bond` must have.
+pub(super) fn bond_term_shape<St, L>(psi: &Mps<St, L>, bond: usize) -> [usize; 4]
+where
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+{
+    let d_l = psi.site(bond).shape()[1];
+    let d_r = psi.site(bond + 1).shape()[1];
+    [d_l, d_r, d_l, d_r]
 }
 
 /// `-i half` for a real-time step, `-half` for an imaginary-time one.
@@ -65,17 +79,19 @@ impl<T: Scalar> TebdOps<T> for Mps<DenseStorage<T>, DenseLayout> {
         time_step: TimeStep,
         half: T::Real,
     ) -> Result<DenseTensor<T>, TebdError> {
+        let shape = bond_term_shape(self, bond);
+        assert_eq!(term.shape(), shape, "shape of the term on bond {bond}");
         let backend = Host::shared();
         let backend = backend.as_ref();
-        let shape = term.shape().to_vec();
+        let dim = shape[0] * shape[1];
         let exponent = term
-            .reshape_logical(vec![shape[0] * shape[1], shape[2] * shape[3]])
+            .reshape_logical(vec![dim, dim])
             .scaled(exponent_factor::<T>(time_step, half));
         match time_step {
             TimeStep::Real(_) => expm_antihermitian_with_backend(backend, &exponent, 1),
             TimeStep::Imaginary(_) => expm_hermitian_with_backend(backend, &exponent, 1),
         }
-        .map(|gate| gate.reshape_logical(shape))
+        .map(|gate| gate.reshape_logical(shape.to_vec()))
         .map_err(|source| TebdError::GateConstruction { bond, source })
     }
 
@@ -92,6 +108,8 @@ impl<T: Scalar, S: Sector> TebdOps<T> for Mps<BlockSparseStorage<T>, BlockSparse
         time_step: TimeStep,
         half: T::Real,
     ) -> Result<BlockSparseTensor<T, S>, TebdError> {
+        let shape = bond_term_shape(self, bond);
+        assert_eq!(term.shape(), shape, "shape of the term on bond {bond}");
         let phys_l = &self.site(bond).indices()[1];
         let phys_r = &self.site(bond + 1).indices()[1];
         let expected = [

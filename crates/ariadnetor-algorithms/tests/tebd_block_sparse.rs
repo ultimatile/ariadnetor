@@ -5,12 +5,14 @@
 //! are random Hermitian draws of identity flux, and neighboring sites differ
 //! in dimension.
 
-use ariadnetor_algorithms::tebd::{TebdError, TebdParams, TebdStepper, TimeStep, tebd};
+use ariadnetor_algorithms::tebd::{TebdError, TebdOps, TebdParams, TebdStepper, TimeStep, tebd};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{NO_TRUNC, distance, state_vector};
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::BlockSparseHostOps;
 use ariadnetor_mps::{CanonicalForm, Mps, TensorChain, TruncErrTarget, TruncSvdParams};
-use ariadnetor_tensor::test_fixtures::{densify_bsp, legs, random_bsp, random_mps_sites};
+use ariadnetor_tensor::test_fixtures::{
+    densify_bsp, legs, random_bsp, random_mps_sites, u1_sectors as u1,
+};
 use ariadnetor_tensor::{
     BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseLayout,
     DenseStorage, DenseTensor, Direction, QNIndex, U1Sector,
@@ -28,10 +30,6 @@ type Sectors = Vec<(U1Sector, usize)>;
 
 const N: usize = 5;
 const CHARGE: i32 = 3;
-
-fn u1(sectors: &[(i32, usize)]) -> Sectors {
-    sectors.iter().map(|&(q, d)| (U1Sector(q), d)).collect()
-}
 
 /// Charges 0 and 1 on every site, the latter twice on the odd ones.
 fn phys(site: usize) -> Sectors {
@@ -258,10 +256,10 @@ fn rejected<T: Scalar + PartialEq>(
     err
 }
 
-/// A term whose output legs carry the charges shifted by `+1` and `-1`, which
-/// cancel in every fused sector, passes the exponential; one whose legs all
-/// differ from the site in the same way does too. Both, and a leg of the
-/// wrong direction, are rejected for the legs.
+/// The exponential alone would accept a term whose output legs carry the
+/// charges shifted by `+1` and `-1`, which cancel in every fused sector, and
+/// one whose two legs of the left site carry the same shift. Both, and a leg
+/// of the wrong direction, are rejected for the legs.
 #[test]
 fn rejects_a_bond_term_whose_legs_do_not_match_its_sites() {
     let psi = state::<C64>(false, 3);
@@ -372,6 +370,15 @@ fn rejects_wrong_counts_and_shapes() {
         } => assert_eq!(found, [3, 2, 3, 2]),
         other => panic!("{other:?}"),
     }
+}
+
+/// The dispatch method below [`TebdStepper::new`], which checks the shape
+/// first and returns an error.
+#[test]
+#[should_panic(expected = "shape of the term on bond 0")]
+fn bond_gate_panics_on_a_term_of_the_wrong_shape() {
+    let psi = state::<C64>(false, 3);
+    let _ = psi.bond_gate_k(0, &bond_terms(100)[1], TimeStep::Real(0.1), 0.05);
 }
 
 #[test]
