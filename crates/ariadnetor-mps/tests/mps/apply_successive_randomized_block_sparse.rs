@@ -6,7 +6,7 @@ use ariadnetor_mps::{
     TruncateParams, apply, apply_with_method, braket, inner,
 };
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::test_fixtures::{densify_bsp, legs, random_mps_sites};
+use ariadnetor_tensor::test_fixtures::{densify_bsp, legs, random_bsp, random_mps_sites};
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseTensor, Direction, Sector,
     U1Sector, Z2Sector,
@@ -104,9 +104,7 @@ fn random_pair<T: Scalar, S: Sector>(
                 (spec.out.to_vec(), Out),
                 (r, In),
             ]);
-            Site::from_block_fn(indices, flux_at(&spec.op_flux, j), |_, shape| {
-                (0..shape.iter().product()).map(|_| draw()).collect()
-            })
+            random_bsp(indices, flux_at(&spec.op_flux, j), &mut draw)
         })
         .collect();
     (Mpo::from_sites(op), Mps::from_sites(psi))

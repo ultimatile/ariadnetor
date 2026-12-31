@@ -35,10 +35,10 @@ use ariadnetor_mps::{
     ApplyMethod, Mpo, Mps, MpsOps, SuccessiveRandomizedParams, TensorChain, TruncateParams,
     apply_sum_successive_randomized, apply_with_method,
 };
-use ariadnetor_tensor::test_fixtures::{legs, random_mps_sites};
+use ariadnetor_tensor::test_fixtures::{legs, random_bsp, random_mps_sites};
 use ariadnetor_tensor::{
-    BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, Direction, Host, OpsFor, Storage,
-    StorageFor, TensorLayout, U1Sector,
+    BlockSparseLayout, BlockSparseStorage, Direction, Host, OpsFor, Storage, StorageFor,
+    TensorLayout, U1Sector,
 };
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use rand::rngs::StdRng;
@@ -251,9 +251,7 @@ fn random_u1_mpo(n: usize, d: usize, rng: &mut StdRng) -> U1Mpo {
                 (u1_phys(), Direction::Out),
                 (bond(j + 1), Direction::In),
             ]);
-            BlockSparseTensor::from_block_fn(indices, U1Sector(0), |_, shape| {
-                (0..shape.iter().product()).map(|_| centered(rng)).collect()
-            })
+            random_bsp(indices, U1Sector(0), || centered(rng))
         })
         .collect();
     Mpo::from_sites(sites)

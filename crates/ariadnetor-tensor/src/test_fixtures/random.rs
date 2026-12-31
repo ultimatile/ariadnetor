@@ -1,8 +1,20 @@
-//! Random site tensors of a BlockSparse MPS.
+//! Random BlockSparse tensors with a caller-supplied element distribution.
 
 use super::legs;
-use crate::block_sparse::Direction;
+use crate::block_sparse::{Direction, QNIndex};
 use crate::{BlockSparseTensor, Scalar, Sector};
+
+/// BlockSparse tensor whose stored elements are drawn by `draw`, in storage
+/// order.
+pub fn random_bsp<T: Scalar, S: Sector>(
+    indices: Vec<QNIndex<S>>,
+    flux: S,
+    mut draw: impl FnMut() -> T,
+) -> BlockSparseTensor<T, S> {
+    BlockSparseTensor::from_block_fn(indices, flux, |_, shape| {
+        (0..shape.iter().product()).map(|_| draw()).collect()
+    })
+}
 
 /// Site tensors of a BlockSparse MPS with elements drawn by `draw`.
 ///
@@ -30,9 +42,7 @@ pub fn random_mps_sites<T: Scalar, S: Sector>(
                 (phys.clone(), Direction::Out),
                 (bond[1].clone(), Direction::In),
             ]);
-            BlockSparseTensor::from_block_fn(indices, flux(j), |_, shape| {
-                (0..shape.iter().product()).map(|_| draw()).collect()
-            })
+            random_bsp(indices, flux(j), &mut draw)
         })
         .collect()
 }

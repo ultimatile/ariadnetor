@@ -269,8 +269,8 @@ fn heisenberg_mpo_bsp_f64(
 // ---------------------------------------------------------------------------
 // Random U(1) BlockSparse MPS pinned to chain charge = `total_charge`.
 //
-// Site flux: identity for sites 0..n-2, terminal site flux =
-// `total_charge`. Internal bond carries the full ladder of sectors
+// Site flux: `total_charge` on the last site, identity on every
+// other. Internal bond carries the full ladder of sectors
 // `0 ..= total_charge` so any partial-sum-of-bits-equals-q at
 // site-cumulative-charge q has a non-empty allocation. Block
 // fills use uniform `[-0.5, 0.5)` per-entry. The chain is then
