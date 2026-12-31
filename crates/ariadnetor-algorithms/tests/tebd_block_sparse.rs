@@ -128,8 +128,9 @@ fn truncations() -> [TruncSvdParams; 3] {
 }
 
 /// Step the block-sparse and the dense chain side by side, and compare the
-/// records, the states and the totals after every step. The total charge
-/// must stay the same, and a truncating run must discard something.
+/// norms, the truncation errors, their totals and the states after every
+/// step. The total charge must stay the same, and a truncating run must
+/// discard something.
 fn check_against_dense<T: Scalar<Real = f64>>(time_step: TimeStep) {
     let terms = bond_terms::<T>(100);
     let dense_terms: Vec<_> = terms.iter().map(densify_bsp).collect();
@@ -163,18 +164,16 @@ fn check_against_dense<T: Scalar<Real = f64>>(time_step: TimeStep) {
                     *stepper.state().canonical_form(),
                     CanonicalForm::Mixed { center: 0 }
                 );
+                let (norms, errors) = (stepper.norm_product(), stepper.total_trunc_err());
+                assert!(
+                    (norms - dense.norm_product()).abs() < 1e-11
+                        && (errors - dense.total_trunc_err()).abs() < 1e-11,
+                    "{label}, step {step}: norm product {norms}, total error {errors}"
+                );
             }
-            let (norms, errors) = (stepper.norm_product(), stepper.total_trunc_err());
-            assert!(
-                (norms - dense.norm_product()).abs() < 1e-11,
-                "{label}: {norms}"
-            );
-            assert!(
-                (errors - dense.total_trunc_err()).abs() < 1e-11,
-                "{label}: {errors}"
-            );
             let truncates = trunc.chi_max.is_some() || trunc.target_trunc_err.is_some();
-            assert_eq!(errors > 1e-3, truncates, "{label}: {errors}");
+            let discarded = stepper.total_trunc_err();
+            assert_eq!(discarded > 1e-3, truncates, "{label}: {discarded}");
         }
     }
 }
@@ -203,6 +202,8 @@ fn driver_runs_the_steps_of_the_stepper() {
         TebdStepper::new(&mut by_step, &terms, params.time_step, trunc).expect("stepper");
     for expected in &records {
         let record = stepper.step().expect("step");
+        assert_eq!(record.step, expected.step);
+        assert_eq!(record.max_bond, expected.max_bond);
         assert_eq!(record.norm, expected.norm);
         assert_eq!(record.trunc_err_sum, expected.trunc_err_sum);
     }
