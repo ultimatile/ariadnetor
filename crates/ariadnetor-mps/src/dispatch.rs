@@ -496,10 +496,9 @@ where
     ///
     /// Panics on block-sparse chains, for which the rounding is not
     /// implemented, on an empty chain, on an outer bond of a dimension other
-    /// than 1, on a
-    /// site with a zero physical dimension (via the [`Mpo::identity`]
-    /// construction), and on the parameter violations documented in
-    /// [`SuccessiveRandomizedParams`].
+    /// than 1, on a site with a zero physical dimension (via the
+    /// [`Mpo::identity`] construction), and on the parameter violations
+    /// documented in [`SuccessiveRandomizedParams`].
     ///
     /// # Errors
     ///

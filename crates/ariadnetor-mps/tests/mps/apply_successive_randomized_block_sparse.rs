@@ -405,15 +405,17 @@ fn long_chain_keeps_the_sketch_in_range() {
     assert!((overlap - 1.0).abs() < 1e-3, "overlap {overlap}");
 }
 
-/// The norm of the right half is 1e-400 and that of the left half 1e400.
+/// The norm of the right half is 1e-400 and that of the left half 1e400. With
+/// a power of two taken out of each site, that of the right half is still
+/// 1.6^400, outside the range of `f32`.
 #[test]
 fn halves_outside_the_range_are_combined() {
     let n = 800;
-    let pair = product_pair::<f64>(n, |j| if j < n / 2 { 10.0 } else { 0.1 });
+    let pair = product_pair::<f32>(n, |j| if j < n / 2 { 10.0 } else { 0.1 });
     let out = run(&pair, src(2));
-    let (_, unit) = product_pair::<f64>(n, |_| 1.0);
-    let overlap: f64 = inner(&NativeBackend::new(), &unit, &out);
-    assert!((overlap - 1.0).abs() < 1e-10, "overlap {overlap}");
+    let (_, unit) = product_pair::<f32>(n, |_| 1.0);
+    let overlap: f32 = inner(&NativeBackend::new(), &unit, &out);
+    assert!((overlap - 1.0).abs() < 1e-3, "overlap {overlap}");
 }
 
 /// At every site `j`, the product of the MPO and the MPS leaves the range,
@@ -433,8 +435,8 @@ fn products_of_two_sites_outside_the_range_are_combined() {
     }
 }
 
-/// The factor taken from the right part, 10 to the power of 799, is outside
-/// the range. It must leave a first site of zeros as it is.
+/// The power of two taken from the right part, near 10 to the power of 799, is
+/// outside the range. It must leave a first site of zeros as it is.
 #[test]
 fn zero_times_an_unrepresentable_factor_is_zero() {
     let (op, psi) = product_pair::<f64>(800, |j| if j == 0 { 0.0 } else { 10.0 });

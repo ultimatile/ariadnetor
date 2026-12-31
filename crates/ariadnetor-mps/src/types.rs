@@ -138,13 +138,12 @@ pub enum VariationalInit {
 ///   `sketch_dim`, `sketch_increment`, and `min_dim` are validated for
 ///   configuration hygiene but not consulted. If the product does not fit
 ///   into rank `k`, the error is in general larger than that of the best
-///   state of that rank, so choose `k` larger than the bond you want in the end and let
-///   the finishing pass truncate to that bond.
+///   state of that rank, so choose `k` larger than the bond you want in the
+///   end and let the finishing pass truncate to that bond.
 /// - **Adaptive** (`output_dim = None`, dense chains only): each bond starts
-///   at `sketch_dim`
-///   and grows by `sketch_increment` until the leave-one-out error
-///   estimate satisfies `err <= cutoff * norm_estimate` (with the bond at
-///   least `min_dim`), or the per-site cap is reached. `cutoff` is
+///   at `sketch_dim` and grows by `sketch_increment` until the leave-one-out
+///   error estimate satisfies `err <= cutoff * norm_estimate` (with the bond
+///   at least `min_dim`), or the per-site cap is reached. `cutoff` is
 ///   required in this mode.
 ///
 /// `cutoff` is the per-site randomized QB stopping criterion of the
@@ -180,8 +179,8 @@ pub struct SuccessiveRandomizedParams {
 
 impl Default for SuccessiveRandomizedParams {
     /// Adaptive mode (see [`SuccessiveRandomizedParams`] for its limits) at
-    /// `cutoff = 1e-6` with a small initial sketch — practical defaults for small problems; tune `sketch_dim` /
-    /// `sketch_increment` per workload.
+    /// `cutoff = 1e-6` with a small initial sketch — practical defaults for
+    /// small problems; tune `sketch_dim` / `sketch_increment` per workload.
     fn default() -> Self {
         Self {
             output_dim: None,
@@ -323,6 +322,11 @@ pub enum ApplyMethod {
     /// The result is a random variable of the seed: exact with
     /// probability one whenever the product is exactly representable at
     /// the selected bond, and near the tolerance-selected rank otherwise.
+    /// Exact means up to rounding errors relative to the norms of the
+    /// sites. If the contributions of large elements cancel or vanish, so
+    /// that the product is smaller than these errors, it can be lost without
+    /// an error.
+    ///
     /// The sweep ends with the orthogonality center at the first site
     /// (`Mixed { center: 0 }`), like
     /// [`Variational`](ApplyMethod::Variational). When the caller passes
@@ -377,24 +381,23 @@ pub enum ApplyError {
     /// [`ApplyMethod::SuccessiveRandomized`] the scanned quantities are
     /// every sketch panel (in adaptive mode, that of each growth round) and
     /// every assembled site tensor, so an `Ok` state contains only finite
-    /// elements. A poisoned state
-    /// must not flow on as a normal result, where it would silently
-    /// corrupt every downstream computation. Only entry points that
-    /// perform the scan can report this error — the SRC-based ones
-    /// alone (`ApplyMethod::SuccessiveRandomized`, the
+    /// elements. A poisoned state must not flow on as a normal result,
+    /// where it would silently corrupt every downstream computation. Only
+    /// entry points that perform the scan can report this error — the
+    /// SRC-based ones alone (`ApplyMethod::SuccessiveRandomized`, the
     /// linear-combination apply, and the SRC rounding). The other apply
-    /// methods do not scan, so a
-    /// poisoned state they return comes back as `Ok`.
+    /// methods do not scan, so a poisoned state they return comes back as
+    /// `Ok`.
     ///
     /// The scan runs before the optional finishing pass, so it does not
     /// cover non-finite values arising only inside a requested
     /// `canonicalize` + `truncate`. The elementwise state scans do not
     /// reject a finite state whose Frobenius norm merely overflows the
-    /// scalar's real type. On dense chains, both stopping modes additionally
-    /// report this error when a sketch panel's column norm overflow leaves the QR
-    /// factorization without a finite triangular factor: the basis such
-    /// a factorization yields can be elementwise finite and still
-    /// column-orthonormal, leaving no state scan able to reject it,
+    /// scalar's real type. On dense chains, both stopping modes
+    /// additionally report this error when a sketch panel's column norm
+    /// overflow leaves the QR factorization without a finite triangular
+    /// factor: the basis such a factorization yields can be elementwise
+    /// finite and still column-orthonormal, leaving no state scan able to reject it,
     /// while spanning an arbitrary subspace rather than the sketch's, so
     /// the sites built from it would be silently wrong (see the
     /// successive-randomized module doc). The diagnostic is carried
