@@ -19,8 +19,8 @@ use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, linear_combine};
 
 use super::helpers::{
     apply_ok, cm_dense_tensor, densify, fixed_rank_src_params, is_right_canonical,
-    make_3site_test_mpo, make_3site_test_mps, make_4site_mps, make_total_n_dense_mpo,
-    relative_frobenius, with_site_scaled,
+    make_3site_test_mpo, make_3site_test_mps, make_4site_mps, make_identity_mpo,
+    make_total_n_dense_mpo, random_mps, relative_frobenius, with_site_scaled,
 };
 
 type DenseMps<T> = Mps<DenseStorage<T>, DenseLayout>;
@@ -447,6 +447,23 @@ fn src_rounding_panics_on_block_sparse() {
     let mut psi = make_2site_entangled_u1_mps();
 
     let _ = psi.round_successive_randomized(&backend, SuccessiveRandomizedParams::default());
+}
+
+#[test]
+#[should_panic(expected = "outer bonds must have dimension 1")]
+fn src_sum_panics_on_wide_outer_bond() {
+    let psi = random_mps::<f64>(&[2, 2], &[1, 2, 2], 1);
+    let op = make_identity_mpo(2, 2);
+    let terms = [(&op, &psi)];
+    let src = exact_rank_params(1);
+    let _ = apply_sum_successive_randomized(&NativeBackend::new(), &terms, &[1.0], None, src);
+}
+
+#[test]
+#[should_panic(expected = "outer bonds must have dimension 1")]
+fn src_rounding_panics_on_wide_outer_bond() {
+    let mut psi = random_mps::<f64>(&[2, 2], &[1, 2, 2], 1);
+    let _ = psi.round_successive_randomized(&NativeBackend::new(), exact_rank_params(1));
 }
 
 #[test]

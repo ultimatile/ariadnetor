@@ -15,6 +15,8 @@ mod apply_src_non_finite;
 mod apply_src_sum;
 #[path = "mps/apply_successive_randomized.rs"]
 mod apply_successive_randomized;
+#[path = "mps/apply_successive_randomized_block_sparse.rs"]
+mod apply_successive_randomized_block_sparse;
 #[path = "mps/apply_variational.rs"]
 mod apply_variational;
 #[path = "mps/apply_variational_block_sparse.rs"]

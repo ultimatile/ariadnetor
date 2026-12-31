@@ -170,14 +170,10 @@ pub trait MpsOps<T: Scalar>: sealed::Sealed {
         Self: Sized;
 
     /// Apply an MPO to an MPS via successive randomized compression (SRC):
-    /// a single right-to-left randomized-QB sweep with adaptive or fixed-rank
-    /// bond selection (see
-    /// [`ApplyMethod::SuccessiveRandomized`](super::types::ApplyMethod::SuccessiveRandomized)).
-    /// Dense-only:
-    /// the block-sparse impl panics because the Gaussian sketch mixes
-    /// symmetry sectors. Returns [`ApplyError::NonFinite`] when
-    /// non-finite elements reach the sweep's result boundaries, or when
-    /// a panel's column norm overflow degenerates its QR factorization.
+    /// a single right-to-left randomized sweep with adaptive or fixed-rank
+    /// bond selection. See
+    /// [`ApplyMethod::SuccessiveRandomized`](super::types::ApplyMethod::SuccessiveRandomized)
+    /// for the errors and panics.
     fn apply_successive_randomized_k<B: OpsFor<Self::Storage>>(
         backend: &B,
         op: &Mpo<Self::Storage, Self::Layout>,
@@ -190,8 +186,7 @@ pub trait MpsOps<T: Scalar>: sealed::Sealed {
 
     /// Apply a coefficient-weighted sum of MPO-MPS products via SRC in one
     /// sweep, sharing the Gaussian sketch across terms (see
-    /// [`apply_sum_successive_randomized`]). Dense-only: the block-sparse
-    /// impl panics because the Gaussian sketch mixes symmetry sectors.
+    /// [`apply_sum_successive_randomized`]).
     fn apply_sum_successive_randomized_k<B: OpsFor<Self::Storage>>(
         backend: &B,
         terms: &[SumTerm<'_, Self::Storage, Self::Layout>],
@@ -203,9 +198,7 @@ pub trait MpsOps<T: Scalar>: sealed::Sealed {
         Self: Sized;
 
     /// Round (compress) the chain in place via SRC with an identity MPO
-    /// (see [`Mps::round_successive_randomized`]). Dense-only: the
-    /// block-sparse impl panics because the Gaussian sketch mixes
-    /// symmetry sectors.
+    /// (see [`Mps::round_successive_randomized`]).
     fn round_successive_randomized_k<B: OpsFor<Self::Storage>>(
         backend: &B,
         chain: &mut Self,
@@ -345,14 +338,9 @@ impl<T: Scalar> MpsOps<T> for Mps<DenseStorage<T>, DenseLayout> {
 // BlockSparse implementation
 // ---------------------------------------------------------------------------
 
-/// Shared panic for the block-sparse arms of the SRC-based entries, which
-/// are dense-only for one common reason.
+/// Shared panic for the SRC-based entries without a block-sparse kernel.
 fn src_dense_only_panic(entry: &str) -> ! {
-    panic!(
-        "{entry} is dense-only: the Gaussian sketch mixes symmetry sectors, \
-         so a block-sparse product would not preserve the chain's \
-         quantum-number structure"
-    );
+    panic!("{entry} is dense-only: it is not implemented for block-sparse chains");
 }
 
 impl<T: Scalar, S: Sector> MpsOps<T> for Mps<BlockSparseStorage<T>, BlockSparseLayout<S>> {
@@ -419,13 +407,13 @@ impl<T: Scalar, S: Sector> MpsOps<T> for Mps<BlockSparseStorage<T>, BlockSparseL
     }
 
     fn apply_successive_randomized_k<B: OpsFor<BlockSparseStorage<T>>>(
-        _backend: &B,
-        _op: &Mpo<BlockSparseStorage<T>, BlockSparseLayout<S>>,
-        _psi: &Self,
-        _params: Option<&TruncateParams>,
-        _src: SuccessiveRandomizedParams,
+        backend: &B,
+        op: &Mpo<BlockSparseStorage<T>, BlockSparseLayout<S>>,
+        psi: &Self,
+        params: Option<&TruncateParams>,
+        src: SuccessiveRandomizedParams,
     ) -> Result<Self, ApplyError> {
-        src_dense_only_panic("ApplyMethod::SuccessiveRandomized");
+        super::apply::apply_successive_randomized_bsp(backend, op, psi, params, src)
     }
 
     fn apply_sum_successive_randomized_k<B: OpsFor<BlockSparseStorage<T>>>(
@@ -506,11 +494,11 @@ where
     ///
     /// # Panics
     ///
-    /// Panics on block-sparse chains (the Gaussian sketch mixes symmetry
-    /// sectors, so this method is dense-only), on an empty chain, on a
-    /// site with a zero physical dimension (via the [`Mpo::identity`]
-    /// construction), and on the parameter violations documented in
-    /// [`SuccessiveRandomizedParams`].
+    /// Panics on block-sparse chains, for which the rounding is not
+    /// implemented, on an empty chain, on an outer bond of a dimension other
+    /// than 1, on a site with a zero physical dimension (via the
+    /// [`Mpo::identity`] construction), and on the parameter violations
+    /// documented in [`SuccessiveRandomizedParams`].
     ///
     /// # Errors
     ///
@@ -518,9 +506,7 @@ where
     /// reaches a result boundary of the underlying SRC sweep, or when an
     /// elementwise-finite panel's column norm overflow degenerates that
     /// sweep's QR factorization; `self` is left unmodified in either
-    /// case. See
-    /// [`ApplyMethod::SuccessiveRandomized`](super::types::ApplyMethod::SuccessiveRandomized)
-    /// for the exact contract.
+    /// case. See [`ApplyError::NonFinite`] for the exact contract.
     pub fn round_successive_randomized<T, B>(
         &mut self,
         backend: &B,

@@ -31,8 +31,8 @@
 //! machinery (QR, norm accumulator, stopping rule) sees only the summed
 //! quantities and is unchanged from the single-pair sweep.
 //!
-//! Dense-only: a Gaussian sketch mixes symmetry sectors, so there is no
-//! block-sparse twin (the dispatch arm panics instead).
+//! This file holds the dense sweep. The block-sparse one, for a single
+//! product at a fixed rank, is in [`block_sparse`].
 //!
 //! Non-finite poisoning (an overflowed contraction producing `inf`, or
 //! `inf - inf` / `0 * inf` producing NaN) is surfaced as
@@ -71,11 +71,13 @@ use num_traits::{Float, NumCast, Zero};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
+mod block_sparse;
 mod env;
 mod terms;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use block_sparse::apply_successive_randomized_bsp;
 use env::{EnvStore, extend_new_columns, sketch_panel_block};
 pub(crate) use terms::DenseTerm;
 use terms::{prune_zero_terms, validate_terms, weighted_sum};
@@ -210,9 +212,10 @@ where
 ///
 /// Panics on an empty term list, zero-length chains, mismatched chain
 /// lengths, a coefficient count differing from the term count, non-finite
-/// coefficients, a within-term MPO-ket / MPS-physical dimension mismatch,
-/// or MPO output dimensions differing across terms — and on the parameter
-/// violations documented in [`SuccessiveRandomizedParams`].
+/// coefficients, an outer bond of a dimension other than 1, a within-term
+/// MPO-ket / MPS-physical dimension mismatch, or MPO output dimensions
+/// differing across terms — and on the parameter violations documented in
+/// [`SuccessiveRandomizedParams`].
 ///
 /// # Errors
 ///
@@ -293,7 +296,7 @@ where
         let site = weighted_sum(locals, coeffs).reshape_logical(vec![1, d, 1]);
         // No sketch exists on this path, so the exact product itself is
         // the boundary quantity to check.
-        check_finite(0, &site)?;
+        check_finite(0, site.data_slice())?;
         let mut result: Mps<DenseStorage<T>, DenseLayout> = Mps::from_sites(vec![site]);
         result.set_canonical_form(CanonicalForm::Mixed { center: 0 });
         super::finish_dense(backend, &mut result, params);
@@ -385,7 +388,7 @@ where
             // fixed mode. Scanning per round (rather than only the
             // assembled result) fails on the round the poison appears
             // instead of growing the sketch to its bound first.
-            check_finite(j, &panel)?;
+            check_finite(j, panel.data_slice())?;
             // Fixed mode breaks before either consumer of the accumulated
             // norm (the zero-norm break and the estimator), so the panel
             // pass is adaptive-only work.
@@ -549,7 +552,7 @@ where
     // first-site contraction — cannot reach an `Ok`. A new emission path
     // added to the sweep is covered here without needing its own check.
     for (idx, s) in sites.iter().enumerate() {
-        check_finite(idx, s)?;
+        check_finite(idx, s.data_slice())?;
     }
     let mut result: Mps<DenseStorage<T>, DenseLayout> = Mps::from_sites(sites);
     result.set_canonical_form(CanonicalForm::Mixed { center: 0 });

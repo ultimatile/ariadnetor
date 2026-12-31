@@ -43,7 +43,7 @@ use ariadnetor_tensor::{
 
 /// `apply_with_method` unwrapped: the fixtures are finite and at ordinary
 /// magnitude, so an `Err` can only mean the apply contract itself broke —
-/// finiteness alone would not be enough, since the SRC sweep also errors
+/// finiteness alone would not be enough, since the dense SRC sweep also errors
 /// when a panel's column norm outruns the scalar's range. These tests
 /// assert on the backend's dispatch count, not the returned state.
 fn apply_ok<T, St, L, B>(
@@ -475,5 +475,31 @@ fn apply_dense_successive_randomized_routes_kernels_to_call_site_backend() {
     assert!(
         backend.count() > 0,
         "apply (dense, successive randomized): call-site backend recorded no kernel dispatch",
+    );
+}
+
+#[test]
+fn apply_bsp_successive_randomized_routes_kernels_to_call_site_backend() {
+    use ariadnetor_mps::SuccessiveRandomizedParams;
+
+    let backend = CountingBackend::new();
+    let op = u1_mpo();
+    let psi = u1_mps();
+
+    let _ = apply_ok(
+        &backend,
+        &op,
+        &psi,
+        None,
+        ApplyMethod::SuccessiveRandomized(SuccessiveRandomizedParams {
+            output_dim: Some(2),
+            seed: 1,
+            ..Default::default()
+        }),
+    );
+
+    assert!(
+        backend.count() > 0,
+        "apply (block-sparse, successive randomized): call-site backend recorded no kernel dispatch",
     );
 }

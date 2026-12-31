@@ -21,8 +21,8 @@ use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensorData, MemoryOrder}
 use super::helpers::{
     apply_ok, assert_dense_close, cm_dense_tensor, densify, fixed_rank_src_params,
     is_right_canonical, make_3site_test_mpo, make_3site_test_mps, make_4site_mps,
-    make_identity_mpo, make_total_n_dense_mpo, mps_to_dense, relative_frobenius, rm_dense_tensor,
-    with_site_scaled,
+    make_identity_mpo, make_total_n_dense_mpo, mps_to_dense, random_mpo, random_mps,
+    relative_frobenius, rm_dense_tensor, with_site_scaled,
 };
 
 /// Fixed-rank SRC at a rank high enough to be clamped to the exactly
@@ -563,20 +563,37 @@ fn src_finishing_pass_truncates() {
 // ===========================================================================
 
 #[test]
-#[should_panic(expected = "dense-only")]
-fn src_panics_on_block_sparse() {
-    use super::helpers::{make_2site_entangled_u1_mps, make_identity_u1_mpo};
-    let backend = NativeBackend::new();
-    let psi = make_2site_entangled_u1_mps();
-    let op = make_identity_u1_mpo(2);
+#[should_panic(expected = "must have at least one site")]
+fn src_panics_on_empty_chains() {
+    let (op, psi) = (mps::Mpo::empty(), Mps::empty());
+    let _: Result<Mps<DenseStorage<f64>, DenseLayout>, _> =
+        mps::apply_with_method(&NativeBackend::new(), &op, &psi, None, exact_rank_method(1));
+}
 
-    let _ = mps::apply_with_method(
-        &backend,
-        &op,
-        &psi,
-        None,
-        ApplyMethod::SuccessiveRandomized(SuccessiveRandomizedParams::default()),
-    );
+#[test]
+#[should_panic(expected = "outer bonds must have dimension 1")]
+fn src_panics_on_wide_right_outer_bond() {
+    let psi = random_mps::<f64>(&[2, 2], &[1, 2, 2], 1);
+    let op = make_identity_mpo(2, 2);
+    let _ = mps::apply_with_method(&NativeBackend::new(), &op, &psi, None, exact_rank_method(1));
+}
+
+#[test]
+#[should_panic(expected = "outer bonds must have dimension 1")]
+fn src_panics_on_wide_right_outer_bond_of_the_mpo() {
+    let psi = random_mps::<f64>(&[2, 2], &[1, 2, 1], 1);
+    let op = random_mpo::<f64>(&[(2, 2), (2, 2)], &[1, 2, 2], 2);
+    let _ = mps::apply_with_method(&NativeBackend::new(), &op, &psi, None, exact_rank_method(1));
+}
+
+/// On one site, the left bonds of the MPO and the MPS are contracted with each
+/// other, which works for any equal dimension.
+#[test]
+#[should_panic(expected = "outer bonds must have dimension 1")]
+fn src_panics_on_equal_wide_left_outer_bonds() {
+    let psi = random_mps::<f64>(&[2], &[2, 1], 1);
+    let op = random_mpo::<f64>(&[(2, 2)], &[2, 1], 2);
+    let _ = mps::apply_with_method(&NativeBackend::new(), &op, &psi, None, exact_rank_method(1));
 }
 
 #[test]

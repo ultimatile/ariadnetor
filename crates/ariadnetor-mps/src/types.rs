@@ -136,11 +136,14 @@ pub enum VariationalInit {
 /// - **Fixed rank** (`output_dim = Some(k)`): every output bond is `k`,
 ///   clamped per site to the exactly representable rank. `cutoff`,
 ///   `sketch_dim`, `sketch_increment`, and `min_dim` are validated for
-///   configuration hygiene but not consulted.
-/// - **Adaptive** (`output_dim = None`): each bond starts at `sketch_dim`
-///   and grows by `sketch_increment` until the leave-one-out error
-///   estimate satisfies `err <= cutoff * norm_estimate` (with the bond at
-///   least `min_dim`), or the per-site cap is reached. `cutoff` is
+///   configuration hygiene but not consulted. If the product does not fit
+///   into rank `k`, the error is in general larger than that of the best
+///   state of that rank, so choose `k` larger than the bond you want in the
+///   end and let the finishing pass truncate to that bond.
+/// - **Adaptive** (`output_dim = None`, dense chains only): each bond starts
+///   at `sketch_dim` and grows by `sketch_increment` until the leave-one-out
+///   error estimate satisfies `err <= cutoff * norm_estimate` (with the bond
+///   at least `min_dim`), or the per-site cap is reached. `cutoff` is
 ///   required in this mode.
 ///
 /// `cutoff` is the per-site randomized QB stopping criterion of the
@@ -175,9 +178,9 @@ pub struct SuccessiveRandomizedParams {
 }
 
 impl Default for SuccessiveRandomizedParams {
-    /// Adaptive mode at `cutoff = 1e-6` with a small initial sketch —
-    /// practical defaults for small problems; tune `sketch_dim` /
-    /// `sketch_increment` per workload.
+    /// Adaptive mode (see [`SuccessiveRandomizedParams`] for its limits) at
+    /// `cutoff = 1e-6` with a small initial sketch — practical defaults for
+    /// small problems; tune `sketch_dim` / `sketch_increment` per workload.
     fn default() -> Self {
         Self {
             output_dim: None,
@@ -307,13 +310,23 @@ pub enum ApplyMethod {
     /// materializing the `w_R * chi_R` product MPS. Each site is the Q
     /// factor of a randomized QB decomposition whose test matrix is a
     /// Khatri-Rao product of per-site Gaussian matrices, realized as
-    /// cached batched environment recursions; the output bond is
+    /// cached batched environment recursions; the output bond is fixed or
     /// chosen adaptively from a leave-one-out error estimate (see
     /// [`SuccessiveRandomizedParams`]). Algorithm from arXiv:2504.06475.
+    ///
+    /// On block-sparse chains the sketch keeps the charge sectors apart, and
+    /// each site but the first consists of the leading singular vectors of
+    /// the sketch over all sectors, so the requested rank is the total over
+    /// the sectors of a bond.
     ///
     /// The result is a random variable of the seed: exact with
     /// probability one whenever the product is exactly representable at
     /// the selected bond, and near the tolerance-selected rank otherwise.
+    /// Exact means up to rounding errors relative to the norms of the
+    /// sites. A product that is smaller than these errors, because the large
+    /// elements of the sites cancel or do not meet, can be lost without an
+    /// error.
+    ///
     /// The sweep ends with the orthogonality center at the first site
     /// (`Mixed { center: 0 }`), like
     /// [`Variational`](ApplyMethod::Variational). When the caller passes
@@ -326,17 +339,14 @@ pub enum ApplyMethod {
     /// # Errors
     ///
     /// The only method whose dispatch can return an error:
-    /// [`ApplyError::NonFinite`], in both adaptive and fixed mode, when
-    /// a non-finite element reaches a result boundary or when a sketch
-    /// panel whose column norm overflows the real type degenerates the
-    /// QR factorization. See the variant doc for the exact scope
-    /// (pre-finishing-pass, detection locus, elementwise state scans vs
-    /// the degenerated-factor check).
+    /// [`ApplyError::NonFinite`], in both adaptive and fixed mode. See the
+    /// variant doc for what is checked and when.
     ///
     /// # Panics
     ///
-    /// Panics on block-sparse chains: the Gaussian sketch mixes symmetry
-    /// sectors, so this method is dense-only. Also panics on parameter
+    /// Panics on empty chains, on an MPO and an MPS whose lengths or
+    /// connecting legs differ, on an outer bond of a dimension other than 1,
+    /// and on block-sparse chains in adaptive mode. Also panics on parameter
     /// violations documented in [`SuccessiveRandomizedParams`]
     /// (zero dimensions; a missing `cutoff` in adaptive mode; a
     /// non-finite, negative, or not-representable-in-the-scalar's-real-type
@@ -365,43 +375,44 @@ impl Default for ApplyMethod {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ApplyError {
-    /// A non-finite quantity (NaN/inf) reached a result boundary: an
-    /// overflowed contraction produced `inf`, or `inf - inf` /
-    /// `0 * inf` produced NaN downstream. For
-    /// [`ApplyMethod::SuccessiveRandomized`] the scanned quantities are
-    /// each growth round's sketch panel and every assembled site tensor,
-    /// so an `Ok` state contains only finite elements. A poisoned state
-    /// must not flow on as a normal result, where it would silently
-    /// corrupt every downstream computation. Only entry points that
-    /// perform the scan can report this error — the SRC-based ones
-    /// alone (`ApplyMethod::SuccessiveRandomized`, the
-    /// linear-combination apply, and the SRC rounding, which all run
-    /// the same sweep). The other apply methods do not scan, so a
-    /// poisoned state they return comes back as `Ok`.
+    /// A scan found a non-finite quantity (NaN/inf): the input held one, an
+    /// overflowed contraction produced `inf`, or `inf - inf` / `0 * inf`
+    /// produced NaN downstream. For
+    /// [`ApplyMethod::SuccessiveRandomized`] the scanned quantities are, on
+    /// dense chains, every sketch panel (in adaptive mode, that of each
+    /// growth round), on block-sparse chains, every given site tensor, and
+    /// on both, every assembled site tensor, so an `Ok` state contains only
+    /// finite elements. A poisoned state must not flow on as a normal result,
+    /// where it would silently corrupt every downstream computation. Only
+    /// entry points that perform the scan can report this error — the
+    /// SRC-based ones alone (`ApplyMethod::SuccessiveRandomized`, the
+    /// linear-combination apply, and the SRC rounding). The other apply
+    /// methods do not scan, so a poisoned state they return comes back as
+    /// `Ok`.
     ///
     /// The scan runs before the optional finishing pass, so it does not
     /// cover non-finite values arising only inside a requested
     /// `canonicalize` + `truncate`. The elementwise state scans do not
     /// reject a finite state whose Frobenius norm merely overflows the
-    /// scalar's real type. Both stopping modes additionally report this
-    /// error when a sketch panel's column norm overflow leaves the QR
-    /// factorization without a finite triangular factor: the basis such
-    /// a factorization yields can be elementwise finite and still
-    /// column-orthonormal, leaving no state scan able to reject it,
-    /// while spanning an arbitrary subspace rather than the sketch's, so
-    /// the sites built from it would be silently wrong (see the
-    /// successive-randomized module doc). The diagnostic is carried
-    /// as `f64` so the error type stays non-generic.
+    /// scalar's real type. On dense chains, both stopping modes
+    /// additionally report this error when a sketch panel's column norm
+    /// overflow leaves the QR factorization without a finite triangular
+    /// factor: the basis such a factorization yields can be elementwise
+    /// finite and still column-orthonormal, leaving no state scan able to
+    /// reject it, while spanning an arbitrary subspace rather than the
+    /// sketch's, so the sites built from it would be silently wrong (see
+    /// the successive-randomized module doc). The diagnostic is carried as
+    /// `f64` so the error type stays non-generic.
     #[error(
         "MPO-MPS apply produced a non-finite quantity (detected at site {site}): norm = {norm}"
     )]
     NonFinite {
-        /// Site index (0-based) where the sweep detected the poison.
-        /// This is the detection locus, not the poison's origin: the
+        /// Site index (0-based) where the poison was detected. This is the
+        /// detection locus, not necessarily the poison's origin: the
         /// first scanned quantity that folds the poisoned data reports
-        /// it, so poison already present in the inputs is detected at
-        /// the sweep's first processed site. The locus follows the
-        /// sweep's internal check placement and is informational, not a
+        /// it, so on dense chains, poison already present in the inputs is
+        /// detected at the sweep's first processed site. The locus follows
+        /// the sweep's internal check placement and is informational, not a
         /// stable contract.
         site: usize,
         /// The offending non-finite quantity (lossily cast to `f64`,

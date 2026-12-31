@@ -17,7 +17,8 @@ pub(crate) type DenseTerm<'a, T> = SumTerm<'a, DenseStorage<T>, DenseLayout>;
 /// term the MPO ket leg must contract with the MPS physical leg; across
 /// terms only the MPO output (bra) dimensions must agree — that is where
 /// the shared Gaussian acts and where the summed panels' rows must line
-/// up. Input spaces may differ per term. Runs before any contraction so a
+/// up. Input spaces may differ per term. The outer bonds must have dimension
+/// 1, where the sweep closes each chain. Runs before any contraction so a
 /// malformed term list fails here, not inside an einsum. Every term is
 /// validated, including zero-weighted ones a later pruning pass drops —
 /// disabling a term must not hide a malformed operand.
@@ -30,6 +31,13 @@ pub(super) fn validate_terms<T: Scalar>(terms: &[DenseTerm<'_, T>], coeffs: &[T]
     for (op, psi) in terms {
         assert_eq!(op.len(), n, "all terms' chains must have equal length");
         assert_eq!(psi.len(), n, "all terms' chains must have equal length");
+        let ends = [
+            op.site(0).shape()[0],
+            op.site(n - 1).shape()[3],
+            psi.site(0).shape()[0],
+            psi.site(n - 1).shape()[2],
+        ];
+        assert_eq!(ends, [1; 4], "outer bonds must have dimension 1");
     }
     for i in 0..n {
         let d_out = terms[0].0.site(i).shape()[2];
