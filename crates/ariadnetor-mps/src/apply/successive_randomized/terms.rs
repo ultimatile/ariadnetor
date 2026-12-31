@@ -17,7 +17,8 @@ pub(crate) type DenseTerm<'a, T> = SumTerm<'a, DenseStorage<T>, DenseLayout>;
 /// term the MPO ket leg must contract with the MPS physical leg; across
 /// terms only the MPO output (bra) dimensions must agree — that is where
 /// the shared Gaussian acts and where the summed panels' rows must line
-/// up. Input spaces may differ per term. Runs before any contraction so a
+/// up. Input spaces may differ per term. The outer bonds must have dimension
+/// 1, where the sweep closes each chain. Runs before any contraction so a
 /// malformed term list fails here, not inside an einsum. Every term is
 /// validated, including zero-weighted ones a later pruning pass drops —
 /// disabling a term must not hide a malformed operand.

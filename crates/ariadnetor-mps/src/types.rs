@@ -137,8 +137,8 @@ pub enum VariationalInit {
 ///   clamped per site to the exactly representable rank. `cutoff`,
 ///   `sketch_dim`, `sketch_increment`, and `min_dim` are validated for
 ///   configuration hygiene but not consulted. If the product does not fit
-///   into rank `k`, the error is larger than that of the best state of that
-///   rank, so choose `k` larger than the bond you want in the end and let
+///   into rank `k`, the error is in general larger than that of the best
+///   state of that rank, so choose `k` larger than the bond you want in the end and let
 ///   the finishing pass truncate to that bond.
 /// - **Adaptive** (`output_dim = None`, dense chains only): each bond starts
 ///   at `sketch_dim`
@@ -335,12 +335,8 @@ pub enum ApplyMethod {
     /// # Errors
     ///
     /// The only method whose dispatch can return an error:
-    /// [`ApplyError::NonFinite`], in both adaptive and fixed mode, when
-    /// a non-finite element reaches a result boundary or, on dense chains,
-    /// when a sketch panel whose column norm overflows the real type
-    /// degenerates the QR factorization. See the variant doc for the exact scope
-    /// (pre-finishing-pass, detection locus, elementwise state scans vs
-    /// the degenerated-factor check).
+    /// [`ApplyError::NonFinite`], in both adaptive and fixed mode. See the
+    /// variant doc for what is checked and when.
     ///
     /// # Panics
     ///

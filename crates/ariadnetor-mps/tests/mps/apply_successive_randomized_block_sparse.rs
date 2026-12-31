@@ -384,12 +384,24 @@ fn seed_determines_the_result() {
 // ===========================================================================
 
 /// Without the normalization, a sketch column is a product of one Gaussian per
-/// site and underflows.
+/// site and underflows. The physical leg has one sector of dimension 2, so a
+/// sketch of zeros would leave the direction of each site undetermined.
 #[test]
 fn long_chain_keeps_the_sketch_in_range() {
-    let pair = product_pair::<f32>(200, |_| 1.0);
-    let out = run(&pair, src(2));
-    let overlap: f32 = inner(&NativeBackend::new(), &pair.1, &out);
+    let zero = |dim| vec![(U1Sector(0), dim)];
+    let site = Site::from_block_fn(
+        legs([(zero(1), Out), (zero(2), Out), (zero(1), In)]),
+        U1Sector(0),
+        |_, _| vec![0.6_f32, 0.8],
+    );
+    let identity = Site::from_block_fn(
+        legs([(zero(1), Out), (zero(2), In), (zero(2), Out), (zero(1), In)]),
+        U1Sector(0),
+        |_, _| vec![1.0, 0.0, 0.0, 1.0],
+    );
+    let psi = Mps::from_sites(vec![site; 200]);
+    let out = run(&(Mpo::from_sites(vec![identity; 200]), psi.clone()), src(1));
+    let overlap: f32 = inner(&NativeBackend::new(), &psi, &out);
     assert!((overlap - 1.0).abs() < 1e-3, "overlap {overlap}");
 }
 
@@ -402,6 +414,23 @@ fn halves_outside_the_range_are_combined() {
     let (_, unit) = product_pair::<f64>(n, |_| 1.0);
     let overlap: f64 = inner(&NativeBackend::new(), &unit, &out);
     assert!((overlap - 1.0).abs() < 1e-10, "overlap {overlap}");
+}
+
+/// At every site `j`, the product of the MPO and the MPS leaves the range,
+/// while the other sites make up for it.
+#[test]
+fn products_of_two_sites_outside_the_range_are_combined() {
+    let (_, unit) = product_pair::<f64>(3, |_| 1.0);
+    for small in [1e-200, 1e200] {
+        for j in 0..3 {
+            let amplitude = |i| if i == j { small } else { 1.0 / small };
+            let (mut op, psi) = product_pair::<f64>(3, amplitude);
+            op.site_mut(j).scale(small);
+            let out = run(&(op, psi), src(1));
+            let overlap: f64 = inner(&NativeBackend::new(), &unit, &out);
+            assert!((overlap - 1.0).abs() < 1e-10, "site {j}: overlap {overlap}");
+        }
+    }
 }
 
 /// The factor taken from the right part, 10 to the power of 799, is outside
@@ -495,22 +524,14 @@ fn non_finite_element_is_an_error_at_every_site() {
     assert_non_finite((op, scaled(&psi, 0, f64::NAN)), 0);
 }
 
-/// The product of the MPO and the MPS overflows at the first site. On four
-/// sites the panel of the last site shows it. On one site there is no sketch,
-/// so only the scan of the result can find it.
-#[test]
-fn overflow_at_the_first_site_is_an_error() {
-    for (n, expected_site) in [(1, 0), (4, 3)] {
-        let (mut op, psi) = product_pair::<f64>(n, |_| 1.0);
-        op.site_mut(0).scale(1e200);
-        assert_non_finite((op, scaled(&psi, 0, 1e200)), expected_site);
-    }
-}
-
-/// Every contraction is finite, but the norm of the result, 10 to the power of
-/// 800, is not.
+/// The first site carries the norm of the result, 1e400 or 1e800.
 #[test]
 fn overflow_of_the_norm_is_an_error() {
+    for n in [1, 4] {
+        let (mut op, psi) = product_pair::<f64>(n, |_| 1.0);
+        op.site_mut(0).scale(1e200);
+        assert_non_finite((op, scaled(&psi, 0, 1e200)), 0);
+    }
     assert_non_finite(product_pair::<f64>(800, |_| 10.0), 0);
 }
 

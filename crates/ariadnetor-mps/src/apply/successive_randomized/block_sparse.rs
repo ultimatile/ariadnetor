@@ -75,6 +75,16 @@ where
     let ranks = bond_ranks(op, psi, output_dim.min(src.max_dim.unwrap_or(usize::MAX)));
     let cols = ranks.iter().copied().max().expect("at least one site");
 
+    // The product of the given chains is that of the rescaled ones times two to
+    // the power of `exponent`, which goes into the first site at the end. So a
+    // part of the product may leave the range of the scalar if the whole does
+    // not.
+    let (mut op, mut psi) = (op.clone(), psi.clone());
+    let mut exponent = 0;
+    for j in 0..n {
+        exponent += take_exponent(op.site_mut(j)) + take_exponent(psi.site_mut(j));
+    }
+
     let dot = |a: &BlockSparseTensor<T, S>,
                b: &BlockSparseTensor<T, S>,
                a_legs: &[usize],
@@ -105,15 +115,14 @@ where
     }
 
     // The part of the product to the right of a bond, projected on the new
-    // sites, is `cap` times two to the power of `exponent`. The legs of `cap`
-    // are (new bond, MPO bond, MPS bond).
+    // sites, up to a power of two that goes into `exponent`. The legs are (new
+    // bond, MPO bond, MPS bond).
     let mut cap = boundary(
         order,
         (Direction::In, 1),
         mirrored(&op.site(n - 1).indices()[3]),
         mirrored(&psi.site(n - 1).indices()[2]),
     );
-    let mut exponent = 0;
     let mut sites = Vec::with_capacity(n);
     for j in (1..n).rev() {
         let env = envs.pop().expect("one environment per site");
@@ -130,9 +139,7 @@ where
         let t = dot(&site.dagger(), &cap, &[2], &[0]);
         let t = dot(&t, op.site(j), &[1, 2], &[2, 3]);
         cap = dot(&t, psi.site(j), &[1, 3], &[2, 1]);
-        let cap_exponent = exponent_near(cap.norm());
-        scale_by_power_of_two(&mut cap, -cap_exponent);
-        exponent += cap_exponent;
+        exponent += take_exponent(&mut cap);
         sites.push(site);
     }
 
@@ -355,6 +362,13 @@ fn for_each_with_column<T: Scalar, S: Sector>(
             }
         }
     }
+}
+
+/// Divide `t` by a power of two chosen by its norm, and return the exponent.
+fn take_exponent<T: Scalar, S: Sector>(t: &mut BlockSparseTensor<T, S>) -> i32 {
+    let exponent = exponent_near(t.norm());
+    scale_by_power_of_two(t, -exponent);
+    exponent
 }
 
 /// Multiply `t` by two to the power of `exponent`.
