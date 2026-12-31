@@ -75,17 +75,16 @@ where
 ///   method is **host-pinned**: it builds on the host-resident `BraketEnvs`
 ///   primitive, so `backend` is not consulted for it.
 /// - `ApplyMethod::SuccessiveRandomized` computes the compressed product
-///   directly via a single right-to-left randomized-QB sweep with adaptive
-///   or fixed-rank bond selection. **Dense-only** (panics on block-sparse
-///   chains).
+///   directly via a single right-to-left randomized sweep with adaptive
+///   (dense chains only) or fixed-rank bond selection.
 ///
 /// # Errors
 ///
 /// Returns [`ApplyError::NonFinite`] when the computation was poisoned by
 /// non-finite values (NaN/inf) and the poison reached a result boundary,
-/// and — with elements everywhere finite — when a sketch panel's column
-/// norm overflows past the point where the backend QR can return a
-/// usable factor. The checks run before the optional `canonicalize` +
+/// and, on dense chains with elements everywhere finite, when a sketch
+/// panel's column norm overflows past the point where the backend QR can
+/// return a usable factor. The checks run before the optional `canonicalize` +
 /// `truncate` finishing pass, so `Ok` certifies the state as assembled,
 /// not the finishing pass's output (see [`ApplyError::NonFinite`] for
 /// the exact contract). Only `ApplyMethod::SuccessiveRandomized` performs
@@ -160,8 +159,8 @@ where
 ///
 /// # Panics
 ///
-/// Panics on block-sparse chains (the Gaussian sketch mixes symmetry
-/// sectors, so this entry is dense-only), on an empty term list,
+/// Panics on block-sparse chains, for which the sum is not implemented,
+/// on an empty term list,
 /// zero-length chains, mismatched chain lengths, a coefficient count
 /// differing from the term count, non-finite coefficients, incompatible
 /// site dimensions (see above), and on the parameter violations

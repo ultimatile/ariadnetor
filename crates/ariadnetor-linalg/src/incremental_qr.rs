@@ -41,8 +41,7 @@
 //! instead of letting `inf` masquerade as exact rank deficiency or NaN
 //! as full rank.
 //!
-//! Dense-only: the consumer is the randomized MPO-MPS compression sweep,
-//! whose Gaussian sketch has no block-sparse counterpart.
+//! Implemented for dense tensors only.
 
 use ariadnetor_core::{Scalar, combine_norms, scale_safe_norm};
 use ariadnetor_tensor::{

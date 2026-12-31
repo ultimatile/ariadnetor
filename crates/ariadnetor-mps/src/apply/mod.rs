@@ -11,13 +11,14 @@ mod variational;
 
 pub(crate) use density_matrix::{apply_density_matrix_bsp, apply_density_matrix_dense};
 pub(crate) use successive_randomized::{
-    apply_successive_randomized_dense, apply_sum_successive_randomized_dense,
+    apply_successive_randomized_bsp, apply_successive_randomized_dense,
+    apply_sum_successive_randomized_dense,
 };
 pub(crate) use variational::{apply_variational_bsp, apply_variational_dense};
 
 use std::num::NonZeroUsize;
 
-use ariadnetor_core::{Scalar, all_finite};
+use ariadnetor_core::{Scalar, all_finite, scale_safe_norm};
 use ariadnetor_linalg::{
     TruncSvdParams, contract, diagonal_scale, fuse_legs_block_sparse_with_backend,
     permute_block_sparse_with_backend, qr, tensordot, trunc_svd,
@@ -30,7 +31,7 @@ use ariadnetor_tensor::{
 use super::chain::TensorChain;
 use super::types::{ApplyError, CanonicalForm, Mpo, Mps, TruncateParams};
 
-/// Return the result-boundary error when `t` contains a non-finite
+/// Return the result-boundary error when `elements` contains a non-finite
 /// element (NaN/inf in either component), attributing it to `site`.
 ///
 /// The detector is an elementwise scan, not a norm fold: a norm
@@ -40,14 +41,15 @@ use super::types::{ApplyError, CanonicalForm, Mpo, Mps, TruncateParams};
 /// non-finite) norm, computed only on the failure path and cast lossily
 /// so the error type stays non-generic. Shared across apply methods so
 /// a future fallible method reuses the same boundary predicate.
-pub(crate) fn check_finite<T: Scalar>(site: usize, t: &DenseTensor<T>) -> Result<(), ApplyError> {
+pub(crate) fn check_finite<T: Scalar>(site: usize, elements: &[T]) -> Result<(), ApplyError> {
     use num_traits::ToPrimitive;
-    if all_finite(t.data_slice()) {
+    if all_finite(elements) {
         Ok(())
     } else {
+        let norm = scale_safe_norm(elements.iter().map(|x| x.abs()));
         Err(ApplyError::NonFinite {
             site,
-            norm: t.norm().to_f64().unwrap_or(f64::NAN),
+            norm: norm.to_f64().unwrap_or(f64::NAN),
         })
     }
 }

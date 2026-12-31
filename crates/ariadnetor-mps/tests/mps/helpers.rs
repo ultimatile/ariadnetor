@@ -58,7 +58,7 @@ pub(crate) fn target_only(target: TruncErrTarget) -> TruncSvdParams {
 /// `apply_with_method` unwrapped: shared by tests whose inputs are finite
 /// and at ordinary magnitude, where an `Err` can only mean the apply
 /// contract itself broke. Finiteness alone is not enough — a sketch panel
-/// whose column norm outruns the scalar's range degenerates the SRC
+/// whose column norm outruns the scalar's range degenerates the dense SRC
 /// sweep's QR and errors on elementwise-finite input. Tests that exercise
 /// the error path call `apply_with_method` directly.
 pub(crate) fn apply_ok<T, St, L, B>(

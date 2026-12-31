@@ -22,7 +22,11 @@ use crate::chain::TensorChain;
 /// operands too (the reference implementation makes the same choice; see
 /// the module doc). Each column's vector is drawn contiguously, so a
 /// single-column block consumes the stream exactly like a lone vector.
-fn gaussian_block<T: Scalar, R: RngExt>(cols: usize, len: usize, rng: &mut R) -> DenseTensor<T> {
+pub(super) fn gaussian_block<T: Scalar, R: RngExt>(
+    cols: usize,
+    len: usize,
+    rng: &mut R,
+) -> DenseTensor<T> {
     let mut m = DenseTensor::<T>::zeros(vec![cols, len]);
     for c in 0..cols {
         for i in 0..len {

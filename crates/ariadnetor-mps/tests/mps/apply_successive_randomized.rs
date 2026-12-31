@@ -563,23 +563,6 @@ fn src_finishing_pass_truncates() {
 // ===========================================================================
 
 #[test]
-#[should_panic(expected = "dense-only")]
-fn src_panics_on_block_sparse() {
-    use super::helpers::{make_2site_entangled_u1_mps, make_identity_u1_mpo};
-    let backend = NativeBackend::new();
-    let psi = make_2site_entangled_u1_mps();
-    let op = make_identity_u1_mpo(2);
-
-    let _ = mps::apply_with_method(
-        &backend,
-        &op,
-        &psi,
-        None,
-        ApplyMethod::SuccessiveRandomized(SuccessiveRandomizedParams::default()),
-    );
-}
-
-#[test]
 #[should_panic(expected = "requires a cutoff")]
 fn src_panics_without_stopping_rule() {
     let backend = NativeBackend::new();

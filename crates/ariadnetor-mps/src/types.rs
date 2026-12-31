@@ -136,8 +136,12 @@ pub enum VariationalInit {
 /// - **Fixed rank** (`output_dim = Some(k)`): every output bond is `k`,
 ///   clamped per site to the exactly representable rank. `cutoff`,
 ///   `sketch_dim`, `sketch_increment`, and `min_dim` are validated for
-///   configuration hygiene but not consulted.
-/// - **Adaptive** (`output_dim = None`): each bond starts at `sketch_dim`
+///   configuration hygiene but not consulted. If the product does not fit
+///   into rank `k`, the error is larger than that of the best state of that
+///   rank, so choose `k` larger than the bond you want in the end and let
+///   the finishing pass truncate to that bond.
+/// - **Adaptive** (`output_dim = None`, dense chains only): each bond starts
+///   at `sketch_dim`
 ///   and grows by `sketch_increment` until the leave-one-out error
 ///   estimate satisfies `err <= cutoff * norm_estimate` (with the bond at
 ///   least `min_dim`), or the per-site cap is reached. `cutoff` is
@@ -307,9 +311,14 @@ pub enum ApplyMethod {
     /// materializing the `w_R * chi_R` product MPS. Each site is the Q
     /// factor of a randomized QB decomposition whose test matrix is a
     /// Khatri-Rao product of per-site Gaussian matrices, realized as
-    /// cached batched environment recursions; the output bond is
+    /// cached batched environment recursions; the output bond is fixed or
     /// chosen adaptively from a leave-one-out error estimate (see
     /// [`SuccessiveRandomizedParams`]). Algorithm from arXiv:2504.06475.
+    ///
+    /// On block-sparse chains only the fixed rank is implemented. The sketch
+    /// keeps the charge sectors apart, and each site consists of the leading
+    /// singular vectors of the sketch over all sectors, so the requested
+    /// rank is the total over the sectors of a bond.
     ///
     /// The result is a random variable of the seed: exact with
     /// probability one whenever the product is exactly representable at
@@ -327,16 +336,18 @@ pub enum ApplyMethod {
     ///
     /// The only method whose dispatch can return an error:
     /// [`ApplyError::NonFinite`], in both adaptive and fixed mode, when
-    /// a non-finite element reaches a result boundary or when a sketch
-    /// panel whose column norm overflows the real type degenerates the
-    /// QR factorization. See the variant doc for the exact scope
+    /// a non-finite element reaches a result boundary or, on dense chains,
+    /// when a sketch panel whose column norm overflows the real type
+    /// degenerates the QR factorization. See the variant doc for the exact scope
     /// (pre-finishing-pass, detection locus, elementwise state scans vs
     /// the degenerated-factor check).
     ///
     /// # Panics
     ///
-    /// Panics on block-sparse chains: the Gaussian sketch mixes symmetry
-    /// sectors, so this method is dense-only. Also panics on parameter
+    /// Panics on empty chains, and on an MPO and an MPS whose lengths or
+    /// connecting legs differ. Panics on block-sparse chains in adaptive
+    /// mode, or if one of their outer bonds has a dimension other than 1.
+    /// Also panics on parameter
     /// violations documented in [`SuccessiveRandomizedParams`]
     /// (zero dimensions; a missing `cutoff` in adaptive mode; a
     /// non-finite, negative, or not-representable-in-the-scalar's-real-type
@@ -369,22 +380,23 @@ pub enum ApplyError {
     /// overflowed contraction produced `inf`, or `inf - inf` /
     /// `0 * inf` produced NaN downstream. For
     /// [`ApplyMethod::SuccessiveRandomized`] the scanned quantities are
-    /// each growth round's sketch panel and every assembled site tensor,
-    /// so an `Ok` state contains only finite elements. A poisoned state
+    /// every sketch panel (in adaptive mode, that of each growth round) and
+    /// every assembled site tensor, so an `Ok` state contains only finite
+    /// elements. A poisoned state
     /// must not flow on as a normal result, where it would silently
     /// corrupt every downstream computation. Only entry points that
     /// perform the scan can report this error — the SRC-based ones
     /// alone (`ApplyMethod::SuccessiveRandomized`, the
-    /// linear-combination apply, and the SRC rounding, which all run
-    /// the same sweep). The other apply methods do not scan, so a
+    /// linear-combination apply, and the SRC rounding). The other apply
+    /// methods do not scan, so a
     /// poisoned state they return comes back as `Ok`.
     ///
     /// The scan runs before the optional finishing pass, so it does not
     /// cover non-finite values arising only inside a requested
     /// `canonicalize` + `truncate`. The elementwise state scans do not
     /// reject a finite state whose Frobenius norm merely overflows the
-    /// scalar's real type. Both stopping modes additionally report this
-    /// error when a sketch panel's column norm overflow leaves the QR
+    /// scalar's real type. On dense chains, both stopping modes additionally
+    /// report this error when a sketch panel's column norm overflow leaves the QR
     /// factorization without a finite triangular factor: the basis such
     /// a factorization yields can be elementwise finite and still
     /// column-orthonormal, leaving no state scan able to reject it,
