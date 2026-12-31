@@ -20,8 +20,7 @@ mod storage;
 mod tensor;
 mod tensor_data;
 
-// Shared BlockSparse test fixtures: `QNIndex` leg builders and densify /
-// template helpers. Reachable by this crate's own unit tests under
+// Shared BlockSparse test fixtures. Reachable by this crate's own unit tests under
 // `cfg(test)`, and by other crates' tests via the `test-fixtures`
 // dev-dependency feature. See the module docs for why a separate crate cannot
 // serve the in-lib unit tests.

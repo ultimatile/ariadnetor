@@ -9,14 +9,15 @@ use crate::two_site_heff::{
 use ariadnetor_core::ComputeBackend;
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain};
 use ariadnetor_tensor::test_fixtures::{
-    build_dense_psi_from_flat, dense_to_template_flat, densify_bsp, legs, template_from_mps_pair,
+    build_dense_psi_from_flat, dense_to_template_flat, densify_bsp, legs, random_mps_sites,
+    template_from_mps_pair,
 };
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, BlockSparseTensorData,
     ComputeBackendTensorExt, DenseTensor, Direction, Host, QNIndex, Sector, U1Sector,
 };
-use rand::SeedableRng;
 use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
 
 type Site = BlockSparseTensor<f64, U1Sector>;
 type U1Mps = Mps<BlockSparseStorage<f64>, BlockSparseLayout<U1Sector>>;
@@ -81,11 +82,12 @@ fn zero_site(specs: &[Leg], flux: U1Sector) -> Site {
 fn chain() -> (U1Mps, U1Mpo, U1Envs) {
     let mut rng = StdRng::seed_from_u64(0x66);
     let id = U1Sector::identity();
-    let mps = Mps::from_sites(
-        (0..4)
-            .map(|i| random_site(&mps_legs(i), id, &mut rng))
-            .collect(),
-    );
+    let mps = Mps::from_sites(random_mps_sites(
+        &PHYS.map(u1),
+        &BONDS.map(u1),
+        |_| id,
+        || rng.random(),
+    ));
     let mpo = Mpo::from_sites(
         (0..4)
             .map(|i| random_site(&mpo_legs(i), id, &mut rng))

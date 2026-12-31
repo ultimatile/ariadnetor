@@ -25,7 +25,7 @@ use ariadnetor_linalg::TruncSvdParams;
 use ariadnetor_mps::BraketEnvs;
 use ariadnetor_mps::{CanonicalForm, Mpo, Mps, TensorChain};
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::test_fixtures::legs;
+use ariadnetor_tensor::test_fixtures::{legs, random_mps_sites};
 use ariadnetor_tensor::{
     BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, ComputeBackendTensorExt,
     DenseTensor, Direction, Host, Sector, U1Sector,
@@ -273,10 +273,9 @@ fn heisenberg_mpo_bsp_f64(
 // `total_charge`. Internal bond carries the full ladder of sectors
 // `0 ..= total_charge` so any partial-sum-of-bits-equals-q at
 // site-cumulative-charge q has a non-empty allocation. Block
-// fills use uniform `[-0.5, 0.5)` per-entry; `BlockSparseTensor::zeros`
-// enforces fusion-legality so only allowed coords are written. The
-// site is then handed to `canonicalize(_, 0)` to land in
-// `Mixed { center: 0 }` form.
+// fills use uniform `[-0.5, 0.5)` per-entry. The chain is then
+// handed to `canonicalize(_, 0)` to land in `Mixed { center: 0 }`
+// form.
 // ---------------------------------------------------------------------------
 
 fn random_mps_bsp_center_zero_f64(
@@ -300,48 +299,20 @@ fn random_mps_bsp_center_zero_f64(
     let internal_legs: Vec<(U1Sector, usize)> = (0..=total_charge)
         .map(|q| (U1Sector(q), chi_internal))
         .collect();
-
-    let mut storages: Vec<BlockSparseTensor<f64, U1Sector>> = Vec::with_capacity(n);
-
-    for site in 0..n {
-        let left_legs: Vec<(U1Sector, usize)> = if site == 0 {
-            trivial1()
-        } else {
-            internal_legs.clone()
-        };
-        let right_legs: Vec<(U1Sector, usize)> = if site == n - 1 {
-            trivial1()
-        } else {
-            internal_legs.clone()
-        };
-        let flux = if site == n - 1 {
+    let mut bonds = vec![internal_legs; n + 1];
+    bonds[0] = trivial1();
+    bonds[n] = trivial1();
+    let flux = |site| {
+        if site == n - 1 {
             U1Sector(total_charge)
         } else {
             U1Sector::identity()
-        };
-
-        let mut s = BlockSparseTensor::<f64, U1Sector>::zeros(
-            legs([
-                (left_legs, Direction::Out),
-                (phys2(), Direction::Out),
-                (right_legs, Direction::In),
-            ]),
-            flux,
-        );
-        // Iterate every fusion-legal block and fill with random
-        // `[-0.5, 0.5)` entries. `block_metas` returns the meta for
-        // each allocated block; size = product of block dims.
-        let coords: Vec<BlockCoord> = s.block_metas().iter().map(|m| m.coord.clone()).collect();
-        for coord in coords {
-            let blk = s.block_data_mut(&coord).expect("legal block");
-            for v in blk.iter_mut() {
-                *v = rng.random_range(-0.5_f64..0.5);
-            }
         }
-        storages.push(s);
-    }
+    };
 
-    let mut mps = Mps::from_sites(storages);
+    let mut mps = Mps::from_sites(random_mps_sites(&vec![phys2(); n], &bonds, flux, || {
+        rng.random_range(-0.5_f64..0.5)
+    }));
     mps.canonicalize(&NativeBackend::new(), 0);
     assert_eq!(
         *mps.canonical_form(),

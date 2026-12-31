@@ -35,7 +35,7 @@ use ariadnetor_mps::{
     ApplyMethod, Mpo, Mps, MpsOps, SuccessiveRandomizedParams, TensorChain, TruncateParams,
     apply_sum_successive_randomized, apply_with_method,
 };
-use ariadnetor_tensor::test_fixtures::legs;
+use ariadnetor_tensor::test_fixtures::{legs, random_mps_sites};
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, Direction, Host, OpsFor, Storage,
     StorageFor, TensorLayout, U1Sector,
@@ -186,18 +186,14 @@ fn bench_mpo_mps_apply(c: &mut Criterion) {
     group.finish();
 }
 
-type U1Tensor = BlockSparseTensor<f64, U1Sector>;
 type U1Mps = Mps<BlockSparseStorage<f64>, BlockSparseLayout<U1Sector>>;
 type U1Mpo = Mpo<BlockSparseStorage<f64>, BlockSparseLayout<U1Sector>>;
 
-/// The elements are centered on zero. Positive ones, as `random` draws them,
-/// would give a product that is easy to compress.
-fn random_u1_tensor(specs: Vec<(Vec<(U1Sector, usize)>, Direction)>, rng: &mut StdRng) -> U1Tensor {
-    U1Tensor::from_block_fn(legs(specs), U1Sector(0), |_, shape| {
-        (0..shape.iter().product())
-            .map(|_| rng.random::<f64>() - 0.5)
-            .collect()
-    })
+/// Element of a random chain, drawn symmetrically about zero. Positive
+/// elements, as `random` draws them, would give a product that is easy to
+/// compress.
+fn centered(rng: &mut StdRng) -> f64 {
+    rng.random::<f64>() - 0.5
 }
 
 fn u1_phys() -> Vec<(U1Sector, usize)> {
@@ -223,17 +219,13 @@ fn random_u1_mps(n: usize, chi: usize, rng: &mut StdRng) -> U1Mps {
             })
             .collect()
     };
-    let sites = (0..n)
-        .map(|j| {
-            let legs = vec![
-                (bond(j), Direction::Out),
-                (u1_phys(), Direction::Out),
-                (bond(j + 1), Direction::In),
-            ];
-            random_u1_tensor(legs, rng)
-        })
-        .collect();
-    Mps::from_sites(sites)
+    let bonds: Vec<_> = (0..=n).map(bond).collect();
+    Mps::from_sites(random_mps_sites(
+        &vec![u1_phys(); n],
+        &bonds,
+        |_| U1Sector(0),
+        || centered(rng),
+    ))
 }
 
 /// Random MPO of `n` sites and bond dimension `d`, whose bonds carry the
@@ -253,13 +245,15 @@ fn random_u1_mpo(n: usize, d: usize, rng: &mut StdRng) -> U1Mpo {
     };
     let sites = (0..n)
         .map(|j| {
-            let legs = vec![
+            let indices = legs([
                 (bond(j), Direction::Out),
                 (u1_phys(), Direction::In),
                 (u1_phys(), Direction::Out),
                 (bond(j + 1), Direction::In),
-            ];
-            random_u1_tensor(legs, rng)
+            ]);
+            BlockSparseTensor::from_block_fn(indices, U1Sector(0), |_, shape| {
+                (0..shape.iter().product()).map(|_| centered(rng)).collect()
+            })
         })
         .collect();
     Mpo::from_sites(sites)

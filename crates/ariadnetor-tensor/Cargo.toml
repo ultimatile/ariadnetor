@@ -49,8 +49,8 @@ rand = { workspace = true }
 # host-pinned surface is proven to hold against a non-native substrate.
 # Run via the standalone `cargo make litmus` task, not the default gate.
 pluggability-litmus = []
-# Exposes the `test_fixtures` BlockSparse leg builders as `pub` so other
-# crates' tests can dev-depend on them. Test-only: under resolver v2 a
+# Exposes the `test_fixtures` module as `pub` so other
+# crates' tests can dev-depend on it. Test-only: under resolver v2 a
 # dev-dependency feature stays out of normal/published builds.
 test-fixtures = []
 
