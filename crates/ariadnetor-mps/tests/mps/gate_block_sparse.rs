@@ -405,6 +405,21 @@ fn apply_changed_legs(change: impl FnOnce(&mut Vec<(Sectors<U1Sector>, Direction
     apply_changed(0, &NO_TRUNC, CanonicalForm::Unknown, change);
 }
 
+/// The bond between the pair has the same dimension on both sites, but other
+/// sectors.
+#[test]
+#[should_panic(expected = "pair contraction")]
+fn panics_on_a_pair_that_does_not_share_its_bond() {
+    let spec = u1_spec(false);
+    let mut psi = state::<f64, _>(&spec, 1);
+    let mut indices = psi.site(1).indices().to_vec();
+    indices[0] = legs([(u1(&[(0, 1), (2, 1)]), Out)]).remove(0);
+    *psi.site_mut(1) = BlockSparseTensor::zeros(indices, U1Sector(0));
+    psi.set_canonical_form(CanonicalForm::Mixed { center: 0 });
+    let gate = gate(&spec, 0, U1Sector(0), 1);
+    psi.apply_two_site_gate(&NativeBackend::new(), 0, &gate, &NO_TRUNC, GateCenter::Left);
+}
+
 #[test]
 fn the_gate_of_the_rejection_tests_is_accepted_unchanged() {
     apply_changed_legs(|_| ());

@@ -119,8 +119,8 @@ pub enum TebdError {
         /// The shape supplied.
         found: Vec<usize>,
     },
-    /// A block-sparse bond term has the right shape, but a leg whose sectors
-    /// or direction do not match its site.
+    /// A block-sparse bond term has the right shape, but a leg that differs
+    /// from that of its site in the sectors, their dimensions or the direction.
     #[error("bond term {bond} has legs {found}, expected {expected}")]
     BondTermLegs {
         /// Index of the bond.
@@ -213,8 +213,8 @@ where
     ///   `bond_terms.len() != psi.len() - 1`.
     /// - [`TebdError::BondTermShape`] if a term's shape does not match its
     ///   sites.
-    /// - [`TebdError::BondTermLegs`] if a leg of a block-sparse term does not
-    ///   match its site in sectors or direction.
+    /// - [`TebdError::BondTermLegs`] if the shape of a block-sparse term
+    ///   matches its sites, but a leg does not.
     /// - [`TebdError::InvalidParams`] if the step length or its half in the
     ///   real scalar type is not finite and positive, the step is real time
     ///   on a real scalar type, `trunc.chi_max` is `Some(0)`, or the value of

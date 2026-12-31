@@ -35,7 +35,7 @@ use ariadnetor_mps::{
     apply_with_method, braket_each_site,
 };
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::test_fixtures::legs;
+use ariadnetor_tensor::test_fixtures::{legs, u1_sectors};
 use ariadnetor_tensor::{
     BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseLayout,
     DenseStorage, DenseTensor, Direction, OpsFor, Storage, StorageFor, TensorLayout, U1Sector,
@@ -357,7 +357,7 @@ fn apply_two_site_gate_bsp_routes_kernels_to_call_site_backend() {
     let backend = CountingBackend::new();
     let mut mps = u1_mps();
     mps.set_canonical_form(CanonicalForm::Mixed { center: 1 });
-    let phys = || vec![(U1Sector(0), 1), (U1Sector(1), 1)];
+    let phys = || u1_sectors(&[(0, 1), (1, 1)]);
     let mut gate = BlockSparseTensor::<f64, U1Sector>::zeros(
         legs([
             (phys(), Direction::Out),

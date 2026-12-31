@@ -13,12 +13,11 @@
 //! The public entry points are the multi-arg free functions in
 //! [`entries`] ([`inner`], [`braket`], [`apply`], [`apply_with_method`],
 //! [`apply_sum_successive_randomized`]) plus the single-chain inherent
-//! methods on [`Mps`] (`canonicalize`, `truncate`, `norm`,
-//! `apply_two_site_gate`, `round_successive_randomized`). Both are generic
-//! over `Mps<St, L>` and dispatch through the sealed trait; neither names a
-//! storage or layout primitive on its own bounds beyond the chain's own type
-//! parameters. The free function `braket_each_site`, defined only for Dense
-//! chains, sits outside this trait.
+//! methods on [`Mps`] below. Both are generic over `Mps<St, L>` and dispatch
+//! through the sealed trait; neither names a storage or layout primitive on
+//! its own bounds beyond the chain's own type parameters. The free function
+//! `braket_each_site`, defined only for Dense chains, sits outside this
+//! trait.
 //!
 //! # Operation authority
 //!
@@ -544,9 +543,10 @@ where
     /// above, if [`TruncSvdParams::validate`] rejects `svd`, or if the stored
     /// canonical form is inconsistent with the chain length `n` (a `Mixed`
     /// center at or past `n`, a `Partial` `right_start` past `n`, or a
-    /// `Partial` whose `left_end` exceeds its `right_start`). Also panics if the chain is
-    /// malformed (a site that is not rank 3, or adjacent bonds
-    /// that disagree) or if an internal linear-algebra call returns an error.
+    /// `Partial` whose `left_end` exceeds its `right_start`). Also panics if a
+    /// site of the pair is not rank 3, if a bond that the call contracts
+    /// differs between its two sites, or if an internal linear-algebra call
+    /// returns an error.
     pub fn apply_two_site_gate<T, B>(
         &mut self,
         backend: &B,

@@ -1,6 +1,6 @@
-//! Error paths of the TEBD driver and stepper on dense chains. Every rejected input
-//! returns before touching the state; a state whose norm breaks down is left as the
-//! failing step produced it.
+//! Error paths of the TEBD driver and stepper on dense chains. An input they
+//! reject returns before touching the state; a state whose norm breaks down is
+//! left as the failing step produced it.
 
 use ariadnetor_algorithms::tebd::{TebdError, TebdOps, TebdParams, TebdStepper, TimeStep, tebd};
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::{

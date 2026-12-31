@@ -19,8 +19,7 @@ use super::{TebdError, TimeStep};
 /// Keyed on the [`Mps`] chain with [`MpsOps<T>`] as supertrait, whose
 /// [`Storage`](MpsOps::Storage) and [`Layout`](MpsOps::Layout) name the
 /// chain's own. Sealed transitively through [`MpsOps`]. The methods are the
-/// steps of [`TebdStepper`](super::TebdStepper) that depend on the storage;
-/// they are not called directly.
+/// parts of [`TebdStepper`](super::TebdStepper) that depend on the storage.
 pub trait TebdOps<T: Scalar>: MpsOps<T> {
     /// The gate of `bond`: `exp(-i half term)` for a real-time step and
     /// `exp(-half term)` for an imaginary-time one, with the legs of `term`.
