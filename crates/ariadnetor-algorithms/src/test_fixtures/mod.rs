@@ -1,5 +1,5 @@
 //! Shared algorithms-level fixtures for this crate's tests, examples, and
-//! benchmarks. The tensor-layer densify / leg helpers live in
+//! benchmarks. The tensor-layer ones live in
 //! `ariadnetor_tensor::test_fixtures`.
 //!
 //! The module is gated on `cfg(any(test, feature = "test-fixtures"))`:

@@ -6,7 +6,7 @@ use ariadnetor_mps::{
     TruncateParams, apply, apply_with_method, braket, inner,
 };
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::test_fixtures::{densify_bsp, legs};
+use ariadnetor_tensor::test_fixtures::{densify_bsp, legs, random_bsp, random_mps_sites};
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseTensor, Direction, Sector,
     U1Sector, Z2Sector,
@@ -70,17 +70,13 @@ fn random_pair<T: Scalar, S: Sector>(
     seed: u64,
 ) -> (Operator<T, S>, State<T, S>) {
     let mut rng = StdRng::seed_from_u64(seed);
-    let mut random_site = |indices, flux: &(usize, S), j: usize| {
-        let flux = if flux.0 == j {
+    let mut draw = || scalar(rng.random::<f64>() - 0.5, rng.random::<f64>() - 0.5);
+    let flux_at = |flux: &(usize, S), j: usize| {
+        if flux.0 == j {
             flux.1.clone()
         } else {
             S::identity()
-        };
-        Site::from_block_fn(legs(indices), flux, |_, shape| {
-            (0..shape.iter().product())
-                .map(|_| scalar(rng.random::<f64>() - 0.5, rng.random::<f64>() - 0.5))
-                .collect()
-        })
+        }
     };
     let bond = |j: usize, inner: &[(S, usize)], ends: &(S, S)| {
         if j == 0 {
@@ -91,24 +87,24 @@ fn random_pair<T: Scalar, S: Sector>(
             inner.to_vec()
         }
     };
-    let phys = || spec.phys.to_vec();
-    let psi = (0..spec.n)
-        .map(|j| {
-            let (l, r) = (
-                bond(j, spec.bond, &spec.ends),
-                bond(j + 1, spec.bond, &spec.ends),
-            );
-            random_site(vec![(l, Out), (phys(), Out), (r, In)], &spec.flux, j)
-        })
+    let phys = vec![spec.phys.to_vec(); spec.n];
+    let bonds: Vec<_> = (0..=spec.n)
+        .map(|j| bond(j, spec.bond, &spec.ends))
         .collect();
+    let psi = random_mps_sites(&phys, &bonds, |j| flux_at(&spec.flux, j), &mut draw);
     let op = (0..spec.n)
         .map(|j| {
             let (l, r) = (
                 bond(j, spec.op_bond, &spec.op_ends),
                 bond(j + 1, spec.op_bond, &spec.op_ends),
             );
-            let indices = vec![(l, Out), (phys(), In), (spec.out.to_vec(), Out), (r, In)];
-            random_site(indices, &spec.op_flux, j)
+            let indices = legs([
+                (l, Out),
+                (spec.phys.to_vec(), In),
+                (spec.out.to_vec(), Out),
+                (r, In),
+            ]);
+            random_bsp(indices, flux_at(&spec.op_flux, j), &mut draw)
         })
         .collect();
     (Mpo::from_sites(op), Mps::from_sites(psi))
