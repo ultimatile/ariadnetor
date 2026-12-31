@@ -170,21 +170,10 @@ impl<S: Sector> BlockSparseLayout<S> {
     /// `blocks`, `block_index`, `shape`, `order`, and `storage_extent`
     /// are reused as-is.
     pub(crate) fn dagger_layout(&self) -> Self {
-        let flipped_indices: Vec<QNIndex<S>> = self
-            .indices
-            .iter()
-            .map(|idx| {
-                let new_dir = match idx.direction() {
-                    Direction::Out => Direction::In,
-                    Direction::In => Direction::Out,
-                };
-                QNIndex::new(idx.blocks().to_vec(), new_dir)
-            })
-            .collect();
         Self {
             blocks: self.blocks.clone(),
             block_index: self.block_index.clone(),
-            indices: flipped_indices,
+            indices: self.indices.iter().map(QNIndex::reversed).collect(),
             flux: self.flux.dual(),
             shape: self.shape.clone(),
             order: self.order,

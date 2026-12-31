@@ -23,18 +23,10 @@
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::{LinalgError, permute_block_sparse_with_backend, tensordot};
 use ariadnetor_tensor::{
-    BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, Direction, Host, QNIndex,
-    Sector,
+    BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, Host, QNIndex, Sector,
 };
 
 use super::env::{BraketEnvError, BraketEnvOps, BraketEnvs};
-
-fn flip(d: Direction) -> Direction {
-    match d {
-        Direction::Out => Direction::In,
-        Direction::In => Direction::Out,
-    }
-}
 
 /// Swap axes 0 and 2 of a rank-3 BlockSparseTensor. The Dense
 /// `extend_right_step` kernel ends with an einsum reorder
@@ -101,8 +93,8 @@ where
     check_dim1_single_sector(ket_edge, ket_leg_name)?;
 
     let env_leg0 = QNIndex::new(bra_edge.blocks().to_vec(), bra_edge.direction());
-    let env_leg1 = QNIndex::new(mpo_edge.blocks().to_vec(), flip(mpo_edge.direction()));
-    let env_leg2 = QNIndex::new(ket_edge.blocks().to_vec(), flip(ket_edge.direction()));
+    let env_leg1 = mpo_edge.reversed();
+    let env_leg2 = ket_edge.reversed();
 
     let mut env =
         BlockSparseTensor::<T, S>::zeros(vec![env_leg0, env_leg1, env_leg2], S::identity());
