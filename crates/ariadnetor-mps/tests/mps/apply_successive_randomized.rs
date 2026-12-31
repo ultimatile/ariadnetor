@@ -563,6 +563,14 @@ fn src_finishing_pass_truncates() {
 // ===========================================================================
 
 #[test]
+#[should_panic(expected = "must have at least one site")]
+fn src_panics_on_empty_chains() {
+    let (op, psi) = (mps::Mpo::empty(), Mps::empty());
+    let _: Result<Mps<DenseStorage<f64>, DenseLayout>, _> =
+        mps::apply_with_method(&NativeBackend::new(), &op, &psi, None, exact_rank_method(1));
+}
+
+#[test]
 #[should_panic(expected = "outer bonds must have dimension 1")]
 fn src_panics_on_wide_right_outer_bond() {
     let psi = random_mps::<f64>(&[2, 2], &[1, 2, 2], 1);

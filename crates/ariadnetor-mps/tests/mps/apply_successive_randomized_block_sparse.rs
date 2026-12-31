@@ -286,7 +286,8 @@ fn short_chains_are_exact() {
         ..u1_spec()
     };
     check_full_rank::<f64, _>("one site", &one, 1e-14);
-    check_full_rank::<f64, _>("two sites", &Spec { n: 2, ..u1_spec() }, 1e-12);
+    // The total charge 1 of two spins allows two configurations.
+    check_full_rank::<f64, _>("two sites", &Spec { n: 2, ..one }, 1e-12);
 }
 
 #[test]
@@ -540,9 +541,31 @@ fn non_finite_element_outside_the_product_is_an_error() {
     assert_non_finite((op, psi), 1);
 }
 
-/// The first site carries the norm of the result, 1e400 or 1e800.
+/// The two elements of the result are finite, but their norm is not.
 #[test]
-fn overflow_of_the_norm_is_an_error() {
+fn overflow_of_the_norm_alone_is_accepted() {
+    let zero = |dim| vec![(U1Sector(0), dim)];
+    let psi = Site::from_block_fn(
+        legs([(zero(1), Out), (zero(2), Out), (zero(1), In)]),
+        U1Sector(0),
+        |_, _| vec![1.4e308_f64; 2],
+    );
+    let op = Site::from_block_fn(
+        legs([(zero(1), Out), (zero(2), In), (zero(2), Out), (zero(1), In)]),
+        U1Sector(0),
+        |_, _| vec![1.0, 0.0, 0.0, 1.0],
+    );
+    assert!(psi.norm().is_infinite());
+    let out = run(
+        &(Mpo::from_sites(vec![op]), Mps::from_sites(vec![psi])),
+        src(1),
+    );
+    assert_eq!(out.site(0).data().storage().data(), &[1.4e308; 2]);
+}
+
+/// The only element of the first site is 1e400 or 1e800.
+#[test]
+fn overflow_of_an_element_is_an_error() {
     for n in [1, 4] {
         let (mut op, psi) = product_pair::<f64>(n, |_| 1.0);
         op.site_mut(0).scale(1e200);

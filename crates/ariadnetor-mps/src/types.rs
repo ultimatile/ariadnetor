@@ -323,9 +323,9 @@ pub enum ApplyMethod {
     /// probability one whenever the product is exactly representable at
     /// the selected bond, and near the tolerance-selected rank otherwise.
     /// Exact means up to rounding errors relative to the norms of the
-    /// sites. If the contributions of large elements cancel or vanish, so
-    /// that the product is smaller than these errors, it can be lost without
-    /// an error.
+    /// sites. A product that is smaller than these errors, because the large
+    /// elements of the sites cancel or do not meet, can be lost without an
+    /// error.
     ///
     /// The sweep ends with the orthogonality center at the first site
     /// (`Mixed { center: 0 }`), like
@@ -398,11 +398,11 @@ pub enum ApplyError {
     /// additionally report this error when a sketch panel's column norm
     /// overflow leaves the QR factorization without a finite triangular
     /// factor: the basis such a factorization yields can be elementwise
-    /// finite and still column-orthonormal, leaving no state scan able to reject it,
-    /// while spanning an arbitrary subspace rather than the sketch's, so
-    /// the sites built from it would be silently wrong (see the
-    /// successive-randomized module doc). The diagnostic is carried
-    /// as `f64` so the error type stays non-generic.
+    /// finite and still column-orthonormal, leaving no state scan able to
+    /// reject it, while spanning an arbitrary subspace rather than the
+    /// sketch's, so the sites built from it would be silently wrong (see
+    /// the successive-randomized module doc). The diagnostic is carried as
+    /// `f64` so the error type stays non-generic.
     #[error(
         "MPO-MPS apply produced a non-finite quantity (detected at site {site}): norm = {norm}"
     )]
