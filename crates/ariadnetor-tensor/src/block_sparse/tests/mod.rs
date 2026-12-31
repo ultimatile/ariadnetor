@@ -80,6 +80,19 @@ fn qnindex_z2() {
     assert_eq!(idx.block_dim(1), 4);
 }
 
+#[test]
+fn qnindex_reversed_flips_only_the_direction() {
+    let blocks = vec![(U1Sector(-1), 2), (U1Sector(0), 1), (U1Sector(2), 3)];
+    for (direction, opposite) in [
+        (Direction::Out, Direction::In),
+        (Direction::In, Direction::Out),
+    ] {
+        let reversed = QNIndex::new(blocks.clone(), direction).reversed();
+        assert_eq!(reversed.direction(), opposite);
+        assert_eq!(reversed.blocks(), blocks);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // BlockCoord
 // ---------------------------------------------------------------------------

@@ -406,8 +406,7 @@ fn bsp_envs_structural_metadata() {
     let l0 = envs.left(0).expect("left[0]");
     assert_eq!(l0.shape(), &[1, 1, 1], "left[0] shape");
     assert_eq!(*l0.flux(), U1Sector::identity());
-    // env at left boundary: leg0 = MPS edge dir (Out), leg1 = flipped
-    // MPO edge dir = flip(Out) = In, leg2 = flipped MPS edge dir = In.
+    // The left edges of the MPS and the MPO are both `Out`.
     assert_eq!(l0.indices()[0].direction(), Direction::Out, "l0 leg0 dir");
     assert_eq!(l0.indices()[1].direction(), Direction::In, "l0 leg1 dir");
     assert_eq!(l0.indices()[2].direction(), Direction::In, "l0 leg2 dir");

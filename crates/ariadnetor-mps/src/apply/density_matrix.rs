@@ -15,7 +15,7 @@ use ariadnetor_core::Scalar;
 use ariadnetor_linalg::{TruncSvdParams, contract, tensordot, trunc_svd};
 use ariadnetor_tensor::{
     BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseLayout,
-    DenseStorage, DenseTensor, Direction, OpsFor, QNIndex, Sector,
+    DenseStorage, DenseTensor, OpsFor, QNIndex, Sector,
 };
 
 /// Truncated-SVD parameters for a density-matrix sweep. Only `chi_max` is
@@ -166,14 +166,6 @@ where
 // BlockSparse
 // ===========================================================================
 
-/// Flip a block-sparse leg direction (Out ↔ In).
-pub(super) fn flip_dir(d: Direction) -> Direction {
-    match d {
-        Direction::Out => Direction::In,
-        Direction::In => Direction::Out,
-    }
-}
-
 /// Right `⟨φ|φ⟩` boundary environment for the block-sparse sweep: a `1×1`
 /// identity-flux tensor whose legs mirror the last site's right bond and its
 /// dual, so its first leg (`Out`) contracts the ket's right bond (`In`) and its
@@ -184,7 +176,7 @@ where
     S: Sector,
 {
     let ri = &last.data().layout().indices()[2];
-    let leg0 = QNIndex::new(ri.blocks().to_vec(), flip_dir(ri.direction()));
+    let leg0 = ri.reversed();
     let leg1 = QNIndex::new(ri.blocks().to_vec(), ri.direction());
     let mut e = BlockSparseTensor::<T, S>::zeros(vec![leg0, leg1], S::identity());
     if let Some(d) = e.data_mut().block_data_mut(&BlockCoord(vec![0, 0])) {

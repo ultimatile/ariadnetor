@@ -34,7 +34,6 @@ use rand::rngs::StdRng;
 
 use super::env::gaussian_block;
 use super::{real_from_f64, validate};
-use crate::apply::density_matrix::flip_dir;
 use crate::apply::{check_finite, finish_bsp};
 use crate::power_of_two::{exponent_near, power_of_two_factors};
 use crate::{
@@ -106,8 +105,8 @@ where
     let mut envs = vec![boundary(
         order,
         (Direction::Out, cols),
-        mirrored(&psi.site(0).indices()[0]),
-        mirrored(&op.site(0).indices()[0]),
+        psi.site(0).indices()[0].reversed(),
+        op.site(0).indices()[0].reversed(),
     )];
     let mut rng = StdRng::seed_from_u64(src.seed);
     for j in 0..n - 1 {
@@ -123,8 +122,8 @@ where
     let mut cap = boundary(
         order,
         (Direction::In, 1),
-        mirrored(&op.site(n - 1).indices()[3]),
-        mirrored(&psi.site(n - 1).indices()[2]),
+        op.site(n - 1).indices()[3].reversed(),
+        psi.site(n - 1).indices()[2].reversed(),
     );
     let mut sites = Vec::with_capacity(n);
     for j in (1..n).rev() {
@@ -185,11 +184,6 @@ fn bond_ranks<T: Scalar, S: Sector>(
         ranks[j] = right;
     }
     ranks
-}
-
-/// `leg` with the opposite direction.
-fn mirrored<S: Sector>(leg: &QNIndex<S>) -> QNIndex<S> {
-    QNIndex::new(leg.blocks().to_vec(), flip_dir(leg.direction()))
 }
 
 /// Tensor of ones that closes one end of the chain, with identity flux and

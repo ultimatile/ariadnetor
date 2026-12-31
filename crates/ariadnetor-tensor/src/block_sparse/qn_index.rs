@@ -54,6 +54,18 @@ impl<S: Sector> QNIndex<S> {
         self.direction
     }
 
+    /// The leg with the same sectors and dimensions and the opposite direction.
+    pub fn reversed(&self) -> Self {
+        let direction = match self.direction {
+            Direction::Out => Direction::In,
+            Direction::In => Direction::Out,
+        };
+        Self {
+            blocks: self.blocks.clone(),
+            direction,
+        }
+    }
+
     /// Number of distinct sectors (blocks) in this index.
     pub fn num_blocks(&self) -> usize {
         self.blocks.len()

@@ -4,7 +4,7 @@ use ariadnetor_core::Scalar;
 use ariadnetor_linalg::{contract, tensordot};
 use ariadnetor_tensor::{
     BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseLayout,
-    DenseStorage, DenseTensor, Direction, OpsFor, QNIndex, Sector,
+    DenseStorage, DenseTensor, OpsFor, QNIndex, Sector,
 };
 use num_traits::{Float, One};
 
@@ -215,11 +215,7 @@ where
         let psi_left = &psi.site(0).data().layout().indices()[0];
         let phi_left = &phi.site(0).data().layout().indices()[0];
         let env_leg0 = QNIndex::new(psi_left.blocks().to_vec(), psi_left.direction());
-        let phi_dir_flipped = match phi_left.direction() {
-            Direction::Out => Direction::In,
-            Direction::In => Direction::Out,
-        };
-        let env_leg1 = QNIndex::new(phi_left.blocks().to_vec(), phi_dir_flipped);
+        let env_leg1 = phi_left.reversed();
         let mut e = BlockSparseTensor::<T, S>::zeros(vec![env_leg0, env_leg1], S::identity());
         if let Some(d) = e.data_mut().block_data_mut(&BlockCoord(vec![0, 0])) {
             d[0] = T::one();
@@ -273,13 +269,9 @@ where
         let psi_left = &psi.site(0).data().layout().indices()[0];
         let a_left = &op.site(0).data().layout().indices()[0];
         let phi_left = &phi.site(0).data().layout().indices()[0];
-        let flip = |d: Direction| match d {
-            Direction::Out => Direction::In,
-            Direction::In => Direction::Out,
-        };
         let env_leg0 = QNIndex::new(psi_left.blocks().to_vec(), psi_left.direction());
-        let env_leg1 = QNIndex::new(a_left.blocks().to_vec(), flip(a_left.direction()));
-        let env_leg2 = QNIndex::new(phi_left.blocks().to_vec(), flip(phi_left.direction()));
+        let env_leg1 = a_left.reversed();
+        let env_leg2 = phi_left.reversed();
         let mut e =
             BlockSparseTensor::<T, S>::zeros(vec![env_leg0, env_leg1, env_leg2], S::identity());
         if let Some(d) = e.data_mut().block_data_mut(&BlockCoord(vec![0, 0, 0])) {
