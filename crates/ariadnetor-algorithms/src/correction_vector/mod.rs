@@ -27,8 +27,8 @@
 //! make `H_eff` vanish although `H` does not, both targets lack the missing
 //! part, and the sweep converges without noticing it.
 //! [`CorrectionVectorResult::rel_imbalance`] tests the solution against `H`
-//! itself, and [`CorrectionVectorResult::bounds`] encloses the exact `⟨b|X⟩`
-//! up to rounding errors.
+//! itself, and [`CorrectionVectorResult::bounds`] encloses the exact `⟨b|X⟩`,
+//! with the exceptions that [`ResponseBounds`] lists.
 //!
 //! Block-sparse chains are not supported.
 

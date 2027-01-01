@@ -109,6 +109,37 @@ fn every_sweep_stores_the_middle_block_of_its_way_back() {
     }
 }
 
+/// `H b = 3/4 b`, so for `X` and `Y` along `b` both bounds equal the exact
+/// response `1 / (9/16 + 1)`, whatever the factors. The squares of the extreme
+/// factors leave the range of `f64`.
+#[test]
+fn the_scale_of_the_states_does_not_change_the_bounds() {
+    let mpo = heisenberg_mpo_f64(4, 0.25);
+    let b = product_state_mps(4, 2);
+    for (scale, lower, upper) in [
+        (1.0, 0.64, 0.64),
+        (-3.0, 0.64, 0.64),
+        (1e-200, 0.64, 0.64),
+        (1e200, 0.64, 0.64),
+        (0.0, 0.0, 1.0),
+    ] {
+        let [x, y] = [scale, 2.0 * scale].map(|factor| {
+            let mut block = DenseTensor::zeros(vec![1, 2, 2, 1]);
+            block.set([0, 0, 0, 0], factor);
+            block
+        });
+        let states = BlockStates::new(&b, 1, &x, &y);
+        for route in [BoundsRoute::SquareMpo, BoundsRoute::ApplyMpo] {
+            let bounds = states.bounds(&mpo, &b, 1.0, route);
+            assert!(
+                (bounds.lower - lower).abs() < 1e-14 && (bounds.upper - upper).abs() < 1e-14,
+                "scale = {scale:e}: {bounds:?}"
+            );
+            assert_eq!(bounds.block_overlap, scale);
+        }
+    }
+}
+
 /// Away from the ends and the block, the squared MPO of bond dimension 5 has `2² · 5⁴ = 2500`
 /// elements per site, and the applied one `2 · 5² χ² = 50 χ²`.
 #[test]

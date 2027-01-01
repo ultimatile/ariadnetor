@@ -524,9 +524,10 @@ fn a_solution_that_h_eff_gets_wrong_is_exposed() {
     *mpo.site_mut(0) = flip.clone();
     *mpo.site_mut(2) = flip;
     let b = product_state_mps(3, 2);
-    for (z, overlap, imbalance, lower, upper) in
-        [(0.0, 1.0, 1.0, 0.0, 1.0), (0.5, 0.8, 0.8, 0.16, 0.96)]
-    {
+    for (z, overlap, imbalance, lower, upper) in [
+        (0.0, 1.0, 1.0, 0.5, 1.0),
+        (0.5, 0.8, 0.8, 4.0 / 9.0, 8.0 / 9.0),
+    ] {
         let (result, _) =
             correction_vector_2site(&mpo, &b, z, 1.0, &b, &params(Some(1))).expect("sweep");
         assert!(result.converged);
@@ -547,7 +548,8 @@ fn a_solution_that_h_eff_gets_wrong_is_exposed() {
         // `(H − z)² + η² = a − 2z H` with `a = 2 + z²`.
         let a = 2.0 + z * z;
         let response = a / (a * a - 4.0 * z * z);
-        assert!(bounds.lower < response && response < bounds.upper);
+        // At `z = 0`, the lower bound equals the response.
+        assert!(bounds.lower < response + 1e-12 && response < bounds.upper);
     }
 }
 
