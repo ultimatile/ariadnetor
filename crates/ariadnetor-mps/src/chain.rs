@@ -7,8 +7,7 @@ use super::types::{CanonicalForm, Mpo, Mps};
 /// Common operations for MPS/MPO tensor chains.
 ///
 /// Provides rank-independent accessors for site tensors, bond
-/// dimensions, and canonical form tracking. The chain carries no
-/// backend; operations receive one at their call site.
+/// dimensions, and canonical form tracking.
 pub trait TensorChain<St, L>
 where
     St: Storage + StorageFor<L>,

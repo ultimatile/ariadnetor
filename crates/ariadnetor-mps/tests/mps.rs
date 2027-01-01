@@ -37,12 +37,16 @@ mod compress;
 mod gate;
 #[path = "mps/gate_block_sparse.rs"]
 mod gate_block_sparse;
+#[path = "mps/identity_block_sparse.rs"]
+mod identity_block_sparse;
 #[path = "mps/inner_block_sparse.rs"]
 mod inner_block_sparse;
 #[path = "mps/inner_product.rs"]
 mod inner_product;
 #[path = "mps/linear_combine.rs"]
 mod linear_combine;
+#[path = "mps/linear_combine_block_sparse.rs"]
+mod linear_combine_block_sparse;
 #[path = "mps/operators.rs"]
 mod operators;
 #[path = "mps/product.rs"]

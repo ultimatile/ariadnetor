@@ -6,10 +6,11 @@ use ariadnetor_mps::{
     TruncSvdParams, TruncateParams, apply_with_method,
 };
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::test_fixtures::legs;
+use ariadnetor_tensor::test_fixtures::{densify_bsp, legs};
 use ariadnetor_tensor::{
-    BlockCoord, BlockSparseTensor, DenseLayout, DenseStorage, DenseTensor, Direction, OpsFor,
-    Storage, StorageFor, TensorLayout, U1Sector,
+    BlockCoord, BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseLayout,
+    DenseStorage, DenseTensor, Direction, OpsFor, Sector, Storage, StorageFor, TensorLayout,
+    U1Sector,
 };
 use ariadnetor_tensor::{ComputeBackendTensorExt, Host};
 use rand::SeedableRng;
@@ -277,6 +278,13 @@ pub(crate) fn densify<T: ariadnetor_core::Scalar>(
         acc = tensordot(backend, &acc, chain.site(j), &[last], &[0]).expect("chain contraction");
     }
     acc
+}
+
+/// The dense MPO with the same elements.
+pub(crate) fn dense_mpo<T: ariadnetor_core::Scalar, S: Sector>(
+    mpo: &Mpo<BlockSparseStorage<T>, BlockSparseLayout<S>>,
+) -> Mpo<DenseStorage<T>, DenseLayout> {
+    Mpo::from_sites(mpo.sites().iter().map(densify_bsp).collect())
 }
 
 /// Compute the full state vector from an MPS by contracting all sites.

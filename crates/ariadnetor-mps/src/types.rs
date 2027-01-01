@@ -1,15 +1,11 @@
 //! Core MPS/MPO data types.
 //!
 //! `Mps` / `Mpo` store a `Vec<Tensor<St, L>>` of joined-form site
-//! tensors. They carry no compute backend: every operation receives the
-//! backend explicitly at its call site (the call-site-supply design), so
-//! the chain types are backend-agnostic data containers.
+//! tensors. They carry no compute backend.
 
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::TruncSvdParams;
-use ariadnetor_tensor::{
-    DenseLayout, DenseStorage, DenseTensor, Storage, StorageFor, Tensor, TensorLayout,
-};
+use ariadnetor_tensor::{Storage, StorageFor, Tensor, TensorLayout};
 use serde::{Deserialize, Serialize};
 
 /// Canonical form of a tensor chain.
@@ -458,9 +454,7 @@ where
     L: TensorLayout;
 
 // ============================================================================
-// Generic constructors (Mps / Mpo). The chain carries no backend; sites
-// are stored as-is and the supplied backend reaches each operation at its
-// call site.
+// Generic constructors (Mps / Mpo). Sites are stored as-is.
 // ============================================================================
 
 impl<St, L> Mps<St, L>
@@ -524,37 +518,3 @@ where
 /// applies to (see
 /// [`apply_sum_successive_randomized`](crate::apply_sum_successive_randomized)).
 pub type SumTerm<'a, St, L> = (&'a Mpo<St, L>, &'a Mps<St, L>);
-
-impl<T: Scalar> Mpo<DenseStorage<T>, DenseLayout> {
-    /// Identity MPO over the given per-site physical dimensions: every
-    /// site is the `(1, d, d, 1)` reshaped `d x d` identity matrix, so
-    /// applying the operator to any MPS with matching physical dimensions
-    /// reproduces the state exactly. All bond dimensions are 1.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `phys_dims` is empty or contains a zero dimension: an
-    /// identity over zero sites (or a zero-dimensional site space) has no
-    /// consumer, and failing here beats failing later at an apply entry.
-    pub fn identity(phys_dims: &[usize]) -> Self {
-        assert!(
-            !phys_dims.is_empty(),
-            "Mpo::identity: pass at least one physical dimension"
-        );
-        let sites = phys_dims
-            .iter()
-            .map(|&d| {
-                assert!(
-                    d >= 1,
-                    "Mpo::identity: physical dimensions must be at least 1"
-                );
-                let mut w = DenseTensor::<T>::zeros(vec![1, d, d, 1]);
-                for k in 0..d {
-                    w.set([0, k, k, 0], num_traits::One::one());
-                }
-                w
-            })
-            .collect();
-        Self::from_sites(sites)
-    }
-}

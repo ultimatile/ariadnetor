@@ -1,7 +1,6 @@
 //! Multi-arg public free functions — dispatch via the sealed [`MpsOps`]
 //! trait so callers write `inner(backend, psi, phi)` over `Mps<St, L>`
-//! without naming the storage explicitly. Single-chain operations live as
-//! inherent methods on [`Mps`] in the parent module instead.
+//! without naming the storage explicitly.
 
 use ariadnetor_core::Scalar;
 use ariadnetor_tensor::{OpsFor, Storage, StorageFor, TensorLayout};

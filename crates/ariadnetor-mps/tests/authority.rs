@@ -1,6 +1,6 @@
 //! Authority-routing tests for the call-site-backend operation surface.
 //!
-//! Every MPS / MPO operation takes its compute backend explicitly at the
+//! The operations tested here take their compute backend explicitly at the
 //! call site; the chain and its site tensors carry no backend. These
 //! tests supply a [`CountingBackend`] at the call site and assert that
 //! the kernels actually dispatch through it. That guards against a

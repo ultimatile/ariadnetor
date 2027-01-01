@@ -12,18 +12,19 @@
 //!
 //! The public entry points are the multi-arg free functions in
 //! [`entries`] ([`inner`], [`braket`], [`apply`], [`apply_with_method`],
-//! [`apply_sum_successive_randomized`]) plus the single-chain inherent
-//! methods on [`Mps`] below. Both are generic over `Mps<St, L>` and dispatch
-//! through the sealed trait; neither names a storage or layout primitive on
-//! its own bounds beyond the chain's own type parameters. The free function
-//! `braket_each_site`, defined only for Dense chains, sits outside this
-//! trait.
+//! [`apply_sum_successive_randomized`]) plus the inherent methods on [`Mps`]
+//! and [`Mpo`] below. All are generic over the storage and layout of the
+//! chain and dispatch through the sealed trait; none names a storage or
+//! layout primitive on its own bounds beyond the chain's own type
+//! parameters. The free function `braket_each_site`, defined only for Dense
+//! chains, sits outside this trait.
 //!
 //! # Operation authority
 //!
-//! Every operation takes its compute backend explicitly at the call site
-//! and dispatches all kernels through that handle via the explicit-backend
-//! (`*_with_backend`) linalg paths. The backend is bound by
+//! Every operation of [`MpsOps`] that runs linalg kernels takes its compute
+//! backend explicitly at the call site and, but for the host-pinned
+//! [`MpsOps::apply_variational_k`], dispatches all of them through that handle
+//! via the explicit-backend (`*_with_backend`) paths. The backend is bound by
 //! [`OpsFor<Self::Storage>`](ariadnetor_tensor::OpsFor) — the same capability
 //! gate the linalg surface enforces — so only a backend that has declared
 //! it operates on this chain's storage can be supplied. The chain itself
@@ -77,8 +78,9 @@ mod sealed {
 /// in-crate impls exist, and the trait carries the storage / layout taxa as
 /// associated types rather than exposing them on a `pub` bound surface.
 ///
-/// The methods are the kernels behind the public functions and [`Mps`]
-/// methods whose bounds name this trait; they are not called directly.
+/// The methods are the kernels behind the public functions and the methods of
+/// [`Mps`] and [`Mpo`] whose bounds name this trait; they are not called
+/// directly.
 pub trait MpsOps<T: Scalar>: sealed::Sealed {
     /// Layout type paired with this chain. Needed to name the sibling
     /// chain type [`Mpo<Self::Storage, Self::Layout>`](Mpo) in the
@@ -222,6 +224,12 @@ pub trait MpsOps<T: Scalar>: sealed::Sealed {
         svd: &TruncSvdParams,
         center: GateCenter,
     ) -> TruncResult<T>;
+
+    /// Linear combination of MPOs (see [`Mpo::linear_combine`]).
+    fn linear_combine_mpos_k(
+        mpos: &[&Mpo<Self::Storage, Self::Layout>],
+        coefs: &[T],
+    ) -> Mpo<Self::Storage, Self::Layout>;
 }
 
 // ---------------------------------------------------------------------------
@@ -351,6 +359,13 @@ impl<T: Scalar> MpsOps<T> for Mps<DenseStorage<T>, DenseLayout> {
     ) -> TruncResult<T> {
         super::gate::apply_two_site_gate_dense(backend, chain, site, gate, svd, center)
     }
+
+    fn linear_combine_mpos_k(
+        mpos: &[&Mpo<DenseStorage<T>, DenseLayout>],
+        coefs: &[T],
+    ) -> Mpo<DenseStorage<T>, DenseLayout> {
+        super::linear_combine::linear_combine_dense(mpos, coefs)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -475,13 +490,55 @@ impl<T: Scalar, S: Sector> MpsOps<T> for Mps<BlockSparseStorage<T>, BlockSparseL
     ) -> TruncResult<T> {
         super::gate::apply_two_site_gate_bsp(backend, chain, site, gate, svd, center)
     }
+
+    fn linear_combine_mpos_k(
+        mpos: &[&Mpo<BlockSparseStorage<T>, BlockSparseLayout<S>>],
+        coefs: &[T],
+    ) -> Mpo<BlockSparseStorage<T>, BlockSparseLayout<S>> {
+        super::linear_combine::linear_combine_bsp(mpos, coefs)
+    }
 }
 
 // ---------------------------------------------------------------------------
-// Single-chain inherent methods on `Mps`. Keyed on the chain, they dispatch
+// Inherent methods on `Mps` and `Mpo`. Keyed on the chain, they dispatch
 // through the sealed trait without naming a storage / layout primitive on
 // their public bounds beyond the chain's own type parameters.
 // ---------------------------------------------------------------------------
+
+impl<St, L> Mpo<St, L>
+where
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+{
+    /// The MPO of the operator `Σ_t coefs[t] · mpos[t]`.
+    ///
+    /// The result is not compressed: each of its inner bond dimensions is the
+    /// sum of those of `mpos`. The outer bonds are those of every MPO in
+    /// `mpos`, which must be the same. Each site has the memory order of that
+    /// site of `mpos[0]`.
+    ///
+    /// Block-sparse MPOs must also agree, site by site, in the flux, in both
+    /// physical legs and in the directions of the bonds. Two operators that
+    /// change the total charge by the same amount, but carry it as the flux of
+    /// different sites, are therefore rejected.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `mpos` is empty, if `coefs` does not hold one finite
+    /// coefficient per MPO, if the MPOs have no sites or differ in length, in
+    /// a physical dimension or in the dimension of an outer bond, if a site
+    /// does not have four legs, or if two neighboring sites of an MPO disagree
+    /// on their bond: on its dimension for dense MPOs, on the whole leg for
+    /// block-sparse ones. Also panics if block-sparse MPOs do not agree as
+    /// stated above.
+    pub fn linear_combine<T>(mpos: &[&Self], coefs: &[T]) -> Self
+    where
+        T: Scalar,
+        Mps<St, L>: MpsOps<T, Storage = St, Layout = L>,
+    {
+        <Mps<St, L> as MpsOps<T>>::linear_combine_mpos_k(mpos, coefs)
+    }
+}
 
 impl<St, L> Mps<St, L>
 where

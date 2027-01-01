@@ -22,7 +22,7 @@ use Direction::{In, Out};
 
 type Site<T, S> = BlockSparseTensor<T, S>;
 type State<T, S> = Mps<BlockSparseStorage<T>, BlockSparseLayout<S>>;
-type Operator<T, S> = Mpo<BlockSparseStorage<T>, BlockSparseLayout<S>>;
+pub(super) type Operator<T, S> = Mpo<BlockSparseStorage<T>, BlockSparseLayout<S>>;
 
 // ===========================================================================
 // Fixtures
