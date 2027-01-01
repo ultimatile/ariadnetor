@@ -3,7 +3,7 @@
 use ariadnetor_core::Scalar;
 use ariadnetor_mps::{Mpo, Mps, TensorChain, braket, inner};
 use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, Host};
-use num_traits::One;
+use num_traits::Zero;
 
 use super::quadratic_form;
 
@@ -12,8 +12,12 @@ use super::quadratic_form;
 /// Any two states `X` and `Y` satisfy
 ///
 /// ```text
-/// 2 Re⟨b|X⟩ − ‖(H − z) X‖² − η² ‖X‖²  ≤  F  ≤  (‖b − (H − z) Y‖² + η² ‖Y‖²) / η².
+/// (Re⟨b|X⟩)² / q(X)  ≤  F  ≤  (‖b‖² − (Re⟨b|H − z|Y⟩)² / q(Y)) / η²,
+/// q(v) = ‖(H − z) v‖² + η² ‖v‖².
 /// ```
+///
+/// The quotient of a zero state counts as 0. A nonzero real factor on `X` or
+/// `Y` does not change the bounds.
 ///
 /// Here `X` is the solution of the two-site block in the middle of the chain,
 /// taken in the last right-to-left pass before the truncation, and
@@ -27,17 +31,18 @@ use super::quadratic_form;
 /// - errors of `b` and `z` themselves, for example those of an approximate
 ///   ground state,
 /// - an MPO that is not Hermitian,
+/// - overflow and underflow in their evaluation,
 /// - rounding errors, which matter unless `ε max(z², ‖H‖²) / η²` is small, with
 ///   the machine epsilon `ε`. If they exceed the distance between the bounds,
 ///   `F` can lie outside, and `lower` can exceed `upper`.
 #[derive(Debug, Clone, Copy)]
 pub struct ResponseBounds<R> {
-    /// Lower bound. It can be negative, although `F` is not.
+    /// Lower bound.
     pub lower: R,
     /// Upper bound.
     pub upper: R,
-    /// Real part of `⟨b|X⟩` for the `X` of the bounds. It lies between them,
-    /// up to rounding errors, if the local solve is exact.
+    /// Real part of `⟨b|X⟩` for the `X` of the bounds. If the local solve is
+    /// exact, it lies between them, with the exceptions listed above.
     pub block_overlap: R,
     /// How the bounds were evaluated.
     pub route: BoundsRoute,
@@ -77,15 +82,19 @@ pub enum BoundsRoute {
 
 type DenseMps<T> = Mps<DenseStorage<T>, DenseLayout>;
 
-/// The `X` and `Y` of [`ResponseBounds`].
+/// The `X` and `Y` of [`ResponseBounds`], with blocks normalized unless zero:
+/// the bounds do not depend on the scale, but the square of a very small or
+/// large norm would underflow or overflow.
 pub(super) struct BlockStates<T: Scalar> {
     pub(super) x: DenseMps<T>,
     pub(super) y: DenseMps<T>,
+    /// Norm of the block of `X` before the normalization.
+    x_norm: T::Real,
 }
 
 impl<T: Scalar> BlockStates<T> {
-    /// Put the block tensors `x` and `y`, of shape
-    /// `[chi_l, d_i, d_{i+1}, chi_r]`, in the place of the sites
+    /// Normalize the block tensors `x` and `y`, of shape
+    /// `[chi_l, d_i, d_{i+1}, chi_r]`, and put them in the place of the sites
     /// `(site, site + 1)` of `chain`.
     pub(super) fn new(
         chain: &DenseMps<T>,
@@ -93,18 +102,22 @@ impl<T: Scalar> BlockStates<T> {
         x: &DenseTensor<T>,
         y: &DenseTensor<T>,
     ) -> Self {
-        let with_block = |block: &DenseTensor<T>| {
+        let with_normalized_block = |block: &DenseTensor<T>| {
+            let (block, norm) = if block.norm() == T::Real::zero() {
+                (block.clone(), T::Real::zero())
+            } else {
+                block.normalized()
+            };
             let row_legs = &block.shape()[..2];
             let mut chain = chain.clone();
             *chain.site_mut(site) =
                 DenseTensor::eye(row_legs.iter().product()).split_leg(0, row_legs);
             *chain.site_mut(site + 1) = block.fuse_legs(0..2);
-            chain
+            (chain, norm)
         };
-        Self {
-            x: with_block(x),
-            y: with_block(y),
-        }
+        let (x, x_norm) = with_normalized_block(x);
+        let (y, _) = with_normalized_block(y);
+        Self { x, y, x_norm }
     }
 
     /// The route with fewer elements. Per site, the two store
@@ -140,7 +153,6 @@ impl<T: Scalar> BlockStates<T> {
         let backend = Host::shared();
         let backend = backend.as_ref();
         let eta_sq = eta * eta;
-        let two = T::Real::one() + T::Real::one();
         let overlap = |bra, ket| inner::<T, _, _, _>(backend, bra, ket).re();
         // `‖(H − z) v‖² + η² ‖v‖²` for both states
         let [form_x, form_y] = match route {
@@ -152,12 +164,22 @@ impl<T: Scalar> BlockStates<T> {
             }
             BoundsRoute::ApplyMpo => [&self.x, &self.y].map(|v| quadratic_form(shifted_h, v, eta)),
         };
-        let block_overlap = overlap(b, &self.x);
+        // `value² / form`, divided first because the square can overflow. The
+        // form is 0 for a zero state, and rounding errors can make that of
+        // another state negative.
+        let quotient = |value: T::Real, form: T::Real| {
+            if form > T::Real::zero() {
+                value * (value / form)
+            } else {
+                T::Real::zero()
+            }
+        };
+        let overlap_x = overlap(b, &self.x);
         let cross = braket::<T, _, _, _>(backend, b, shifted_h, &self.y).re();
         ResponseBounds {
-            lower: two * block_overlap - form_x,
-            upper: (overlap(b, b) - two * cross + form_y) / eta_sq,
-            block_overlap,
+            lower: quotient(overlap_x, form_x),
+            upper: (overlap(b, b) - quotient(cross, form_y)) / eta_sq,
+            block_overlap: overlap_x * self.x_norm,
             route,
         }
     }
