@@ -117,8 +117,10 @@ impl<T: Scalar> BlockStates<T> {
         let (mut square, mut apply) = (0, 0);
         for (w, x) in shifted_h.sites().iter().zip(self.x.sites()) {
             let d = x.shape()[1];
-            square += w.len() / d * (w.len() / d);
-            apply += w.len() / d * (x.len() / d);
+            // A route that does not fit into memory can overflow `usize`.
+            let [w, x] = [w.len() / d, x.len() / d].map(|len| len as u128);
+            square += w * w;
+            apply += w * x;
         }
         if square <= apply {
             BoundsRoute::SquareMpo

@@ -109,7 +109,7 @@ fn every_sweep_stores_the_middle_block_of_its_way_back() {
     }
 }
 
-/// Away from the ends, the squared MPO of bond dimension 5 has `2² · 5⁴ = 2500`
+/// Away from the ends and the block, the squared MPO of bond dimension 5 has `2² · 5⁴ = 2500`
 /// elements per site, and the applied one `2 · 5² χ² = 50 χ²`.
 #[test]
 fn the_automatic_route_stores_fewer_elements() {
