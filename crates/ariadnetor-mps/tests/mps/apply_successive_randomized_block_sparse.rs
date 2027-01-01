@@ -6,7 +6,7 @@ use ariadnetor_mps::{
     TruncateParams, apply, apply_with_method, braket, inner,
 };
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::test_fixtures::{densify_bsp, legs, random_bsp, random_mps_sites};
+use ariadnetor_tensor::test_fixtures::{densify_bsp, legs, random_mpo_sites, random_mps_sites};
 use ariadnetor_tensor::{
     BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, DenseTensor, Direction, Sector,
     U1Sector, Z2Sector,
@@ -78,35 +78,26 @@ fn random_pair<T: Scalar, S: Sector>(
             S::identity()
         }
     };
-    let bond = |j: usize, inner: &[(S, usize)], ends: &(S, S)| {
-        if j == 0 {
-            vec![(ends.0.clone(), 1)]
-        } else if j == spec.n {
-            vec![(ends.1.clone(), 1)]
-        } else {
-            inner.to_vec()
-        }
+    let bonds = |inner: &[(S, usize)], ends: &(S, S)| {
+        let mut bonds = vec![inner.to_vec(); spec.n + 1];
+        bonds[0] = vec![(ends.0.clone(), 1)];
+        bonds[spec.n] = vec![(ends.1.clone(), 1)];
+        bonds
     };
     let phys = vec![spec.phys.to_vec(); spec.n];
-    let bonds: Vec<_> = (0..=spec.n)
-        .map(|j| bond(j, spec.bond, &spec.ends))
-        .collect();
-    let psi = random_mps_sites(&phys, &bonds, |j| flux_at(&spec.flux, j), &mut draw);
-    let op = (0..spec.n)
-        .map(|j| {
-            let (l, r) = (
-                bond(j, spec.op_bond, &spec.op_ends),
-                bond(j + 1, spec.op_bond, &spec.op_ends),
-            );
-            let indices = legs([
-                (l, Out),
-                (spec.phys.to_vec(), In),
-                (spec.out.to_vec(), Out),
-                (r, In),
-            ]);
-            random_bsp(indices, flux_at(&spec.op_flux, j), &mut draw)
-        })
-        .collect();
+    let psi = random_mps_sites(
+        &phys,
+        &bonds(spec.bond, &spec.ends),
+        |j| flux_at(&spec.flux, j),
+        &mut draw,
+    );
+    let op = random_mpo_sites(
+        &phys,
+        &vec![spec.out.to_vec(); spec.n],
+        &bonds(spec.op_bond, &spec.op_ends),
+        |j| flux_at(&spec.op_flux, j),
+        &mut draw,
+    );
     (Mpo::from_sites(op), Mps::from_sites(psi))
 }
 
