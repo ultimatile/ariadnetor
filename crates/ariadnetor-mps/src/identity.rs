@@ -61,19 +61,9 @@ impl<T: Scalar, S: Sector> IdentityLeg<T> for QNIndex<S> {
         let left = QNIndex::new(vec![(S::identity(), 1)], Direction::Out);
         let right = left.reversed();
         let legs = vec![left, self.reversed(), self.clone(), right];
-        // Flux zero allows only the blocks of equal ket and bra charge, each of
-        // which is an identity matrix, the same in both memory orders.
+        // Identity flux allows only the blocks of equal ket and bra charge.
         BlockSparseTensor::from_block_fn(legs, S::identity(), |_, shape| {
-            let d = shape[1];
-            (0..d * d)
-                .map(|k| {
-                    if k % (d + 1) == 0 {
-                        T::one()
-                    } else {
-                        T::zero()
-                    }
-                })
-                .collect()
+            DenseTensor::eye(shape[1]).data_slice().to_vec()
         })
     }
 }

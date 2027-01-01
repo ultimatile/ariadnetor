@@ -18,7 +18,7 @@ pub(crate) fn linear_combine_bsp<T: Scalar, S: Sector>(
 ) -> BlockSparseMpo<T, S> {
     let n = check_arguments(mpos, coefs);
     for mpo in mpos {
-        check_legs_within(mpo);
+        check_bonds(mpo);
     }
     let sites = (0..n)
         .map(|j| {
@@ -43,16 +43,9 @@ pub(crate) fn linear_combine_bsp<T: Scalar, S: Sector>(
     Mpo::from_sites(sites)
 }
 
-/// Panics unless every site has four legs and every two neighboring sites hold
-/// the same leg, in opposite directions, for the bond between them.
-fn check_legs_within<T: Scalar, S: Sector>(mpo: &BlockSparseMpo<T, S>) {
-    for (j, site) in mpo.sites().iter().enumerate() {
-        assert_eq!(
-            site.rank(),
-            4,
-            "Mpo::linear_combine: site {j} must have four legs"
-        );
-    }
+/// Panics unless every two neighboring sites hold the same leg, in opposite
+/// directions, for the bond between them.
+fn check_bonds<T: Scalar, S: Sector>(mpo: &BlockSparseMpo<T, S>) {
     for (bond, pair) in mpo.sites().windows(2).enumerate() {
         assert!(
             pair[0].indices()[3] == pair[1].indices()[0].reversed(),

@@ -44,8 +44,9 @@ pub(crate) fn linear_combine_dense<T: Scalar>(
     Mpo::from_sites(sites)
 }
 
-/// Panics unless `mpos` is a non-empty list of MPOs of equal length and
-/// `coefs` holds one finite coefficient per MPO. Returns the length.
+/// Panics unless `mpos` is a non-empty list of MPOs of equal length, each site
+/// of which has four legs, and `coefs` holds one finite coefficient per MPO.
+/// Returns the length.
 fn check_arguments<T, St, L>(mpos: &[&Mpo<St, L>], coefs: &[T]) -> usize
 where
     T: Scalar,
@@ -71,6 +72,13 @@ where
             n,
             "Mpo::linear_combine: the MPOs must have equal lengths"
         );
+        for (j, site) in mpo.sites().iter().enumerate() {
+            assert_eq!(
+                site.rank(),
+                4,
+                "Mpo::linear_combine: site {j} must have four legs"
+            );
+        }
     }
     n
 }

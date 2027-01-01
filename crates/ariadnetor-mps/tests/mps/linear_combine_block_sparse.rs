@@ -5,19 +5,20 @@ use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain, apply, braket, inner};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::test_fixtures::{legs, random_mpo_sites, random_mps_sites, u1_sectors};
 use ariadnetor_tensor::{
-    BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, BlockSparseTensorData, DenseTensor,
-    Direction, QNIndex, U1Sector,
+    BlockSparseLayout, BlockSparseTensor, BlockSparseTensorData, DenseTensor, Direction, QNIndex,
+    U1Sector,
 };
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
+use super::apply_successive_randomized_block_sparse;
 use super::helpers::{dense_mpo, densify, frobenius_distance, random_scalar, relative_frobenius};
 use super::linear_combine::C64;
 
 use Direction::{In, Out};
 use MemoryOrder::{ColumnMajor, RowMajor};
 
-type Operator = Mpo<BlockSparseStorage<C64>, BlockSparseLayout<U1Sector>>;
+type Operator = apply_successive_randomized_block_sparse::Operator<C64, U1Sector>;
 /// The `(charge, dimension)` pairs of a leg.
 type Charges<'a> = &'a [(i32, usize)];
 
@@ -34,6 +35,10 @@ const COEFS: [C64; 3] = [
     C64::new(-0.3, 0.9),
     C64::new(-2.0, 0.4),
 ];
+
+fn u1_legs<const N: usize>(specs: [(Charges, Direction); N]) -> Vec<QNIndex<U1Sector>> {
+    legs(specs.map(|(charges, direction)| (u1_sectors(charges), direction)))
+}
 
 /// `bonds[j]` is the bond to the left of site `j`, and `fluxes[j]` its flux.
 fn random_operator(
@@ -53,14 +58,6 @@ fn random_operator(
         |j| U1Sector(fluxes[j]),
         || random_scalar(&mut rng),
     ))
-}
-
-/// `n + 1` bonds, with `inner` between the sites and the charge 0 outside.
-fn bonds(n: usize, inner: Charges<'_>) -> Vec<Charges<'_>> {
-    let mut bonds = vec![inner; n + 1];
-    bonds[0] = ZERO;
-    bonds[n] = ZERO;
-    bonds
 }
 
 /// An operator of the same legs and fluxes, whose stored elements are those of
@@ -92,7 +89,7 @@ fn matches_the_dense_function() {
         for n in 1..=4 {
             for (first, other) in [(RowMajor, ColumnMajor), (ColumnMajor, RowMajor)] {
                 let operators: [Operator; 3] = std::array::from_fn(|t| {
-                    let bonds = bonds(n, INNER[t]);
+                    let bonds = [vec![ZERO], vec![INNER[t]; n - 1], vec![ZERO]].concat();
                     let operator = random_operator(KET, BRA, &bonds, &fluxes, t as u64);
                     read_in(&operator, if t == 0 { first } else { other })
                 });
@@ -102,8 +99,7 @@ fn matches_the_dense_function() {
                 for (j, site) in sum.sites().iter().enumerate() {
                     let left = if j == 0 { ZERO } else { MERGED };
                     let right = if j + 1 == n { ZERO } else { MERGED };
-                    let expected = [(left, Out), (KET, In), (BRA, Out), (right, In)];
-                    let expected = legs(expected.map(|(charges, d)| (u1_sectors(charges), d)));
+                    let expected = u1_legs([(left, Out), (KET, In), (BRA, Out), (right, In)]);
                     assert_eq!(site.indices(), expected, "{case}, site {j}");
                     assert_eq!(*site.flux(), U1Sector(fluxes[j]), "{case}, site {j}");
                     assert_eq!(site.order(), first, "{case}, site {j}");
@@ -115,8 +111,8 @@ fn matches_the_dense_function() {
     }
 }
 
-/// The bonds differ from site to site, unlike in
-/// [`matches_the_dense_function`].
+/// The two inner bonds are drawn independently, so that an offset taken from
+/// the wrong one shows.
 #[test]
 fn matches_the_dense_function_on_random_bonds() {
     for seed in 0..40 {
@@ -141,7 +137,7 @@ fn matches_the_dense_function_on_random_bonds() {
 #[test]
 fn shifts_an_operator_by_a_multiple_of_the_identity() {
     let backend = NativeBackend::new();
-    let h = random_operator(KET, KET, &bonds(3, INNER[0]), &[0; 3], 1);
+    let h = random_operator(KET, KET, &[ZERO, INNER[0], INNER[0], ZERO], &[0; 3], 1);
     let state = |seed| {
         let mut rng = StdRng::seed_from_u64(seed);
         let bonds = [ZERO, KET, BRA, &[(1, 1)]].map(u1_sectors);
@@ -212,8 +208,7 @@ fn rejects_different_right_outer_bonds() {
 #[should_panic(expected = "equal directions of leg 3 on site 0")]
 fn rejects_bonds_of_opposite_directions() {
     let site = |left, right| {
-        let specs = [(ZERO, left), (KET, In), (BRA, Out), (ZERO, right)];
-        let legs = legs(specs.map(|(charges, direction)| (u1_sectors(charges), direction)));
+        let legs = u1_legs([(ZERO, left), (KET, In), (BRA, Out), (ZERO, right)]);
         BlockSparseTensor::zeros(legs, U1Sector(0))
     };
     let reversed = Mpo::from_sites(vec![site(Out, Out), site(In, In)]);
@@ -225,19 +220,17 @@ fn rejects_bonds_of_opposite_directions() {
 #[test]
 #[should_panic(expected = "the sites next to bond 0 disagree on its leg")]
 fn rejects_an_mpo_whose_neighboring_sites_do_not_fit() {
-    let [narrow, wide]: [Operator; 2] =
-        [KET, BRA].map(|charges| two_site(BRA, [ZERO, charges, ZERO]));
+    let [a, b] = [KET, BRA].map(|bond| two_site(BRA, [ZERO, bond, ZERO]));
     let mix = |left: &Operator, right: &Operator| {
         Mpo::from_sites(vec![left.site(0).clone(), right.site(1).clone()])
     };
-    add(&mix(&narrow, &wide), &mix(&wide, &narrow));
+    add(&mix(&a, &b), &mix(&b, &a));
 }
 
 #[test]
 #[should_panic(expected = "site 0 must have four legs")]
 fn rejects_a_site_with_a_fifth_leg() {
-    let specs = [(ZERO, Out), (KET, In), (BRA, Out), (ZERO, In), (ZERO, In)];
-    let legs = legs(specs.map(|(charges, direction)| (u1_sectors(charges), direction)));
+    let legs = u1_legs([(ZERO, Out), (KET, In), (BRA, Out), (ZERO, In), (ZERO, In)]);
     let operator = Mpo::from_sites(vec![BlockSparseTensor::zeros(legs, U1Sector(0))]);
     add(&operator, &operator);
 }

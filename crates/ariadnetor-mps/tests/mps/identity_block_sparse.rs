@@ -3,17 +3,14 @@
 use ariadnetor_mps::{ApplyMethod, Mpo, TensorChain, VariationalInit, braket, inner};
 use ariadnetor_native::NativeBackend;
 use ariadnetor_tensor::test_fixtures::{densify_bsp, u1_sectors};
-use ariadnetor_tensor::{
-    BlockSparseLayout, BlockSparseStorage, Direction, QNIndex, Sector, U1Sector, Z2Sector,
-};
+use ariadnetor_tensor::{Direction, QNIndex, Sector, U1Sector, Z2Sector};
 
+use super::apply_successive_randomized_block_sparse::Operator;
 use super::helpers::{
     apply_ok, assert_block_sparse_close, bsp_mps_contract_full, dense_mpo, fixed_rank_src_params,
     make_3site_u1_mps_multipath_middle, make_identity_u1_mpo, relative_frobenius,
 };
 use super::linear_combine::{C64, DenseMpo};
-
-type Operator<T, S> = Mpo<BlockSparseStorage<T>, BlockSparseLayout<S>>;
 
 /// The identity on `legs` has the documented legs and flux, and the elements
 /// of the dense identity.

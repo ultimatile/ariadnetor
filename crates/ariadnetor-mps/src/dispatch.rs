@@ -21,10 +21,10 @@
 //!
 //! # Operation authority
 //!
-//! Every operation but [`Mpo::linear_combine`], which needs no kernel of a
-//! backend, takes its compute backend explicitly at the call site and
-//! dispatches all kernels through that handle via the explicit-backend
-//! (`*_with_backend`) linalg paths. The backend is bound by
+//! Every operation of [`MpsOps`] that runs linalg kernels takes its compute
+//! backend explicitly at the call site and, but for the host-pinned
+//! [`MpsOps::apply_variational_k`], dispatches all of them through that handle
+//! via the explicit-backend (`*_with_backend`) paths. The backend is bound by
 //! [`OpsFor<Self::Storage>`](ariadnetor_tensor::OpsFor) — the same capability
 //! gate the linalg surface enforces — so only a backend that has declared
 //! it operates on this chain's storage can be supplied. The chain itself
@@ -513,25 +513,24 @@ where
     /// The MPO of the operator `Σ_t coefs[t] · mpos[t]`.
     ///
     /// The result is not compressed: each of its inner bond dimensions is the
-    /// sum of those of `mpos`. The outer bonds of every MPO must have
-    /// dimension 1, which is not checked. Each site has the memory order of
-    /// that site of `mpos[0]`.
+    /// sum of those of `mpos`. The outer bonds are those of every MPO in
+    /// `mpos`, which must be the same. Each site has the memory order of that
+    /// site of `mpos[0]`.
     ///
-    /// Block-sparse MPOs must agree, site by site, in the flux, in both
-    /// physical legs and in the directions of the bonds, and they must have
-    /// the same outer bonds. Two operators that change the total charge by the
-    /// same amount, but carry it as the flux of different sites, are therefore
-    /// rejected.
+    /// Block-sparse MPOs must also agree, site by site, in the flux, in both
+    /// physical legs and in the directions of the bonds. Two operators that
+    /// change the total charge by the same amount, but carry it as the flux of
+    /// different sites, are therefore rejected.
     ///
     /// # Panics
     ///
     /// Panics if `mpos` is empty, if `coefs` does not hold one finite
-    /// coefficient per MPO, if the MPOs have no sites or differ in length or
-    /// in a physical dimension, or if two neighboring sites of an MPO
-    /// disagree on their bond: on its dimension for dense MPOs, on the whole
-    /// leg for block-sparse ones. Also panics if block-sparse MPOs do not
-    /// agree as stated above, or if one of their sites does not have four
-    /// legs.
+    /// coefficient per MPO, if the MPOs have no sites or differ in length, in
+    /// a physical dimension or in the dimension of an outer bond, if a site
+    /// does not have four legs, or if two neighboring sites of an MPO disagree
+    /// on their bond: on its dimension for dense MPOs, on the whole leg for
+    /// block-sparse ones. Also panics if block-sparse MPOs do not agree as
+    /// stated above.
     pub fn linear_combine<T>(mpos: &[&Self], coefs: &[T]) -> Self
     where
         T: Scalar,

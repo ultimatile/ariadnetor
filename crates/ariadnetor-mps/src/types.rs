@@ -1,9 +1,7 @@
 //! Core MPS/MPO data types.
 //!
 //! `Mps` / `Mpo` store a `Vec<Tensor<St, L>>` of joined-form site
-//! tensors. They carry no compute backend: every operation receives the
-//! backend explicitly at its call site (the call-site-supply design), so
-//! the chain types are backend-agnostic data containers.
+//! tensors. They carry no compute backend.
 
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::TruncSvdParams;
@@ -456,9 +454,7 @@ where
     L: TensorLayout;
 
 // ============================================================================
-// Generic constructors (Mps / Mpo). The chain carries no backend; sites
-// are stored as-is and the supplied backend reaches each operation at its
-// call site.
+// Generic constructors (Mps / Mpo). Sites are stored as-is.
 // ============================================================================
 
 impl<St, L> Mps<St, L>

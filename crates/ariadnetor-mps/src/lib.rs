@@ -33,8 +33,7 @@ mod types;
 // Dense / BlockSparse `Mps` chains. Sealed (not downstream-implementable).
 pub use dispatch::MpsOps;
 
-// Multi-arg free functions (dispatch via the MpsOps trait). The other
-// operations are inherent methods on `Mps` and `Mpo` rather than free functions.
+// Multi-arg free functions (dispatch via the MpsOps trait).
 pub use dispatch::{apply, apply_sum_successive_randomized, apply_with_method, braket, inner};
 
 // Dense-only free function; does not go through the MpsOps trait.

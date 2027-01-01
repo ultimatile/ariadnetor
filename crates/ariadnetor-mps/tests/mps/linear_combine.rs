@@ -3,7 +3,7 @@
 use ariadnetor_core::{Complex, MemoryOrder};
 use ariadnetor_mps::{Mpo, TensorChain, braket};
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::{DenseLayout, DenseStorage, linear_combine};
+use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, linear_combine};
 
 use super::helpers::{densify, random_mpo, random_mps, relative_frobenius};
 
@@ -42,6 +42,7 @@ fn matches_the_combination_of_the_dense_operators() {
             assert_eq!(sum.bond_dims(), vec![6; n - 1]);
             for (site, &(ket, bra)) in sum.sites().iter().zip(&PHYS) {
                 assert_eq!(site.shape()[1..3], [ket, bra]);
+                assert_eq!(site.order(), first_order);
             }
             let dense = |mpo: &DenseMpo<C64>| densify(&backend, mpo).reordered(row);
             let terms = mpos.each_ref().map(dense);
@@ -50,6 +51,25 @@ fn matches_the_combination_of_the_dense_operators() {
             assert!(error < 1e-14, "n = {n}, first {first_order:?}: {error}");
         }
     }
+}
+
+#[test]
+fn keeps_outer_bonds_of_a_dimension_above_one() {
+    let backend = NativeBackend::new();
+    let operators = [2, 1].map(|inner| random_mpo::<C64>(&PHYS[..2], &[2, inner, 3], inner as u64));
+    let coefs = [C64::new(0.7, -1.2), C64::new(-2.0, 0.4)];
+    let sum = Mpo::linear_combine(&operators.each_ref(), &coefs);
+
+    let terms = operators.each_ref().map(|mpo| densify(&backend, mpo));
+    let expected = linear_combine(&terms.each_ref(), &coefs).expect("equal shapes");
+    assert!(relative_frobenius(&densify(&backend, &sum), &expected) < 1e-14);
+}
+
+#[test]
+#[should_panic(expected = "size 3 on axis 0 but expected 2")]
+fn rejects_different_outer_bonds() {
+    let [a, b] = [2, 3].map(|outer| random_mpo::<f64>(&PHYS[..2], &[outer, 1, 1], 1));
+    Mpo::linear_combine(&[&a, &b], &[1.0, 1.0]);
 }
 
 #[test]
@@ -124,6 +144,13 @@ fn rejects_different_physical_dimensions() {
 fn rejects_different_physical_dimensions_on_one_site() {
     let (a, b) = (Mpo::identity(&[2]), Mpo::identity(&[3]));
     Mpo::linear_combine(&[&a, &b], &[1.0, 1.0]);
+}
+
+#[test]
+#[should_panic(expected = "site 0 must have four legs")]
+fn rejects_a_site_with_a_fifth_leg() {
+    let site = DenseTensor::<f64>::zeros(vec![1, 2, 2, 1, 1]);
+    Mpo::linear_combine(&[&Mpo::from_sites(vec![site; 2])], &[1.0]);
 }
 
 /// Each MPO is malformed at its second bond, but the summed dimensions agree.
