@@ -15,6 +15,7 @@ fn params() -> CorrectionVectorParams {
         h_target_weight: 0.25,
         cg: CgParams::default(),
         trunc: NO_TRUNC,
+        bounds: BoundsEvaluation::Auto,
     }
 }
 
@@ -105,5 +106,19 @@ fn every_sweep_stores_the_middle_block_of_its_way_back() {
                 assert_eq!(state.site(site).data_slice(), after);
             }
         }
+    }
+}
+
+/// Away from the ends, the squared MPO of bond dimension 5 has `2² · 5⁴ = 2500`
+/// elements per site, and the applied one `2 · 5² χ² = 50 χ²`.
+#[test]
+fn the_automatic_route_stores_fewer_elements() {
+    let (n, middle) = (12, 5);
+    let mpo = heisenberg_mpo_f64(n, 0.25);
+    for (chi, route) in [(4, BoundsRoute::ApplyMpo), (12, BoundsRoute::SquareMpo)] {
+        let x = random_mps_unknown_f64(n, 2, chi, 82);
+        let block = DenseTensor::zeros(vec![chi, 2, 2, chi]);
+        let states = BlockStates::new(&x, middle, &block, &block);
+        assert_eq!(states.smaller_route(&mpo), route, "chi = {chi}");
     }
 }

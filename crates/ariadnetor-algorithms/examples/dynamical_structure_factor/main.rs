@@ -53,7 +53,8 @@ use std::f64::consts::PI;
 use std::process::ExitCode;
 
 use ariadnetor_algorithms::correction_vector::{
-    CorrectionVectorError, CorrectionVectorParams, DEFAULT_H_TARGET_WEIGHT, correction_vector_2site,
+    BoundsEvaluation, CorrectionVectorError, CorrectionVectorParams, DEFAULT_H_TARGET_WEIGHT,
+    correction_vector_2site,
 };
 use ariadnetor_algorithms::dmrg::{DmrgError, DmrgSweepParams, LocalEigensolverParams, dmrg_2site};
 use ariadnetor_algorithms::krylov::{CgParams, LanczosParams};
@@ -604,6 +605,7 @@ fn correction_vector_spectrum(
             chi_max: Some(params.cv_chi_max),
             target_trunc_err: None,
         },
+        bounds: BoundsEvaluation::Off,
     };
     let cosines: Vec<Vec<f64>> = params
         .qs

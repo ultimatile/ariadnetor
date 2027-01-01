@@ -48,7 +48,7 @@ mod error;
 mod local;
 
 use bounds::BlockStates;
-pub use bounds::ResponseBounds;
+pub use bounds::{BoundsEvaluation, BoundsRoute, ResponseBounds};
 pub use error::CorrectionVectorError;
 use local::{LocalOperator, block_vector, project, split_block};
 
@@ -83,6 +83,9 @@ pub struct CorrectionVectorParams {
     /// `target_trunc_err` bounds the relative truncation error of `X` in each
     /// step, unless `chi_max` discards more.
     pub trunc: TruncSvdParams,
+    /// Evaluation of [`CorrectionVectorResult::bounds`], once after the last
+    /// sweep.
+    pub bounds: BoundsEvaluation,
 }
 
 /// Diagnostics of one sweep.
@@ -108,8 +111,9 @@ pub struct CorrectionVectorResult<R> {
     /// positive, and `|η|/π` times it is the broadened spectral function.
     pub overlap: R,
     /// Bounds on the exact value of `⟨b|X⟩`. They come from a state before its
-    /// truncation, so [`Self::overlap`] can lie outside them.
-    pub bounds: ResponseBounds<R>,
+    /// truncation, so [`Self::overlap`] can lie outside them. `None` if
+    /// [`CorrectionVectorParams::bounds`] is [`BoundsEvaluation::Off`].
+    pub bounds: Option<ResponseBounds<R>>,
     /// Whether, in the last sweep, the overlap was positive, its change met
     /// [`CorrectionVectorParams::overlap_tol`] and every local solve
     /// converged. The sweep can converge to a wrong solution; see
@@ -249,10 +253,14 @@ pub fn correction_vector_2site<T: Scalar>(
     } else {
         Float::abs(quadratic_form(&shifted_h, &sweeper.x, eta) / overlap - T::Real::one())
     };
-    let bounds = sweeper
-        .middle_block
-        .expect("every sweep visits the middle block")
-        .bounds(&shifted_h, b, eta);
+    let bounds = sweeper.middle_block.and_then(|states| {
+        let route = match params.bounds {
+            BoundsEvaluation::Off => return None,
+            BoundsEvaluation::Auto => states.smaller_route(&shifted_h),
+            BoundsEvaluation::Fixed(route) => route,
+        };
+        Some(states.bounds(&shifted_h, b, eta, route))
+    });
     Ok((
         CorrectionVectorResult {
             overlap,
@@ -344,7 +352,8 @@ struct Sweeper<'a, T: Scalar> {
     /// Environments of `⟨X|1|b⟩`.
     b_envs: BraketEnvs<DenseStorage<T>, DenseLayout>,
     identity: Mpo<DenseStorage<T>, DenseLayout>,
-    /// Solution of the middle block in the latest right-to-left pass.
+    /// States of the middle block in the latest right-to-left pass, unless the
+    /// bounds are off.
     middle_block: Option<BlockStates<T>>,
     mpo: &'a Mpo<DenseStorage<T>, DenseLayout>,
     b: &'a Mps<DenseStorage<T>, DenseLayout>,
@@ -426,7 +435,10 @@ impl<T: Scalar> Sweeper<'_, T> {
             })?;
         let solution = op.heff.two_site_tensor(&solve.solution);
         let shifted = op.heff.two_site_tensor(&op.shifted_heff(&solve.solution));
-        if direction == SweepDirection::RightToLeft && site == self.x.len() / 2 - 1 {
+        if self.params.bounds != BoundsEvaluation::Off
+            && direction == SweepDirection::RightToLeft
+            && site == self.x.len() / 2 - 1
+        {
             self.middle_block = Some(BlockStates::new(&self.x, site, &solution, &shifted));
         }
         let split = split_block(
