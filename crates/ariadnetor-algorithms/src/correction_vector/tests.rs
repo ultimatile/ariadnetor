@@ -2,7 +2,8 @@ use ariadnetor_tensor::DenseTensor;
 
 use super::*;
 use crate::test_fixtures::dense_fixtures::{
-    NO_TRUNC, heisenberg_mpo_f64, product_state_mps, random_mps_unknown_f64,
+    NO_TRUNC, build_mpo_site_f64, heisenberg_mpo_f64, op_sm, op_sp, product_state_mps,
+    random_mps_unknown_f64,
 };
 use crate::test_fixtures::envs_at;
 
@@ -109,35 +110,58 @@ fn every_sweep_stores_the_middle_block_of_its_way_back() {
     }
 }
 
-/// `H b = 3/4 b`, so for `X` and `Y` along `b` both bounds equal the exact
-/// response `1 / (9/16 + 1)`, whatever the factors. The squares of the extreme
-/// factors leave the range of `f64`.
+/// `factor` times the product state of two spins, between bonds of dimension 1.
+fn block_of([left, right]: [usize; 2], factor: f64) -> DenseTensor<f64> {
+    let mut block = DenseTensor::zeros(vec![1, 2, 2, 1]);
+    block.set([0, left, right, 0], factor);
+    block
+}
+
+/// `|↑↑↑↑⟩` is an eigenvector of `H` at 3/4, so for `X` and `Y` along it both
+/// bounds equal the exact response `1 / (9/16 + 1)`, whatever their factors
+/// unless zero. A common factor of `b`, `H` and `η` does not change it either.
+/// The squares of the extreme factors of `X` and `Y` leave the range of `f64`,
+/// and so does the square of `⟨b|H|Y⟩` for the large common factor.
 #[test]
 fn the_scale_of_the_states_does_not_change_the_bounds() {
-    let mpo = heisenberg_mpo_f64(4, 0.25);
-    let b = product_state_mps(4, 2);
-    for (scale, lower, upper) in [
-        (1.0, 0.64, 0.64),
-        (-3.0, 0.64, 0.64),
-        (1e-200, 0.64, 0.64),
-        (1e200, 0.64, 0.64),
-        (0.0, 0.0, 1.0),
-    ] {
-        let [x, y] = [scale, 2.0 * scale].map(|factor| {
-            let mut block = DenseTensor::zeros(vec![1, 2, 2, 1]);
-            block.set([0, 0, 0, 0], factor);
-            block
-        });
-        let states = BlockStates::new(&b, 1, &x, &y);
-        for route in [BoundsRoute::SquareMpo, BoundsRoute::ApplyMpo] {
-            let bounds = states.bounds(&mpo, &b, 1.0, route);
-            assert!(
-                (bounds.lower - lower).abs() < 1e-14 && (bounds.upper - upper).abs() < 1e-14,
-                "scale = {scale:e}: {bounds:?}"
-            );
-            assert_eq!(bounds.block_overlap, scale);
+    let up = product_state_mps(4, 2);
+    for unit in [1.0, 1e100] {
+        let mut mpo = heisenberg_mpo_f64(4, 0.25);
+        mpo.site_mut(0).scale(unit);
+        let mut b = up.clone();
+        b.site_mut(0).scale(unit);
+        for (scale, lower, upper) in [
+            (1.0, 0.64, 0.64),
+            (-3.0, 0.64, 0.64),
+            (1e-200, 0.64, 0.64),
+            (1e200, 0.64, 0.64),
+            (0.0, 0.0, 1.0),
+        ] {
+            let [x, y] = [scale, 2.0 * scale].map(|factor| block_of([0, 0], factor));
+            let states = BlockStates::new(&up, 1, &x, &y);
+            for route in [BoundsRoute::SquareMpo, BoundsRoute::ApplyMpo] {
+                let bounds = states.bounds(&mpo, &b, unit, route);
+                assert!(
+                    (bounds.lower - lower).abs() < 1e-14 && (bounds.upper - upper).abs() < 1e-14,
+                    "unit = {unit:e}, scale = {scale:e}: {bounds:?}"
+                );
+                let overlap = unit * scale;
+                assert!((bounds.block_overlap - overlap).abs() <= 1e-14 * overlap.abs());
+            }
         }
     }
+}
+
+/// An antisymmetric `H` with `H² = −4` stands in for the rounding errors that
+/// make `⟨v|H²|v⟩ + η²` negative. `⟨b|X⟩` and `⟨b|H|Y⟩` are not zero.
+#[test]
+fn a_negative_form_gives_the_bounds_of_a_zero_state() {
+    let site = |sp, sm| build_mpo_site_f64(1, 1, &[(0, 0, op_sp, sp), (0, 0, op_sm, sm)]);
+    let mpo = Mpo::from_sites(vec![site(2.0, -2.0), site(1.0, 1.0)]);
+    let b = product_state_mps(2, 2);
+    let [x, y] = [[0, 0], [1, 1]].map(|spins| block_of(spins, 1.0));
+    let bounds = BlockStates::new(&b, 0, &x, &y).bounds(&mpo, &b, 1.0, BoundsRoute::SquareMpo);
+    assert_eq!((bounds.lower, bounds.upper), (0.0, 1.0));
 }
 
 /// Away from the ends and the block, the squared MPO of bond dimension 5 has `2² · 5⁴ = 2500`

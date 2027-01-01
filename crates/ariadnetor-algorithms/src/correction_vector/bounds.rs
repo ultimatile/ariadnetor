@@ -16,8 +16,8 @@ use super::quadratic_form;
 /// q(v) = ‖(H − z) v‖² + η² ‖v‖².
 /// ```
 ///
-/// The quotient of a zero state counts as 0. A real factor on `X` or `Y` does
-/// not change the bounds.
+/// The quotient of a zero state counts as 0. A nonzero real factor on `X` or
+/// `Y` does not change the bounds.
 ///
 /// Here `X` is the solution of the two-site block in the middle of the chain,
 /// taken in the last right-to-left pass before the truncation, and
@@ -31,7 +31,7 @@ use super::quadratic_form;
 /// - errors of `b` and `z` themselves, for example those of an approximate
 ///   ground state,
 /// - an MPO that is not Hermitian,
-/// - a `b` or an `H − z` whose squared norm overflows or underflows,
+/// - overflow and underflow in their evaluation,
 /// - rounding errors, which matter unless `ε max(z², ‖H‖²) / η²` is small, with
 ///   the machine epsilon `ε`. If they exceed the distance between the bounds,
 ///   `F` can lie outside, and `lower` can exceed `upper`.
@@ -41,8 +41,8 @@ pub struct ResponseBounds<R> {
     pub lower: R,
     /// Upper bound.
     pub upper: R,
-    /// Real part of `⟨b|X⟩` for the `X` of the bounds. It lies between them,
-    /// up to rounding errors, if the local solve is exact.
+    /// Real part of `⟨b|X⟩` for the `X` of the bounds. If the local solve is
+    /// exact, it lies between them, with the exceptions listed above.
     pub block_overlap: R,
     /// How the bounds were evaluated.
     pub route: BoundsRoute,
@@ -93,8 +93,8 @@ pub(super) struct BlockStates<T: Scalar> {
 }
 
 impl<T: Scalar> BlockStates<T> {
-    /// Put the block tensors `x` and `y`, of shape
-    /// `[chi_l, d_i, d_{i+1}, chi_r]`, in the place of the sites
+    /// Normalize the block tensors `x` and `y`, of shape
+    /// `[chi_l, d_i, d_{i+1}, chi_r]`, and put them in the place of the sites
     /// `(site, site + 1)` of `chain`.
     pub(super) fn new(
         chain: &DenseMps<T>,
@@ -164,8 +164,9 @@ impl<T: Scalar> BlockStates<T> {
             }
             BoundsRoute::ApplyMpo => [&self.x, &self.y].map(|v| quadratic_form(shifted_h, v, eta)),
         };
-        // `value² / form`, divided first because the square can underflow. Only
-        // a zero state or rounding errors make `form` not positive.
+        // `value² / form`, divided first because the square can overflow. The
+        // form is 0 for a zero state, and rounding errors can make that of
+        // another state negative.
         let quotient = |value: T::Real, form: T::Real| {
             if form > T::Real::zero() {
                 value * (value / form)
