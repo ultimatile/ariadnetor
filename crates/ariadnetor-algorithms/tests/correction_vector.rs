@@ -243,10 +243,11 @@ fn relative_error(result: &CorrectionVectorResult<f64>, expected: f64) -> f64 {
 /// Largest relative deviation of the bounds and of their block's overlap from
 /// `expected`.
 fn bounds_error<R: ToPrimitive>(bounds: ResponseBounds<R>, expected: f64) -> f64 {
-    [bounds.lower, bounds.upper, bounds.block_overlap]
-        .map(|value| (to_f64(value) / expected - 1.0).abs())
-        .into_iter()
-        .fold(0.0, f64::max)
+    let errors = [bounds.lower, bounds.upper, bounds.block_overlap]
+        .map(|value| (to_f64(value) / expected - 1.0).abs());
+    // `f64::max` would drop a NaN.
+    assert!(errors.iter().all(|error| error.is_finite()), "{errors:?}");
+    errors.into_iter().fold(0.0, f64::max)
 }
 
 /// A complex Hermitian chain with unequal physical dimensions, whose `H` is
@@ -462,8 +463,7 @@ fn the_bounds_enclose_the_exact_response_of_a_truncated_sweep() {
 
 /// `H = σˣ ⊗ 1 ⊗ σˣ` between states `|↑↑↑⟩` has `H_eff = 0` in every block, so
 /// the sweep solves `(z² + η²) X = b`, although `H² = 1` adds 1 to the factor.
-/// The imbalance and the bounds show it: for `η = 1`, the exact response is
-/// `1/2` at `z = 0` and `2.25/(2.25² − 1)` at `z = 1/2`, and
+/// The imbalance and the bounds show it: for `η = 1`,
 /// `⟨X|(H − z)² + η²|X⟩ = (2 + z²)/(1 + z²)²` against `⟨b|X⟩ = 1/(1 + z²)`.
 #[test]
 fn a_solution_that_h_eff_gets_wrong_is_exposed() {
@@ -492,6 +492,10 @@ fn a_solution_that_h_eff_gets_wrong_is_exposed() {
                 "z = {z}: {value}, expected {expected}"
             );
         }
+        // `(H − z)² + η² = a − 2z H` with `a = 2 + z²`.
+        let a = 2.0 + z * z;
+        let response = a / (a * a - 4.0 * z * z);
+        assert!(bounds.lower < response && response < bounds.upper);
     }
 }
 
