@@ -35,10 +35,10 @@ use ariadnetor_mps::{
     ApplyMethod, Mpo, Mps, MpsOps, SuccessiveRandomizedParams, TensorChain, TruncateParams,
     apply_sum_successive_randomized, apply_with_method,
 };
-use ariadnetor_tensor::test_fixtures::{legs, random_bsp, random_mps_sites};
+use ariadnetor_tensor::test_fixtures::{random_mpo_sites, random_mps_sites};
 use ariadnetor_tensor::{
-    BlockSparseLayout, BlockSparseStorage, Direction, Host, OpsFor, Storage, StorageFor,
-    TensorLayout, U1Sector,
+    BlockSparseLayout, BlockSparseStorage, Host, OpsFor, Storage, StorageFor, TensorLayout,
+    U1Sector,
 };
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use rand::rngs::StdRng;
@@ -243,18 +243,15 @@ fn random_u1_mpo(n: usize, d: usize, rng: &mut StdRng) -> U1Mpo {
             ]
         }
     };
-    let sites = (0..n)
-        .map(|j| {
-            let indices = legs([
-                (bond(j), Direction::Out),
-                (u1_phys(), Direction::In),
-                (u1_phys(), Direction::Out),
-                (bond(j + 1), Direction::In),
-            ]);
-            random_bsp(indices, U1Sector(0), || centered(rng))
-        })
-        .collect();
-    Mpo::from_sites(sites)
+    let bonds: Vec<_> = (0..=n).map(bond).collect();
+    let phys = vec![u1_phys(); n];
+    Mpo::from_sites(random_mpo_sites(
+        &phys,
+        &phys,
+        &bonds,
+        |_| U1Sector(0),
+        || centered(rng),
+    ))
 }
 
 fn bench_mpo_mps_apply_block_sparse(c: &mut Criterion) {
