@@ -1,4 +1,4 @@
-//! Tests for `Mpo::linear_combine`.
+//! Tests for `Mpo::linear_combine` on dense chains.
 
 use ariadnetor_core::{Complex, MemoryOrder};
 use ariadnetor_mps::{Mpo, TensorChain, braket};

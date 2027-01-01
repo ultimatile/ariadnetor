@@ -1,68 +1,78 @@
 //! Linear combinations of MPOs.
 
 use ariadnetor_core::{Scalar, all_finite};
-use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, DenseTensorData, linear_combine};
+use ariadnetor_tensor::{
+    DenseLayout, DenseStorage, DenseTensor, DenseTensorData, Storage, StorageFor, TensorLayout,
+    linear_combine,
+};
 
 use crate::chain::assert_bonds_match;
 use crate::{Mpo, TensorChain};
 
-impl<T: Scalar> Mpo<DenseStorage<T>, DenseLayout> {
-    /// The MPO of the operator `Σ_t coefs[t] · mpos[t]`. Dense only.
-    ///
-    /// The result is not compressed: each of its inner bond dimensions is the
-    /// sum of those of `mpos`. The outer bonds of every MPO must have
-    /// dimension 1, which is not checked.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `mpos` is empty, if `coefs` does not hold one finite
-    /// coefficient per MPO, if the MPOs have no sites or differ in length or
-    /// in a physical dimension, or if two neighboring sites of an MPO
-    /// disagree on the dimension of their bond.
-    pub fn linear_combine(mpos: &[&Self], coefs: &[T]) -> Self {
-        let first = mpos
-            .first()
-            .expect("Mpo::linear_combine: pass at least one MPO");
-        assert_eq!(
-            coefs.len(),
-            mpos.len(),
-            "Mpo::linear_combine: pass one coefficient per MPO"
-        );
-        assert!(
-            all_finite(coefs),
-            "Mpo::linear_combine: coefficients must be finite"
-        );
-        let n = first.len();
-        for mpo in mpos {
-            assert_eq!(
-                mpo.len(),
-                n,
-                "Mpo::linear_combine: the MPOs must have equal lengths"
-            );
-            assert_bonds_match(*mpo, "Mpo::linear_combine");
-        }
+mod block_sparse;
+pub(crate) use block_sparse::linear_combine_bsp;
 
-        let sites = (0..n)
-            .map(|j| {
-                let order = first.site(j).order();
-                let sites: Vec<DenseTensor<T>> = mpos
-                    .iter()
-                    .map(|mpo| mpo.site(j).reordered(order))
-                    .collect();
-                match (j == 0, j + 1 == n) {
-                    (true, true) => linear_combine(&sites.iter().collect::<Vec<_>>(), coefs)
-                        .expect("Mpo::linear_combine: the sites must have equal shapes"),
-                    (true, false) => {
-                        let scaled = sites.iter().zip(coefs).map(|(s, &c)| s.scaled(c));
-                        join(scaled.map(|s| s.data().clone()), 3)
-                    }
-                    (false, true) => join(sites.iter().map(|s| s.data().clone()), 0),
-                    (false, false) => join(block_rows(&sites), 0),
-                }
-            })
-            .collect();
-        Self::from_sites(sites)
+/// Dense kernel of [`Mpo::linear_combine`].
+pub(crate) fn linear_combine_dense<T: Scalar>(
+    mpos: &[&Mpo<DenseStorage<T>, DenseLayout>],
+    coefs: &[T],
+) -> Mpo<DenseStorage<T>, DenseLayout> {
+    let n = check_arguments(mpos, coefs);
+    for mpo in mpos {
+        assert_bonds_match(*mpo, "Mpo::linear_combine");
     }
+
+    let sites = (0..n)
+        .map(|j| {
+            let order = mpos[0].site(j).order();
+            let sites: Vec<DenseTensor<T>> = mpos
+                .iter()
+                .map(|mpo| mpo.site(j).reordered(order))
+                .collect();
+            match (j == 0, j + 1 == n) {
+                (true, true) => linear_combine(&sites.iter().collect::<Vec<_>>(), coefs)
+                    .expect("Mpo::linear_combine: the sites must have equal shapes"),
+                (true, false) => {
+                    let scaled = sites.iter().zip(coefs).map(|(s, &c)| s.scaled(c));
+                    join(scaled.map(|s| s.data().clone()), 3)
+                }
+                (false, true) => join(sites.iter().map(|s| s.data().clone()), 0),
+                (false, false) => join(block_rows(&sites), 0),
+            }
+        })
+        .collect();
+    Mpo::from_sites(sites)
+}
+
+/// Panics unless `mpos` is a non-empty list of MPOs of equal length and
+/// `coefs` holds one finite coefficient per MPO. Returns the length.
+fn check_arguments<T, St, L>(mpos: &[&Mpo<St, L>], coefs: &[T]) -> usize
+where
+    T: Scalar,
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+{
+    let n = mpos
+        .first()
+        .expect("Mpo::linear_combine: pass at least one MPO")
+        .len();
+    assert_eq!(
+        coefs.len(),
+        mpos.len(),
+        "Mpo::linear_combine: pass one coefficient per MPO"
+    );
+    assert!(
+        all_finite(coefs),
+        "Mpo::linear_combine: coefficients must be finite"
+    );
+    for mpo in mpos {
+        assert_eq!(
+            mpo.len(),
+            n,
+            "Mpo::linear_combine: the MPOs must have equal lengths"
+        );
+    }
+    n
 }
 
 /// The block rows of the block-diagonal matrix in the bond indices whose
