@@ -5,12 +5,12 @@ use ariadnetor_mps::{Mpo, Mps, TensorChain, braket, inner};
 use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, Host};
 use num_traits::One;
 
-/// Bounds on the exact response `R = ⟨b|((H − z)² + η²)⁻¹|b⟩`.
+/// Bounds on the exact response `F = ⟨b|((H − z)² + η²)⁻¹|b⟩`.
 ///
 /// Any two states `X` and `Y` satisfy
 ///
 /// ```text
-/// 2 Re⟨b|X⟩ − ‖(H − z) X‖² − η² ‖X‖²  ≤  R  ≤  (‖b − (H − z) Y‖² + η² ‖Y‖²) / η².
+/// 2 Re⟨b|X⟩ − ‖(H − z) X‖² − η² ‖X‖²  ≤  F  ≤  (‖b − (H − z) Y‖² + η² ‖Y‖²) / η².
 /// ```
 ///
 /// Here `X` is the solution of the two-site block in the middle of the chain,
@@ -25,21 +25,18 @@ use num_traits::One;
 /// - errors of `b` and `z` themselves, for example those of an approximate
 ///   ground state,
 /// - an MPO that is not Hermitian,
-/// - rounding errors. Relative to `R`, these are of the order of
+/// - rounding errors. Relative to `F`, these are of the order of
 ///   `ε max(z², ‖H‖²) / η²`, with the machine epsilon `ε`. If they exceed the
-///   distance between the bounds, `R` can lie outside, and `lower` can exceed
+///   distance between the bounds, `F` can lie outside, and `lower` can exceed
 ///   `upper`.
 #[derive(Debug, Clone, Copy)]
 pub struct ResponseBounds<R> {
-    /// Lower bound. It can be negative, although `R` is not.
+    /// Lower bound. It can be negative, although `F` is not.
     pub lower: R,
     /// Upper bound.
     pub upper: R,
     /// Real part of `⟨b|X⟩` for the `X` of the bounds. It lies between them,
     /// up to rounding errors, if the local solve is exact.
-    ///
-    /// [`CorrectionVectorResult::overlap`](super::CorrectionVectorResult::overlap)
-    /// belongs to the truncated state instead and can lie outside the bounds.
     pub block_overlap: R,
 }
 
@@ -87,16 +84,17 @@ impl<T: Scalar> BlockStates<T> {
         let eta_sq = eta * eta;
         let two = T::Real::one() + T::Real::one();
         let overlap = |bra, ket| inner::<T, _, _, _>(backend, bra, ket).re();
-        // Squaring the MPO once is cheaper than applying it to both states.
+        // `super::quadratic_form` has smaller rounding errors, but applying
+        // `H − z` to both states costs more than squaring it once, unless its
+        // bond dimension is large.
         let shifted_h_sq = shifted_h.product(backend, shifted_h);
-        // `‖(H − z) v‖² + η² ‖v‖²`
-        let quadratic_form =
+        let form =
             |v| braket::<T, _, _, _>(backend, v, &shifted_h_sq, v).re() + eta_sq * overlap(v, v);
         let block_overlap = overlap(b, &self.x);
         let cross = braket::<T, _, _, _>(backend, b, shifted_h, &self.y).re();
         ResponseBounds {
-            lower: two * block_overlap - quadratic_form(&self.x),
-            upper: (overlap(b, b) - two * cross + quadratic_form(&self.y)) / eta_sq,
+            lower: two * block_overlap - form(&self.x),
+            upper: (overlap(b, b) - two * cross + form(&self.y)) / eta_sq,
             block_overlap,
         }
     }

@@ -94,6 +94,10 @@ fn every_sweep_stores_the_middle_block_of_its_way_back() {
         let before = sweeper.x.clone();
         sweeper.sweep(sweep).expect("sweep");
         let block = sweeper.middle_block.as_ref().expect("stored");
+        // Only the bond inside the block exceeds the cap of 3.
+        for state in [&block.x, &block.y] {
+            assert_eq!(state.bond_dim(middle), 6);
+        }
         for site in middle + 2..n {
             let after = sweeper.x.site(site).data_slice();
             assert_ne!(before.site(site).data_slice(), after);
