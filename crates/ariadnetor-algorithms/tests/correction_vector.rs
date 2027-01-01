@@ -5,7 +5,7 @@
 
 use ariadnetor_algorithms::correction_vector::{
     CorrectionVectorError, CorrectionVectorParams, CorrectionVectorResult,
-    CorrectionVectorSweepRecord, DEFAULT_H_TARGET_WEIGHT, correction_vector_2site,
+    CorrectionVectorSweepRecord, DEFAULT_H_TARGET_WEIGHT, ResponseBounds, correction_vector_2site,
 };
 use ariadnetor_algorithms::dmrg::SweepDirection;
 use ariadnetor_algorithms::krylov::{CgError, CgParams};
@@ -240,6 +240,15 @@ fn relative_error(result: &CorrectionVectorResult<f64>, expected: f64) -> f64 {
     ((result.overlap - expected) / expected).abs()
 }
 
+/// Largest relative deviation of the bounds and of their block's overlap from
+/// `expected`.
+fn bounds_error<R: ToPrimitive>(bounds: ResponseBounds<R>, expected: f64) -> f64 {
+    [bounds.lower, bounds.upper, bounds.block_overlap]
+        .map(|value| (to_f64(value) / expected - 1.0).abs())
+        .into_iter()
+        .fold(0.0, f64::max)
+}
+
 /// A complex Hermitian chain with unequal physical dimensions, whose `H` is
 /// not symmetric, and a random `b`.
 struct ComplexChain {
@@ -286,8 +295,11 @@ fn overlap_matches_exact_diagonalization_on_and_off_resonance() {
         let (result, x) = correction_vector_2site(&mpo, &b, z, ETA, &b, &params(Some(FULL_BOND_8)))
             .expect("sweep");
         assert!(result.converged, "z = {z}");
-        let error = relative_error(&result, chain.exact.overlap(&chain.b, z, ETA));
+        let expected = chain.exact.overlap(&chain.b, z, ETA);
+        let error = relative_error(&result, expected);
         assert!(error < 1e-9, "z = {z}: relative error {error:e}");
+        let error = bounds_error(result.bounds, expected);
+        assert!(error < 1e-9, "z = {z}: error of the bounds {error:e}");
         let error = state_error(&x, &chain.exact.solution(&chain.b, z, ETA));
         assert!(error < 1e-6, "z = {z}: state error {error:e}");
         assert!(result.rel_imbalance < 1e-9, "{:e}", result.rel_imbalance);
@@ -308,7 +320,9 @@ fn solution_matches_for_a_complex_hermitian_chain() {
     let (result, x) =
         correction_vector_2site(&chain.mpo, &b, z, ETA, &x0, &params(None)).expect("sweep");
     assert!(result.converged);
-    assert!(relative_error(&result, chain.exact.overlap(&chain.b, z, ETA)) < 1e-9);
+    let expected = chain.exact.overlap(&chain.b, z, ETA);
+    assert!(relative_error(&result, expected) < 1e-9);
+    assert!(bounds_error(result.bounds, expected) < 1e-9);
     let error = state_error(&x, &chain.exact.solution(&chain.b, z, ETA));
     assert!(error < 1e-6, "state error {error:e}");
     assert!(result.rel_imbalance < 1e-9, "{:e}", result.rel_imbalance);
@@ -323,7 +337,9 @@ fn two_site_chain_is_solved_in_one_block() {
         correction_vector_2site(&heisenberg_mpo_f64(2, 0.25), &b, z, ETA, &b, &params(None))
             .expect("sweep");
     assert!(result.converged);
-    assert!(relative_error(&result, chain.exact.overlap(&chain.b, z, ETA)) < 1e-12);
+    let expected = chain.exact.overlap(&chain.b, z, ETA);
+    assert!(relative_error(&result, expected) < 1e-12);
+    assert!(bounds_error(result.bounds, expected) < 1e-12);
     assert!(state_error(&x, &chain.exact.solution(&chain.b, z, ETA)) < 1e-7);
 }
 
@@ -355,6 +371,8 @@ fn single_precision_reaches_its_working_precision() {
     let expected = chain.exact.overlap(&chain.b, z, 0.5);
     let error = (f64::from(result.overlap) / expected - 1.0).abs();
     assert!(error < 1e-3, "relative error {error:e}");
+    let error = bounds_error(result.bounds, expected);
+    assert!(error < 1e-3, "error of the bounds {error:e}");
 }
 
 // ---------------------------------------------------------------------------
@@ -398,25 +416,83 @@ fn the_second_target_controls_the_error_of_a_truncated_sweep() {
     }
 }
 
+/// The bond caps are too small for the middle block to span the whole space,
+/// where the bounds would coincide.
+#[test]
+fn the_bounds_enclose_the_exact_response_of_a_truncated_sweep() {
+    fn check<T: Scalar<Real = f64>>(
+        exact: &Exact<T>,
+        mpo: &DenseMpo<T>,
+        b: &DenseTensor<T>,
+        phys: &[usize],
+        z: f64,
+        chi: usize,
+    ) {
+        let state = mps_from_vector(b, phys);
+        let params = CorrectionVectorParams {
+            max_sweeps: 2,
+            ..params(Some(chi))
+        };
+        let (result, _) =
+            correction_vector_2site(mpo, &state, z, ETA, &state, &params).expect("sweep");
+        let response = exact.overlap(b, z, ETA);
+        let bounds = result.bounds;
+        for value in [response, bounds.block_overlap] {
+            assert!(
+                bounds.lower < value && value < bounds.upper,
+                "z = {z}, chi = {chi}: {value} against {bounds:?}"
+            );
+        }
+    }
+
+    let (chain, mpo, _) = heisenberg_8();
+    let e0 = chain.exact.energies[0];
+    for omega in [-0.5, 1.0, 3.0] {
+        for chi in [2, 6] {
+            check(&chain.exact, &mpo, &chain.b, &chain.phys, e0 + omega, chi);
+        }
+    }
+    let chain = complex_chain();
+    for z in [-1.0, 0.3, 2.0] {
+        for chi in [1, 2] {
+            check(&chain.exact, &chain.mpo, &chain.b, &chain.phys, z, chi);
+        }
+    }
+}
+
 /// `H = σˣ ⊗ 1 ⊗ σˣ` between states `|↑↑↑⟩` has `H_eff = 0` in every block, so
 /// the sweep solves `(z² + η²) X = b`, although `H² = 1` adds 1 to the factor.
-/// Only the imbalance shows it: with `z = 1/2` and `η = 1`,
-/// `⟨X|(H − z)² + η²|X⟩ = 2.25/1.25²` against `⟨b|X⟩ = 1/1.25`.
+/// The imbalance and the bounds show it: for `η = 1`, the exact response is
+/// `1/2` at `z = 0` and `2.25/(2.25² − 1)` at `z = 1/2`, and
+/// `⟨X|(H − z)² + η²|X⟩ = (2 + z²)/(1 + z²)²` against `⟨b|X⟩ = 1/(1 + z²)`.
 #[test]
-fn the_imbalance_exposes_a_solution_that_h_eff_gets_wrong() {
+fn a_solution_that_h_eff_gets_wrong_is_exposed() {
     let flip = build_mpo_site_f64(1, 1, &[(0, 0, op_sp, 1.0), (0, 0, op_sm, 1.0)]);
     let mut mpo = Mpo::identity(&[2, 2, 2]);
     *mpo.site_mut(0) = flip.clone();
     *mpo.site_mut(2) = flip;
     let b = product_state_mps(3, 2);
-    let (result, _) =
-        correction_vector_2site(&mpo, &b, 0.5, 1.0, &b, &params(Some(1))).expect("sweep");
-    assert!(result.converged);
-    assert!((result.overlap - 0.8).abs() < 1e-12);
-    let last = last_sweep(&result);
-    assert!(last.max_rel_trunc_err < 1e-12);
-    let expected = (2.25 / 1.25_f64.powi(2) - 0.8) / 0.8;
-    assert!((result.rel_imbalance - expected).abs() < 1e-12);
+    for (z, overlap, imbalance, lower, upper) in
+        [(0.0, 1.0, 1.0, 0.0, 1.0), (0.5, 0.8, 0.8, 0.16, 0.96)]
+    {
+        let (result, _) =
+            correction_vector_2site(&mpo, &b, z, 1.0, &b, &params(Some(1))).expect("sweep");
+        assert!(result.converged);
+        assert!(last_sweep(&result).max_rel_trunc_err < 1e-12);
+        let bounds = result.bounds;
+        for (value, expected) in [
+            (result.overlap, overlap),
+            (result.rel_imbalance, imbalance),
+            (bounds.block_overlap, overlap),
+            (bounds.lower, lower),
+            (bounds.upper, upper),
+        ] {
+            assert!(
+                (value - expected).abs() < 1e-12,
+                "z = {z}: {value}, expected {expected}"
+            );
+        }
+    }
 }
 
 /// `H = 64`, `z = 64` and `η = 1/64`, so `X = b / η²`. In `f32`, `z² + η²`
@@ -458,6 +534,7 @@ fn a_discarded_solution_does_not_converge() {
     };
     let (result, _) = correction_vector_2site(&mpo, &b, 0.0, 1.0, &b, &params).expect("sweep");
     assert_eq!(result.overlap, 0.0);
+    assert!(bounds_error(result.bounds, 0.5) < 1e-12);
     assert!(!result.converged);
     assert_eq!(result.rel_imbalance, f64::INFINITY);
     let last = last_sweep(&result);
@@ -493,13 +570,15 @@ fn a_negative_overlap_does_not_converge() {
     // Symmetric, so the memory order of the buffer does not matter.
     let h = Host::shared().dense(h.concat(), vec![4, 4]);
     let mpo = mpo_from_matrix(&h, &[2, 2]);
-    let b = mps_from_vector(
-        &Host::shared().dense(vec![0.0, 1.0, 0.0, 1.0], vec![4]),
-        &[2, 2],
-    );
+    let b_dense = Host::shared().dense(vec![0.0, 1.0, 0.0, 1.0], vec![4]);
+    let b = mps_from_vector(&b_dense, &[2, 2]);
     let (result, _) =
         correction_vector_2site(&mpo, &b, 0.0, 1.0, &b, &params(Some(1))).expect("sweep");
     assert!(result.overlap < -0.05, "{}", result.overlap);
+    // The bounds belong to the block before its truncation, here the whole
+    // space.
+    let expected = Exact::new(&h).overlap(&b_dense, 0.0, 1.0);
+    assert!(bounds_error(result.bounds, expected) < 1e-12);
     // `⟨X|(H − z)² + η²|X⟩` is positive, so its ratio to the overlap is not.
     assert!(result.rel_imbalance > 1.0, "{}", result.rel_imbalance);
     let last = last_sweep(&result);
@@ -597,18 +676,28 @@ fn a_solve_that_misses_its_tolerance_early_in_a_sweep_counts() {
 fn the_memory_order_of_the_sites_does_not_matter() {
     let chain = complex_chain();
     let b = mps_from_vector(&chain.b, &chain.phys);
-    let run = |mpo: &DenseMpo<C64>, b: &DenseMps<C64>| {
-        correction_vector_2site(mpo, b, 0.3, ETA, b, &params(Some(4)))
-            .expect("sweep")
-            .0
-            .overlap
-    };
-    let expected = run(&chain.mpo, &b);
-    let overlap = run(
-        &Mpo::from_sites(flipped_sites(chain.mpo.sites())),
-        &Mps::from_sites(flipped_sites(b.sites())),
-    );
-    assert!((overlap / expected - 1.0).abs() < 1e-10);
+    // At a cap of 2, the bounds differ from each other.
+    for chi in [2, 4] {
+        let run = |mpo: &DenseMpo<C64>, b: &DenseMps<C64>| {
+            let (result, _) =
+                correction_vector_2site(mpo, b, 0.3, ETA, b, &params(Some(chi))).expect("sweep");
+            let bounds = result.bounds;
+            [
+                result.overlap,
+                bounds.lower,
+                bounds.upper,
+                bounds.block_overlap,
+            ]
+        };
+        let expected = run(&chain.mpo, &b);
+        let flipped = run(
+            &Mpo::from_sites(flipped_sites(chain.mpo.sites())),
+            &Mps::from_sites(flipped_sites(b.sites())),
+        );
+        for (value, expected) in flipped.into_iter().zip(expected) {
+            assert!((value / expected - 1.0).abs() < 1e-10, "chi = {chi}");
+        }
+    }
 }
 
 #[test]
@@ -670,6 +759,13 @@ fn an_unconverged_solve_prevents_convergence() {
     assert!(result.sweeps.iter().all(|s| !s.all_solves_converged));
     assert_eq!(result.sweeps.len(), 2);
     assert!(!result.converged);
+    // The bounds do not rely on the solves.
+    let response = chain.exact.overlap(&chain.b, z, ETA);
+    let bounds = result.bounds;
+    assert!(
+        bounds.lower < response && response < bounds.upper,
+        "{response} against {bounds:?}"
+    );
 }
 
 #[test]
@@ -679,10 +775,9 @@ fn only_the_square_of_eta_enters() {
     let b = mps_from_vector(&chain.b, &chain.phys);
     let z = chain.exact.energies[0] + 1.0;
     let run = |eta| {
-        correction_vector_2site(&mpo, &b, z, eta, &b, &params(Some(3)))
-            .expect("sweep")
-            .0
-            .overlap
+        let (result, _) =
+            correction_vector_2site(&mpo, &b, z, eta, &b, &params(Some(3))).expect("sweep");
+        (result.overlap, result.bounds.lower, result.bounds.upper)
     };
     assert_eq!(run(ETA), run(-ETA));
 }

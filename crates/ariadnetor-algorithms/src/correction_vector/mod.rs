@@ -27,7 +27,8 @@
 //! make `H_eff` vanish although `H` does not, both targets lack the missing
 //! part, and the sweep converges without noticing it.
 //! [`CorrectionVectorResult::rel_imbalance`] tests the solution against `H`
-//! itself.
+//! itself, and [`CorrectionVectorResult::bounds`] encloses the exact
+//! `⟨b|X⟩`.
 //!
 //! Block-sparse chains are not supported.
 
@@ -42,9 +43,12 @@ use crate::krylov::{CgParams, conjugate_gradient};
 use crate::trunc_params::validate_trunc_params;
 use crate::two_site_heff::EffectiveHamiltonian2Site;
 
+mod bounds;
 mod error;
 mod local;
 
+use bounds::BlockStates;
+pub use bounds::ResponseBounds;
 pub use error::CorrectionVectorError;
 use local::{LocalOperator, block_vector, project, split_block};
 
@@ -100,13 +104,16 @@ pub struct CorrectionVectorSweepRecord<R> {
 /// Outcome of [`correction_vector_2site`].
 #[derive(Debug, Clone)]
 pub struct CorrectionVectorResult<R> {
-    /// Real part of `⟨b|X⟩` after the last sweep. The exact value is real and
+    /// Real part of `⟨b|X⟩` for the returned `X`. The exact value is real and
     /// positive, and `|η|/π` times it is the broadened spectral function.
     pub overlap: R,
+    /// Bounds on the exact value of `⟨b|X⟩`. They come from a state before its
+    /// truncation, so [`Self::overlap`] can lie outside them.
+    pub bounds: ResponseBounds<R>,
     /// Whether, in the last sweep, the overlap was positive, its change met
     /// [`CorrectionVectorParams::overlap_tol`] and every local solve
     /// converged. The sweep can converge to a wrong solution; see
-    /// [`Self::rel_imbalance`].
+    /// [`Self::bounds`] and [`Self::rel_imbalance`].
     pub converged: bool,
     /// `|⟨X|(H − z)² + η²|X⟩ − overlap| / |overlap|` for the returned `X`, with
     /// `H` applied exactly; infinite if the overlap is zero.
@@ -199,6 +206,7 @@ pub fn correction_vector_2site<T: Scalar>(
         h_envs: BraketEnvs::build::<T>(&x, mpo, &x)?,
         b_envs: BraketEnvs::build::<T>(&x, &Mpo::identity(&phys), b)?,
         identity: Mpo::identity(&phys),
+        middle_block: None,
         x,
         mpo,
         b,
@@ -232,16 +240,23 @@ pub fn correction_vector_2site<T: Scalar>(
     }
     let overlap = sweeps.last().expect("max_sweeps is at least 1").overlap;
     let Constants { z, eta, .. } = sweeper.constants;
+    // `linear_combine` panics on shapes that the sweep reports as errors, so
+    // it has to come after the sweep.
+    let minus_z = T::from_real_imag(-z, T::Real::zero());
+    let shifted_h = Mpo::linear_combine(&[mpo, &sweeper.identity], &[T::one(), minus_z]);
     let rel_imbalance = if overlap == T::Real::zero() {
         T::Real::infinity()
     } else {
-        Float::abs(
-            quadratic_form(mpo, &sweeper.identity, &sweeper.x, z, eta) / overlap - T::Real::one(),
-        )
+        Float::abs(quadratic_form(&shifted_h, &sweeper.x, eta) / overlap - T::Real::one())
     };
+    let bounds = sweeper
+        .middle_block
+        .expect("every sweep visits the middle block")
+        .bounds(&shifted_h, b, eta);
     Ok((
         CorrectionVectorResult {
             overlap,
+            bounds,
             converged,
             rel_imbalance,
             sweeps,
@@ -250,22 +265,17 @@ pub fn correction_vector_2site<T: Scalar>(
     ))
 }
 
-/// `‖(H − z) x‖² + η² ‖x‖²`, with `H` applied exactly. `identity` is the
-/// identity MPO of the chain.
+/// `‖(H − z) x‖² + η² ‖x‖²`, with `H` applied exactly. `shifted_h` is `H − z`.
 ///
 /// `H − z` is applied as one MPO: in the expanded square, terms of size `z²`
 /// cancel and can leave nothing of the `η²` term.
 fn quadratic_form<T: Scalar>(
-    mpo: &Mpo<DenseStorage<T>, DenseLayout>,
-    identity: &Mpo<DenseStorage<T>, DenseLayout>,
+    shifted_h: &Mpo<DenseStorage<T>, DenseLayout>,
     x: &Mps<DenseStorage<T>, DenseLayout>,
-    z: T::Real,
     eta: T::Real,
 ) -> T::Real {
     let backend = Host::shared();
-    let minus_z = T::from_real_imag(-z, T::Real::zero());
-    let shifted = Mpo::linear_combine(&[mpo, identity], &[T::one(), minus_z]);
-    let shifted_x = apply(backend.as_ref(), &shifted, x, None);
+    let shifted_x = apply(backend.as_ref(), shifted_h, x, None);
     let norm_sq = |psi: &Mps<_, _>| {
         let norm: T::Real = psi.norm(backend.as_ref());
         norm * norm
@@ -334,6 +344,8 @@ struct Sweeper<'a, T: Scalar> {
     /// Environments of `⟨X|1|b⟩`.
     b_envs: BraketEnvs<DenseStorage<T>, DenseLayout>,
     identity: Mpo<DenseStorage<T>, DenseLayout>,
+    /// Solution of the middle block in the latest right-to-left pass.
+    middle_block: Option<BlockStates<T>>,
     mpo: &'a Mpo<DenseStorage<T>, DenseLayout>,
     b: &'a Mps<DenseStorage<T>, DenseLayout>,
     constants: Constants<T>,
@@ -412,9 +424,14 @@ impl<T: Scalar> Sweeper<'_, T> {
                     source,
                 }
             })?;
+        let solution = op.heff.two_site_tensor(&solve.solution);
+        let shifted = op.heff.two_site_tensor(&op.shifted_heff(&solve.solution));
+        if direction == SweepDirection::RightToLeft && site == self.x.len() / 2 - 1 {
+            self.middle_block = Some(BlockStates::new(&self.x, site, &solution, &shifted));
+        }
         let split = split_block(
-            &op.heff.two_site_tensor(&solve.solution),
-            &op.heff.two_site_tensor(&op.shifted_heff(&solve.solution)),
+            &solution,
+            &shifted,
             eta,
             h_amplitude,
             direction,
