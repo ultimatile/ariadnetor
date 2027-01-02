@@ -175,8 +175,8 @@ type CorrectionVectorOutput<T, St, L> = (CorrectionVectorResult<<T as Scalar>::R
 /// # Panics
 ///
 /// `x0` and `b` must be well-formed chains: every site rank 3 and not empty,
-/// adjacent bonds equal. Every bond of a block-sparse `mpo` must be `Out` on
-/// the left of a site and `In` on its right, as those of [`Mpo::identity`],
+/// adjacent bonds equal. Every site of a block-sparse `mpo` must be rank 4,
+/// with its left bond `Out` and its right bond `In`, as in [`Mpo::identity`],
 /// and block-sparse sites must be stored in the memory order of the host
 /// backend. This is not checked, and a violation can panic, for the direction
 /// of a bond only after the sweeps, or end in one of the errors above or in

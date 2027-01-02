@@ -120,8 +120,9 @@ pub trait CorrectionVectorOps<T: Scalar>: MpsOps<T> + Sized {
     /// ```
     ///
     /// where `hx` is [`BlockSolution::shifted_x`], and both are read as
-    /// matrices whose rows are the legs `(chi_l, d_i)`. This is the left-to-right pass. In the right-to-left
-    /// pass, `x† x` and `hx† hx` take the place of `x x†` and `hx hx†`.
+    /// matrices whose rows are the legs `(chi_l, d_i)`. This is the
+    /// left-to-right pass. In the right-to-left pass, `x† x` and `hx† hx` take
+    /// the place of `x x†` and `hx hx†`.
     ///
     /// The site the sweep leaves behind is isometric, and the other one
     /// carries the projection of `x`.
