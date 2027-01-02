@@ -307,7 +307,7 @@ fn check_charged_chain<S: Sector>(chain: &ChargedChain<S>, charges: &[S]) {
 
         let bounds = run(Some(1)).0.bounds.expect("on");
         assert!(
-            bounds.lower < response && response < bounds.upper,
+            0.0 < bounds.lower && bounds.lower < response && response < bounds.upper,
             "z = {z}: {response} against {bounds:?}"
         );
     }
