@@ -46,8 +46,8 @@ pub(in crate::correction_vector) fn project<T: Scalar, S: Sector>(
 }
 
 /// Block-sparse counterpart of [`split_block`](super::split_block). The two
-/// targets differ in an additional leg of dimension 2 and charge zero, so the
-/// singular vectors are those of each charge sector.
+/// targets are stacked along an additional leg of charge zero, which leaves
+/// the singular vectors within the charge sectors.
 pub(in crate::correction_vector) fn split_block<T: Scalar, S: Sector>(
     x: &BlockSparseTensor<T, S>,
     hx: &BlockSparseTensor<T, S>,
@@ -104,19 +104,15 @@ fn stack<T: Scalar, S: Sector>(
     let [first, _] = tensors;
     let mut legs = first.indices().to_vec();
     legs.insert(axis, QNIndex::new(vec![(S::identity(), 2)], Direction::Out));
-    BlockSparseTensor::from_block_fn(legs, first.flux().clone(), |coord, shape| {
+    BlockSparseTensor::from_block_fn(legs, first.flux().clone(), |coord, _| {
         let mut own = coord.0.clone();
         own.remove(axis);
         let own = BlockCoord(own);
-        let mut shape = shape.to_vec();
-        shape[axis] = 1;
-        let [a, b] = [0, 1].map(|k: usize| {
-            let t = &tensors[k];
+        let [a, b] = tensors.each_ref().map(|t| {
             let data = t.block_data(&own).expect("an allowed block").to_vec();
-            DenseTensorData::from_raw_parts(data, shape.clone(), t.order())
+            let shape = t.block_shape(&own).expect("an allowed block");
+            DenseTensorData::from_raw_parts(data, shape, t.order())
         });
-        DenseTensorData::concatenate(&[&a, &b], axis)
-            .data()
-            .to_vec()
+        DenseTensorData::stack(&[&a, &b], axis).data().to_vec()
     })
 }
