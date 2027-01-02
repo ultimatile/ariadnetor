@@ -240,10 +240,10 @@ where
     out
 }
 
-/// Gather a rank-4 BlockSparse output back into a flat `Vec<T>` of
-/// length `dim`.
+/// Gather the blocks of a rank-4 BlockSparse tensor into a flat `Vec<T>` of
+/// length `dim`, in the order of the template.
 fn gather_template_aware<T, S>(
-    out_4d: &BlockSparseTensor<T, S>,
+    psi: &BlockSparseTensor<T, S>,
     template: &BlockSparseTensor<T, S>,
     block_offsets: &[usize],
     dim: usize,
@@ -254,7 +254,7 @@ where
 {
     let mut flat = vec![T::zero(); dim];
     for (k, meta) in template.block_metas().iter().enumerate() {
-        if let Some(src) = out_4d.block_data(&meta.coord) {
+        if let Some(src) = psi.block_data(&meta.coord) {
             let lo = block_offsets[k];
             let hi = block_offsets[k + 1];
             debug_assert_eq!(src.len(), hi - lo, "gather: block size mismatch");

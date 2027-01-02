@@ -101,6 +101,12 @@ pub trait CorrectionVectorOps<T: Scalar>: MpsOps<T> + Sized {
     ///
     /// Those of [`correction_vector_2site`](super::correction_vector_2site)
     /// that concern the operands or the solution of one block.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the chains and the environments differ in length, if the
+    /// block lies outside the chain, or if the environments are not advanced
+    /// to it.
     fn solve_block_k(
         &self,
         h_envs: &BraketEnvs<Self::Storage, Self::Layout>,

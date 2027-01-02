@@ -521,6 +521,18 @@ fn rejects_a_start_of_another_charge() {
     }
 }
 
+/// A tensor of ones with the flux and the legs of `site`, but the charges
+/// `sectors` on leg `axis`.
+fn with_sectors(
+    site: &BlockSparseTensor<f64, U1Sector>,
+    axis: usize,
+    sectors: &[(i32, usize)],
+) -> BlockSparseTensor<f64, U1Sector> {
+    let mut legs = site.indices().to_vec();
+    legs[axis] = QNIndex::new(u1(sectors), legs[axis].direction());
+    random_bsp(legs, *site.flux(), || 1.0)
+}
+
 /// Sites 0 and 1 belong to the first block, the others to its environment.
 #[test]
 fn rejects_other_charges_on_a_physical_leg_of_b() {
@@ -528,10 +540,7 @@ fn rejects_other_charges_on_a_physical_leg_of_b() {
     let x0 = chain.chain();
     for site in [0, 4] {
         let mut b = x0.clone();
-        let mut legs = b.site(site).indices().to_vec();
-        legs[1] = QNIndex::new(u1(&[(0, 1), (2, 1)]), Out);
-        let flux = *b.site(site).flux();
-        *b.site_mut(site) = random_bsp(legs, flux, || 1.0);
+        *b.site_mut(site) = with_sectors(x0.site(site), 1, &[(0, 1), (2, 1)]);
         let err = error_of(&chain.mpo, &b, &x0, &params(None));
         assert!(
             matches!(
@@ -573,9 +582,7 @@ fn rejects_sites_of_other_dimensions() {
     let x0 = chain.chain();
 
     let mut b = x0.clone();
-    let mut legs = b.site(0).indices().to_vec();
-    legs[0] = QNIndex::new(u1(&[(0, 2)]), Out);
-    *b.site_mut(0) = random_bsp(legs, U1Sector(0), || 1.0);
+    *b.site_mut(0) = with_sectors(x0.site(0), 0, &[(0, 2)]);
     // The environments reject an outer bond of `b` that is not 1.
     let err = error_of(&chain.mpo, &b, &x0, &params(None));
     assert!(
@@ -587,9 +594,7 @@ fn rejects_sites_of_other_dimensions() {
     );
 
     let mut b = x0.clone();
-    let mut legs = b.site(1).indices().to_vec();
-    legs[0] = QNIndex::new(u1(&[(0, 1)]), Out);
-    *b.site_mut(1) = random_bsp(legs, U1Sector(0), || 1.0);
+    *b.site_mut(1) = with_sectors(x0.site(1), 0, &[(0, 1)]);
     let err = error_of(&chain.mpo, &b, &x0, &params(None));
     assert!(
         matches!(err, CorrectionVectorError::Projection(_)),
@@ -597,9 +602,7 @@ fn rejects_sites_of_other_dimensions() {
     );
 
     let mut mpo = chain.mpo.clone();
-    let mut legs = mpo.site(4).indices().to_vec();
-    legs[1] = QNIndex::new(u1(&[(0, 2), (1, 1)]), In);
-    *mpo.site_mut(4) = random_bsp(legs, U1Sector(0), || 1.0);
+    *mpo.site_mut(4) = with_sectors(chain.mpo.site(4), 1, &[(0, 2), (1, 1)]);
     let err = error_of(&mpo, &x0, &x0, &params(None));
     assert!(
         matches!(err, CorrectionVectorError::Env(BraketEnvError::Contract(_))),

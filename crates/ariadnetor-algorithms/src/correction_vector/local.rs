@@ -1,5 +1,5 @@
-//! The problem of one two-site block: its operator and right-hand side, and
-//! the truncation of its solution back to two sites.
+//! The problem of one two-site block: its operator and right-hand side, its
+//! solution, and the truncation of the solution back to two sites.
 
 use ariadnetor_core::{Scalar, combine_norms};
 use ariadnetor_linalg::{LinalgError, TruncSvdParams, contract, trunc_svd};
