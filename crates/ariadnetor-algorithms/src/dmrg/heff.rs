@@ -6,7 +6,7 @@ use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, Host};
 #[cfg(feature = "arpack")]
 use crate::krylov::arpack_smallest;
 use crate::krylov::lanczos_smallest;
-use crate::two_site_heff::EffectiveHamiltonian2Site;
+use crate::two_site_heff::{EffectiveHamiltonian2Site, TwoSiteHeff};
 
 use super::heff_error::DmrgHeffError;
 use super::solver::{DmrgScalar, LocalEigensolverParams, check_step_eigensolver_params};

@@ -20,7 +20,7 @@ use crate::test_fixtures::dense_fixtures::{
     smallest_eigenvalue,
 };
 use crate::test_fixtures::envs_at;
-use crate::two_site_heff::EffectiveHamiltonian2Site;
+use crate::two_site_heff::{EffectiveHamiltonian2Site, TwoSiteHeff};
 use approx::assert_abs_diff_eq;
 use ariadnetor_core::Scalar;
 use ariadnetor_linalg::{contract, diagonal_scale};

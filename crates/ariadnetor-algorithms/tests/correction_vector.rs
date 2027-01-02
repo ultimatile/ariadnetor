@@ -18,13 +18,19 @@ use ariadnetor_algorithms::test_fixtures::flipped_sites;
 use ariadnetor_core::{Scalar, try_real_from_f64};
 use ariadnetor_linalg::{DenseHostOps, eigh_with_backend, trunc_svd};
 use ariadnetor_mps::{
-    BraketEnvError, CanonicalForm, Mpo, Mps, TensorChain, TruncErrTarget, TruncSvdParams, apply,
-    inner,
+    BraketEnvError, CanonicalForm, Mpo, Mps, MpsOps, TensorChain, TruncErrTarget, TruncSvdParams,
+    apply, inner,
 };
 use ariadnetor_native::NativeBackend;
-use ariadnetor_tensor::{ComputeBackendTensorExt, DenseLayout, DenseStorage, DenseTensor, Host};
+use ariadnetor_tensor::{
+    ComputeBackendTensorExt, DenseLayout, DenseStorage, DenseTensor, Host, OpsFor, Storage,
+    StorageFor, TensorLayout,
+};
 use num_complex::Complex;
 use num_traits::ToPrimitive;
+
+#[path = "correction_vector/block_sparse.rs"]
+mod block_sparse;
 
 type C64 = Complex<f64>;
 type DenseMps<T> = Mps<DenseStorage<T>, DenseLayout>;
@@ -151,12 +157,23 @@ impl<T: Scalar> Exact<T> {
 /// so rounding leaves a floor of about 1e-8.
 fn state_error<T: Scalar>(x: &DenseMps<T>, expected: &DenseTensor<T>) -> f64 {
     let phys: Vec<usize> = x.sites().iter().map(|s| s.shape()[1]).collect();
-    let expected = mps_from_vector(expected, &phys);
+    chain_error::<T, _, _>(x, &mps_from_vector(expected, &phys))
+}
+
+/// [`state_error`] between two chains.
+fn chain_error<T, St, L>(x: &Mps<St, L>, expected: &Mps<St, L>) -> f64
+where
+    T: Scalar,
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+    Mps<St, L>: MpsOps<T, Storage = St, Layout = L>,
+    NativeBackend: OpsFor<St>,
+{
     let backend = NativeBackend::new();
     let overlap = |a, b| to_f64(inner::<T, _, _, _>(&backend, a, b).re());
-    let norm_sq = overlap(&expected, &expected);
+    let norm_sq = overlap(expected, expected);
     assert!(norm_sq > 0.0);
-    let squared = overlap(x, x) - 2.0 * overlap(&expected, x) + norm_sq;
+    let squared = overlap(x, x) - 2.0 * overlap(expected, x) + norm_sq;
     assert!(squared.is_finite());
     (squared.max(0.0) / norm_sq).sqrt()
 }
@@ -179,7 +196,8 @@ struct Heisenberg<T: Scalar> {
     b: DenseTensor<T>,
 }
 
-fn heisenberg<T: Scalar>(n: usize, c: usize) -> Heisenberg<T> {
+/// The matrix of `Σ_i S_i · S_{i+1}` on `n` spins.
+fn heisenberg_matrix<T: Scalar>(n: usize) -> DenseTensor<T> {
     let mut term = DenseTensor::<T>::zeros(vec![2, 2, 2, 2]);
     for [o1, o2, i1, i2, quarters] in [
         [0, 0, 0, 0, 1],
@@ -195,8 +213,12 @@ fn heisenberg<T: Scalar>(n: usize, c: usize) -> Heisenberg<T> {
             T::one().scale_real(to_real::<T>(f64::from(quarters) / 4.0)),
         );
     }
+    bond_term_hamiltonian(&vec![term; n - 1], &vec![2; n])
+}
+
+fn heisenberg<T: Scalar>(n: usize, c: usize) -> Heisenberg<T> {
     let phys = vec![2; n];
-    let exact = Exact::new(&bond_term_hamiltonian(&vec![term; n - 1], &phys));
+    let exact = Exact::new(&heisenberg_matrix::<T>(n));
     let mut b = exact.state(0);
     for s in 0..b.len() {
         let sz = if (s >> (n - 1 - c)) & 1 == 0 {

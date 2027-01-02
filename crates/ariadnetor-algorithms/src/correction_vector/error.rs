@@ -50,6 +50,36 @@ pub enum CorrectionVectorError {
         /// Rank or extent found.
         actual: usize,
     },
+    /// `b` and the starting state of a block-sparse chain lie in different
+    /// charge sectors, or divide the same charge differently among the two
+    /// outer bonds and the total flux.
+    #[error("b and x0 differ in their outer bonds or total flux: b has {b}, x0 has {x0}")]
+    ChargeMismatch {
+        /// Outer bonds and total flux of `b`.
+        b: String,
+        /// Outer bonds and total flux of the starting state.
+        x0: String,
+    },
+    /// The legs or fluxes of block-sparse sites do not fit each other or a
+    /// two-site block.
+    #[error("QN mismatch at site {site}, {field}: {detail}")]
+    QnMismatch {
+        /// Site of `b`, or left site of the two-site block.
+        site: usize,
+        /// Names the constraint that failed.
+        field: &'static str,
+        /// The legs, charges or fluxes found.
+        detail: String,
+    },
+    /// An operand of a block-sparse two-site block is stored in another
+    /// memory order than that of the host backend.
+    #[error("the operand `{operand}` of a two-site block has the wrong memory order: {detail}")]
+    OrderMismatch {
+        /// Names the environment or MPO site.
+        operand: &'static str,
+        /// The memory order found and the one expected.
+        detail: String,
+    },
     /// Projecting `b` onto a two-site block failed.
     #[error("projecting b onto a two-site block failed")]
     Projection(#[source] LinalgError),
@@ -108,10 +138,25 @@ impl From<TwoSiteHeffError> for CorrectionVectorError {
                 expected,
                 actual,
             },
+            TwoSiteHeffError::QnMismatch {
+                site,
+                field,
+                detail,
+            } => Self::QnMismatch {
+                site,
+                field,
+                detail,
+            },
+            TwoSiteHeffError::OrderMismatch { operand, detail } => {
+                Self::OrderMismatch { operand, detail }
+            }
             // The sweep checks the lengths, visits only blocks of the chain
-            // and advances the environments ahead of each, and a Dense
-            // operator reports neither a sector nor a layout-order mismatch.
-            other => unreachable!("the correction-vector sweep cannot cause {other:?}"),
+            // and advances the environments ahead of each.
+            TwoSiteHeffError::LengthMismatch { .. }
+            | TwoSiteHeffError::InvalidSite { .. }
+            | TwoSiteHeffError::StaleEnv { .. } => {
+                unreachable!("the correction-vector sweep cannot cause {err:?}")
+            }
         }
     }
 }

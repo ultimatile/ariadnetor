@@ -8,7 +8,10 @@ use super::*;
 use crate::test_fixtures::dense_fixtures::{NO_TRUNC, distance, matmul, random_mps_c64};
 use crate::test_fixtures::{envs_at, flipped_sites};
 
+mod block_sparse;
+
 type C64 = Complex<f64>;
+type DenseSplit = Split<DenseStorage<C64>, DenseLayout, f64>;
 
 const DIRECTIONS: [SweepDirection; 2] = [SweepDirection::LeftToRight, SweepDirection::RightToLeft];
 
@@ -40,18 +43,24 @@ fn matrix_distance(a: &DenseTensor<C64>, b: &DenseTensor<C64>) -> f64 {
 
 /// The isometric factor of a split, as a matrix with orthonormal columns
 /// over the legs it owns.
-fn isometry(split: &Split<C64>, direction: SweepDirection) -> DenseTensor<C64> {
+fn isometry(split: &DenseSplit, direction: SweepDirection) -> DenseTensor<C64> {
     match direction {
         SweepDirection::LeftToRight => split.site_i.fuse_legs(0..2),
         SweepDirection::RightToLeft => adjoint(&split.site_ip1.fuse_legs(1..3)),
     }
 }
 
-fn product(split: &Split<C64>) -> DenseTensor<C64> {
+fn product(split: &DenseSplit) -> DenseTensor<C64> {
     matmul(
         &split.site_i.fuse_legs(0..2),
         &split.site_ip1.fuse_legs(1..3),
     )
+}
+
+/// Distance of the isometric factor of a split from an isometry.
+fn isometry_error(split: &DenseSplit, direction: SweepDirection) -> f64 {
+    let q = isometry(split, direction);
+    matrix_distance(&matmul(&adjoint(&q), &q), &DenseTensor::eye(q.shape()[1]))
 }
 
 #[test]
@@ -101,7 +110,7 @@ fn the_kept_basis_is_that_of_the_density_matrix() {
         assert!(matrix_distance(&product(&split), &projected) < 1e-12);
         let error = matrix_distance(&as_matrix(&x), &projected) / x.norm();
         assert!(error > 0.1, "the fixture must truncate, got {error}");
-        assert!((split.trunc_err - error).abs() < 1e-12, "{direction:?}");
+        assert!((split.rel_trunc_err - error).abs() < 1e-12, "{direction:?}");
     }
 }
 
@@ -114,10 +123,8 @@ fn a_split_without_truncation_keeps_the_block() {
             for direction in DIRECTIONS {
                 let split = split_block(&x, &hx, 0.3, 1.0, direction, &NO_TRUNC).expect("split");
                 assert!(matrix_distance(&product(&split), &as_matrix(&x)) < 1e-12);
-                assert!(split.trunc_err < 1e-13);
-                let q = isometry(&split, direction);
-                let gram = matmul(&adjoint(&q), &q);
-                assert!(matrix_distance(&gram, &DenseTensor::eye(q.shape()[1])) < 1e-12);
+                assert!(split.rel_trunc_err < 1e-13);
+                assert!(isometry_error(&split, direction) < 1e-12);
             }
         }
     }
@@ -135,9 +142,9 @@ fn an_absolute_target_bounds_the_relative_error_of_x() {
     for direction in DIRECTIONS {
         let split = split_block(&x, &hx, 0.3, 1.0, direction, &trunc).expect("split");
         assert!(
-            0.0 < split.trunc_err && split.trunc_err <= target,
+            0.0 < split.rel_trunc_err && split.rel_trunc_err <= target,
             "{direction:?}: {}",
-            split.trunc_err
+            split.rel_trunc_err
         );
     }
 }
@@ -153,7 +160,7 @@ fn a_negligible_hx_leaves_the_basis_of_x() {
         let with_noise = split_block(&x, &noise, 0.2, 1.0, direction, &KEEP_3).expect("split");
         let without = split_block(&x, &nothing, 0.2, 1.0, direction, &KEEP_3).expect("split");
         assert!(matrix_distance(&product(&with_noise), &product(&without)) < 1e-12);
-        assert!((with_noise.trunc_err - without.trunc_err).abs() < 1e-12);
+        assert!((with_noise.rel_trunc_err - without.rel_trunc_err).abs() < 1e-12);
     }
 }
 
@@ -176,13 +183,12 @@ fn project_matches_the_full_overlap() {
                 .expect("project")
                 .data_slice()
         );
-        let guess = block_vector(&x, site);
+        let guess = current_block(&x, site);
         assert_eq!(guess.shape(), projected.shape());
         assert_eq!(guess.order(), projected.order());
 
         let [l, d0] = [x.site(site).shape()[0], phys[site]];
         let [d1, r] = [phys[site + 1], x.site(site + 1).shape()[2]];
-        let block = projected.reshape(vec![l, d0, d1, r]);
         for (a, p, q, c) in
             (0..l * d0 * d1 * r).map(|k| (k / (d0 * d1 * r), k / (d1 * r) % d0, k / r % d1, k % r))
         {
@@ -194,7 +200,7 @@ fn project_matches_the_full_overlap() {
             *basis.site_mut(site) = left;
             *basis.site_mut(site + 1) = right;
             let expected: C64 = ariadnetor_mps::inner(Host::shared().as_ref(), &basis, &b);
-            assert!((block.get([a, p, q, c]) - expected).norm() < 1e-13);
+            assert!((projected.get([a, p, q, c]) - expected).norm() < 1e-13);
         }
     }
 }

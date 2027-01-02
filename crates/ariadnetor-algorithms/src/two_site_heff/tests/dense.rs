@@ -2,7 +2,7 @@ use super::{SITE, assert_rejects_bad_lengths_sites_and_stale_envs, shape};
 use crate::krylov::LinearOp;
 use crate::test_fixtures::dense_fixtures::{product_state_mps, random_c64, random_mps_c64};
 use crate::test_fixtures::{envs_at, panic_message};
-use crate::two_site_heff::{EffectiveHamiltonian2Site, TwoSiteHeffError};
+use crate::two_site_heff::{EffectiveHamiltonian2Site, TwoSiteHeff, TwoSiteHeffError};
 use approx::assert_abs_diff_eq;
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain};
 use ariadnetor_tensor::{ComputeBackendTensorExt, DenseLayout, DenseStorage, DenseTensor, Host};
@@ -60,6 +60,23 @@ fn two_site_tensor_keeps_the_buffer_and_restores_the_legs() {
     let psi = heff.two_site_tensor(&v);
     assert_eq!(psi.shape(), &[2, 3, 4, 5]);
     assert_eq!(psi.data_slice(), v.data_slice());
+    let flat = heff.flat_vector(&psi);
+    assert_eq!(flat.shape(), v.shape());
+    assert_eq!(flat.data_slice(), v.data_slice());
+}
+
+/// The tensor has the size of the block, with two legs swapped.
+#[test]
+fn flat_vector_rejects_a_tensor_of_other_legs() {
+    let message = panic_message(|| {
+        let (mps, mpo, envs) = chain();
+        let heff = EffectiveHamiltonian2Site::new(&envs, &mps, &mpo, SITE).expect("heff");
+        heff.flat_vector(&DenseTensor::zeros(vec![2, 4, 3, 5]));
+    });
+    assert!(
+        message.contains("must have the legs of the block"),
+        "{message}"
+    );
 }
 
 #[test]
