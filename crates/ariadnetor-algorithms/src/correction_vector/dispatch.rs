@@ -137,6 +137,9 @@ pub trait CorrectionVectorOps<T: Scalar>: MpsOps<T> + Sized {
 
     /// The state with `block`, normalized unless it is zero, in the place of
     /// the sites `(site, site + 1)`, and the norm of `block`.
+    ///
+    /// The outer legs of `block` must fit the neighboring sites, which is not
+    /// checked.
     fn with_block_k(
         &self,
         site: usize,

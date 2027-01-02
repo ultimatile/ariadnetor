@@ -51,8 +51,8 @@ pub enum CorrectionVectorError {
         actual: usize,
     },
     /// `b` and the starting state of a block-sparse chain lie in different
-    /// charge sectors, or hold the same charge in different places: one on an
-    /// outer bond, the other in the flux of its sites.
+    /// charge sectors, or divide the same charge differently among the two
+    /// outer bonds and the total flux.
     #[error("b and x0 differ in their outer bonds or total flux: b has {b}, x0 has {x0}")]
     ChargeMismatch {
         /// Outer bonds and total flux of `b`.

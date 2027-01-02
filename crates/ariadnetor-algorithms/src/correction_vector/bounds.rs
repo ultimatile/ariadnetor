@@ -113,7 +113,8 @@ where
         Self { x, y, x_norm }
     }
 
-    /// The route with fewer elements. Per site, the two store
+    /// The route with fewer elements, or [`BoundsRoute::ApplyMpo`] if the
+    /// storage has no square of an MPO. Per site, the two store
     /// `w² / d²` and `w x / d²` elements for an MPO site of `w` and an MPS
     /// site of `x` elements.
     pub(super) fn smaller_route(&self, shifted_h: &Mpo<St, L>) -> BoundsRoute {

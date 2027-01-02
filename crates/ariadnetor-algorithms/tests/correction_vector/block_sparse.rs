@@ -5,6 +5,7 @@ use ariadnetor_algorithms::dmrg::{DmrgSweepParams, LocalEigensolverParams, dmrg_
 use ariadnetor_algorithms::krylov::LanczosParams;
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::random_c64;
 use ariadnetor_algorithms::test_fixtures::other_order;
+use ariadnetor_core::ComputeBackend;
 use ariadnetor_linalg::diagonal_scale;
 use ariadnetor_tensor::test_fixtures::{
     densify_bsp, random_bsp, random_mps_sites, u1_sectors as u1,
@@ -32,6 +33,7 @@ fn blocks_of<T: Scalar, S: Sector>(
     legs: Vec<QNIndex<S>>,
     flux: S,
 ) -> BlockSparseTensor<T, S> {
+    let dense = dense.reordered(Host::shared().preferred_order());
     BlockSparseTensor::from_block_fn(legs.clone(), flux, |coord, shape| {
         let ranges: Vec<(usize, usize)> = legs
             .iter()
@@ -72,10 +74,9 @@ fn outer_bond<S: Sector>(charge: S, direction: Direction) -> QNIndex<S> {
     QNIndex::new(vec![(charge, 1)], direction)
 }
 
-/// `t` with a leg of dimension 1 on either side, in the host order.
+/// `t` with a leg of dimension 1 on either side.
 fn with_outer_legs<T: Scalar>(t: &DenseTensor<T>) -> DenseTensor<T> {
     t.reshape_logical([&[1], t.shape(), &[1]].concat())
-        .reordered(DenseTensor::<T>::zeros(vec![1]).order())
 }
 
 /// The part with `charge` of a state vector flattened row-major over `phys`.
@@ -171,17 +172,16 @@ fn charged_chain<S: Sector>(zero: S, one: S, charge: S) -> ChargedChain<S> {
         .iter()
         .map(|d| QNIndex::new(vec![(zero.clone(), 1), (one.clone(), d - 1)], Out))
         .collect();
-    let host = DenseTensor::<C64>::zeros(vec![1]).order();
 
     let reversed: Vec<_> = phys.iter().map(QNIndex::reversed).collect();
-    let h = h.reshape_logical([dims, dims].concat()).reordered(host);
+    let h = h.reshape_logical([dims, dims].concat());
     let h = densify_bsp(&blocks_of(
         &h,
         [&phys[..], &reversed[..]].concat(),
         S::identity(),
     ))
     .reshape_logical(vec![36, 36]);
-    let b = b.reshape_logical(dims.to_vec()).reordered(host);
+    let b = b.reshape_logical(dims.to_vec());
     let b = densify_bsp(&blocks_of(&b, phys.clone(), charge.clone())).reshape_logical(vec![36]);
     ChargedChain {
         exact: Exact::new(&h),
@@ -216,6 +216,16 @@ fn random_start<S: Sector>(chain: &ChargedChain<S>, charges: &[S]) -> BspMps<C64
 // Accuracy
 // ---------------------------------------------------------------------------
 
+/// A converged result whose overlap and bounds equal `response`.
+fn assert_exact(result: &CorrectionVectorResult<f64>, response: f64, tol: f64) {
+    assert!(result.converged);
+    let error = relative_error(result, response);
+    assert!(error < tol, "relative error {error:e}");
+    let error = bounds_error(result, response);
+    assert!(error < tol, "error of the bounds {error:e}");
+    assert!(result.rel_imbalance < tol, "{:e}", result.rel_imbalance);
+}
+
 #[test]
 fn a_full_sweep_matches_exact_diagonalization_and_the_dense_sweep() {
     let dense_mpo = heisenberg_mpo_f64(6, 0.25);
@@ -227,11 +237,7 @@ fn a_full_sweep_matches_exact_diagonalization_and_the_dense_sweep() {
             let params = params(Some(FULL_BOND_6));
             let (result, x) =
                 correction_vector_2site(&chain.mpo, &b, z, ETA, &b, &params).expect("sweep");
-            assert!(result.converged);
-            let expected = chain.exact.overlap(&chain.b, z, ETA);
-            assert!(relative_error(&result, expected) < 1e-9);
-            assert!(bounds_error(&result, expected) < 1e-9);
-            assert!(result.rel_imbalance < 1e-9, "{:e}", result.rel_imbalance);
+            assert_exact(&result, chain.exact.overlap(&chain.b, z, ETA), 1e-9);
             assert!(last_sweep(&result).max_rel_trunc_err < 1e-12);
             assert!(last_sweep(&result).max_bond <= FULL_BOND_6);
             assert_eq!(*x.canonical_form(), CanonicalForm::Mixed { center: 0 });
@@ -292,10 +298,7 @@ fn check_charged_chain<S: Sector>(chain: &ChargedChain<S>, charges: &[S]) {
             correction_vector_2site(&chain.mpo, &b, z, ETA, &start, &params(chi)).expect("sweep")
         };
         let (result, x) = run(None);
-        assert!(result.converged);
-        assert!(relative_error(&result, response) < 1e-9);
-        assert!(bounds_error(&result, response) < 1e-9);
-        assert!(result.rel_imbalance < 1e-9, "{:e}", result.rel_imbalance);
+        assert_exact(&result, response, 1e-9);
         let solution = chain.exact.solution(&chain.b, z, ETA);
         let solution = state_of(&solution, &chain.phys, chain.charge.clone());
         assert!(chain_error::<C64, _, _>(&x, &solution) < 1e-6);
@@ -318,20 +321,23 @@ fn the_start_may_hold_its_flux_on_another_site() {
     check_charged_chain(&charged_chain(even, odd, odd), &[even, odd]);
 }
 
+/// The product state of alternating spins.
+fn neel() -> BspMps<f64, U1Sector> {
+    let mut v = DenseTensor::zeros(vec![1 << 6]);
+    v.set([0b010101], 1.0);
+    state_of(&v, &spins(6), U1Sector(3))
+}
+
 #[test]
 fn a_product_state_is_a_valid_start() {
     let [chain, _] = excitations();
-    let mut neel = DenseTensor::zeros(vec![1 << 6]);
-    neel.set([0b010101], 1.0);
-    let start = state_of(&neel, &spins(6), chain.charge);
+    let start = neel();
     assert_eq!(start.max_bond_dim(), 1);
     let z = chain.exact.energies[0] + 1.0;
     let (result, _) =
         correction_vector_2site(&chain.mpo, &chain.chain(), z, ETA, &start, &params(None))
             .expect("sweep");
-    assert!(result.converged);
-    let expected = chain.exact.overlap(&chain.b, z, ETA);
-    assert!(relative_error(&result, expected) < 1e-9);
+    assert_exact(&result, chain.exact.overlap(&chain.b, z, ETA), 1e-9);
 }
 
 /// `S^z` on the singlet of two spins.
@@ -342,17 +348,12 @@ fn a_chain_of_two_sites_is_solved() {
     let mpo = operator_of(&heisenberg_matrix(2), &spins(2));
     let z = chain.exact.energies[0] + 0.7;
     let (result, _) = correction_vector_2site(&mpo, &b, z, ETA, &b, &params(None)).expect("sweep");
-    let expected = chain.exact.overlap(&chain.b, z, ETA);
-    assert!(relative_error(&result, expected) < 1e-12);
-    assert!(bounds_error(&result, expected) < 1e-12);
+    assert_exact(&result, chain.exact.overlap(&chain.b, z, ETA), 1e-12);
 }
 
-/// The MPO of `S^+` at one site, whose flux is the charge it removes.
 #[test]
 fn the_sweep_continues_from_a_dmrg_ground_state() {
     let [_, chain] = excitations();
-    let mut neel = DenseTensor::zeros(vec![1 << 6]);
-    neel.set([0b010101], 1.0);
     let dmrg = DmrgSweepParams {
         max_sweeps: 30,
         min_sweeps: 4,
@@ -364,10 +365,10 @@ fn the_sweep_continues_from_a_dmrg_ground_state() {
         }),
         trunc: NO_TRUNC,
     };
-    let start = state_of(&neel, &spins(6), U1Sector(3));
-    let (ground, psi) = dmrg_2site(&chain.mpo, &start, &dmrg).expect("dmrg");
+    let (ground, psi) = dmrg_2site(&chain.mpo, &neel(), &dmrg).expect("dmrg");
     assert!((ground.energy - chain.exact.energies[0]).abs() < 1e-10);
 
+    // `S^+` at site 3.
     let mut raise = Mpo::identity(&spins(6));
     let legs = raise.site(3).indices().to_vec();
     *raise.site_mut(3) = BlockSparseTensor::from_block_fn(legs, U1Sector(-1), |_, _| vec![1.0]);
@@ -375,33 +376,45 @@ fn the_sweep_continues_from_a_dmrg_ground_state() {
     let z = ground.energy + 1.0;
     let (result, _) =
         correction_vector_2site(&chain.mpo, &b, z, ETA, &b, &params(None)).expect("sweep");
-    let expected = chain.exact.overlap(&chain.b, z, ETA);
     // The ground state is less accurate than the sweep.
-    assert!(relative_error(&result, expected) < 1e-6);
-    assert!(bounds_error(&result, expected) < 1e-6);
+    assert_exact(&result, chain.exact.overlap(&chain.b, z, ETA), 1e-6);
 }
 
 // ---------------------------------------------------------------------------
 // Outer bonds
 // ---------------------------------------------------------------------------
 
-/// `x` with other outer bonds and another flux of the last site, but the same
-/// elements.
-fn with_ends(
+/// `x` with another left outer bond and flux of site 0, but the same elements.
+fn with_left_end(
     x: &BspMps<f64, U1Sector>,
-    [left, right]: [QNIndex<U1Sector>; 2],
+    bond: QNIndex<U1Sector>,
     flux: U1Sector,
 ) -> BspMps<f64, U1Sector> {
-    let last = x.len() - 1;
+    with_end(x, [0, 0], bond, flux)
+}
+
+/// [`with_left_end`] for the right outer bond and the last site.
+fn with_right_end(
+    x: &BspMps<f64, U1Sector>,
+    bond: QNIndex<U1Sector>,
+    flux: U1Sector,
+) -> BspMps<f64, U1Sector> {
+    with_end(x, [x.len() - 1, 2], bond, flux)
+}
+
+fn with_end(
+    x: &BspMps<f64, U1Sector>,
+    [site, axis]: [usize; 2],
+    bond: QNIndex<U1Sector>,
+    flux: U1Sector,
+) -> BspMps<f64, U1Sector> {
+    let old = x.site(site);
+    let mut legs = old.indices().to_vec();
+    legs[axis] = bond;
     let mut out = x.clone();
-    for (site, axis, leg, flux) in [(0, 0, left, *x.site(0).flux()), (last, 2, right, flux)] {
-        let old = x.site(site);
-        let mut legs = old.indices().to_vec();
-        legs[axis] = leg;
-        *out.site_mut(site) = BlockSparseTensor::from_block_fn(legs, flux, |coord, _| {
-            old.block_data(coord).expect("the same blocks").to_vec()
-        });
-    }
+    *out.site_mut(site) = BlockSparseTensor::from_block_fn(legs, flux, |coord, _| {
+        old.block_data(coord).expect("the same blocks").to_vec()
+    });
     out
 }
 
@@ -411,24 +424,15 @@ fn equal_charges_on_the_outer_bonds_are_accepted() {
     let b = chain.chain();
     let z = chain.exact.energies[0] + 1.0;
     let expected = chain.exact.overlap(&chain.b, z, ETA);
-    let left = outer_bond(U1Sector(0), Out);
-    let on_bond = with_ends(
-        &b,
-        [left.clone(), outer_bond(chain.charge, In)],
-        U1Sector(0),
-    );
+    let zero = U1Sector(0);
+    let on_bond = with_right_end(&b, outer_bond(chain.charge, In), zero);
     // A bond of charge zero enters the flux alike in either direction.
-    let reversed = with_ends(
-        &b,
-        [left.reversed(), outer_bond(U1Sector(0), Out)],
-        chain.charge,
-    );
+    let reversed = with_left_end(&b, outer_bond(zero, In), zero);
+    let reversed = with_right_end(&reversed, outer_bond(zero, Out), chain.charge);
     for (b, x0) in [(&on_bond, &on_bond), (&reversed, &b), (&b, &reversed)] {
         let (result, _) =
             correction_vector_2site(&chain.mpo, b, z, ETA, x0, &params(None)).expect("sweep");
-        assert!(relative_error(&result, expected) < 1e-9);
-        assert!(bounds_error(&result, expected) < 1e-9);
-        assert!(result.rel_imbalance < 1e-9);
+        assert_exact(&result, expected, 1e-9);
     }
 }
 
@@ -504,22 +508,10 @@ fn rejects_a_start_of_another_charge() {
     );
 
     // The same states as `b`, with the charge in another place.
-    let [left, right] = [Out, In].map(|direction| outer_bond(U1Sector(0), direction));
-    let charge = chain.charge.0;
+    let other = U1Sector(-chain.charge.0);
     for moved in [
-        with_ends(&b, [left, outer_bond(U1Sector(charge), In)], U1Sector(0)),
-        {
-            let mut moved = b.clone();
-            let site = b.site(0);
-            let mut legs = site.indices().to_vec();
-            legs[0] = outer_bond(U1Sector(-charge), Out);
-            *moved.site_mut(0) =
-                BlockSparseTensor::from_block_fn(legs, U1Sector(-charge), |coord, _| {
-                    site.block_data(coord).expect("the same blocks").to_vec()
-                });
-            assert_eq!(moved.site(5).indices()[2], right);
-            moved
-        },
+        with_right_end(&b, outer_bond(chain.charge, In), U1Sector(0)),
+        with_left_end(&b, outer_bond(other, Out), other),
     ] {
         let err = error_of(&chain.mpo, &b, &moved, &params(None));
         assert!(
@@ -573,6 +565,46 @@ fn rejects_an_mpo_with_a_flux() {
             "site {site}: {err:?}"
         );
     }
+}
+
+#[test]
+fn rejects_sites_of_other_dimensions() {
+    let [chain, _] = excitations();
+    let x0 = chain.chain();
+
+    let mut b = x0.clone();
+    let mut legs = b.site(0).indices().to_vec();
+    legs[0] = QNIndex::new(u1(&[(0, 2)]), Out);
+    *b.site_mut(0) = random_bsp(legs, U1Sector(0), || 1.0);
+    // The environments reject an outer bond of `b` that is not 1.
+    let err = error_of(&chain.mpo, &b, &x0, &params(None));
+    assert!(
+        matches!(
+            err,
+            CorrectionVectorError::Env(BraketEnvError::MalformedEdgeBond { leg: "ket_left" })
+        ),
+        "{err:?}"
+    );
+
+    let mut b = x0.clone();
+    let mut legs = b.site(1).indices().to_vec();
+    legs[0] = QNIndex::new(u1(&[(0, 1)]), Out);
+    *b.site_mut(1) = random_bsp(legs, U1Sector(0), || 1.0);
+    let err = error_of(&chain.mpo, &b, &x0, &params(None));
+    assert!(
+        matches!(err, CorrectionVectorError::Projection(_)),
+        "{err:?}"
+    );
+
+    let mut mpo = chain.mpo.clone();
+    let mut legs = mpo.site(4).indices().to_vec();
+    legs[1] = QNIndex::new(u1(&[(0, 2), (1, 1)]), In);
+    *mpo.site_mut(4) = random_bsp(legs, U1Sector(0), || 1.0);
+    let err = error_of(&mpo, &x0, &x0, &params(None));
+    assert!(
+        matches!(err, CorrectionVectorError::Env(BraketEnvError::Contract(_))),
+        "{err:?}"
+    );
 }
 
 /// No environment of the first block contains site 0 of the MPO.
