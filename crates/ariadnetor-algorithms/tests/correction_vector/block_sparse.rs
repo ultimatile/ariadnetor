@@ -1,6 +1,8 @@
 //! The sweep on block-sparse chains, against exact diagonalization and the
 //! dense sweep.
 
+use std::assert_matches;
+
 use ariadnetor_algorithms::dmrg::{DmrgSweepParams, LocalEigensolverParams, dmrg_2site};
 use ariadnetor_algorithms::krylov::LanczosParams;
 use ariadnetor_algorithms::test_fixtures::dense_fixtures::random_c64;
@@ -514,10 +516,7 @@ fn rejects_a_start_of_another_charge() {
         with_left_end(&b, outer_bond(other, Out), other),
     ] {
         let err = error_of(&chain.mpo, &b, &moved, &params(None));
-        assert!(
-            matches!(err, CorrectionVectorError::ChargeMismatch { .. }),
-            "{err:?}"
-        );
+        assert_matches!(err, CorrectionVectorError::ChargeMismatch { .. });
     }
 }
 
@@ -542,16 +541,13 @@ fn rejects_other_charges_on_a_physical_leg_of_b() {
         let mut b = x0.clone();
         *b.site_mut(site) = with_sectors(x0.site(site), 1, &[(0, 1), (2, 1)]);
         let err = error_of(&chain.mpo, &b, &x0, &params(None));
-        assert!(
-            matches!(
-                err,
-                CorrectionVectorError::QnMismatch {
-                    site: found,
-                    field: "b.physical vs x0.physical",
-                    ..
-                } if found == site
-            ),
-            "site {site}: {err:?}"
+        assert_matches!(
+            err,
+            CorrectionVectorError::QnMismatch {
+                site: found,
+                field: "b.physical vs x0.physical",
+                ..
+            } if found == site
         );
     }
 }
@@ -566,12 +562,9 @@ fn rejects_an_mpo_with_a_flux() {
         let legs = mpo.site(site).indices().to_vec();
         *mpo.site_mut(site) = random_bsp(legs, U1Sector(1), || 1.0);
         let err = error_of(&mpo, &b, &b, &params(None));
-        assert!(
-            matches!(
-                err,
-                CorrectionVectorError::QnMismatch { site: 0, field, .. } if field == expected
-            ),
-            "site {site}: {err:?}"
+        assert_matches!(
+            err,
+            CorrectionVectorError::QnMismatch { site: 0, field, .. } if field == expected
         );
     }
 }
@@ -585,29 +578,20 @@ fn rejects_sites_of_other_dimensions() {
     *b.site_mut(0) = with_sectors(x0.site(0), 0, &[(0, 2)]);
     // The environments reject an outer bond of `b` that is not 1.
     let err = error_of(&chain.mpo, &b, &x0, &params(None));
-    assert!(
-        matches!(
-            err,
-            CorrectionVectorError::Env(BraketEnvError::MalformedEdgeBond { leg: "ket_left" })
-        ),
-        "{err:?}"
+    assert_matches!(
+        err,
+        CorrectionVectorError::Env(BraketEnvError::MalformedEdgeBond { leg: "ket_left" })
     );
 
     let mut b = x0.clone();
     *b.site_mut(1) = with_sectors(x0.site(1), 0, &[(0, 1)]);
     let err = error_of(&chain.mpo, &b, &x0, &params(None));
-    assert!(
-        matches!(err, CorrectionVectorError::Projection(_)),
-        "{err:?}"
-    );
+    assert_matches!(err, CorrectionVectorError::Projection(_));
 
     let mut mpo = chain.mpo.clone();
     *mpo.site_mut(4) = with_sectors(chain.mpo.site(4), 1, &[(0, 2), (1, 1)]);
     let err = error_of(&mpo, &x0, &x0, &params(None));
-    assert!(
-        matches!(err, CorrectionVectorError::Env(BraketEnvError::Contract(_))),
-        "{err:?}"
-    );
+    assert_matches!(err, CorrectionVectorError::Env(BraketEnvError::Contract(_)));
 }
 
 /// No environment of the first block contains site 0 of the MPO.
@@ -630,11 +614,8 @@ fn rejects_an_mpo_site_in_the_other_memory_order() {
     );
     *mpo.site_mut(0) = BlockSparseTensor::from_data(flipped);
     let err = error_of(&mpo, &b, &b, &params(None));
-    assert!(
-        matches!(
-            err,
-            CorrectionVectorError::OrderMismatch { operand: "w_i", .. }
-        ),
-        "{err:?}"
+    assert_matches!(
+        err,
+        CorrectionVectorError::OrderMismatch { operand: "w_i", .. }
     );
 }

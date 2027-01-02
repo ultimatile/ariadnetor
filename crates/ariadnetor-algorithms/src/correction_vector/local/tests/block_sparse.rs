@@ -1,4 +1,4 @@
-//! The block-sparse kernels against the dense ones on the expanded tensors.
+//! The block-sparse kernels.
 
 use ariadnetor_tensor::test_fixtures::{
     densify_bsp, legs, random_bsp, random_mps_sites, u1_sectors as u1,
@@ -10,6 +10,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use super::*;
+use crate::correction_vector::CorrectionVectorOps;
 use crate::correction_vector::local::block_sparse;
 use crate::test_fixtures::dense_fixtures::random_c64;
 
@@ -92,28 +93,37 @@ fn random_u1_mps(site: usize, seed: u64) -> U1Mps {
     ))
 }
 
+/// Every element of the projection is the overlap of `b` with the chain that
+/// holds the element's basis vector in the place of the block. The current
+/// block leaves the chain as it is.
 #[test]
-fn the_operands_of_a_block_match_the_dense_ones() {
-    let expand = |x: &U1Mps| Mps::from_sites(x.sites().iter().map(densify_bsp).collect());
+fn the_operands_of_a_block_match_the_full_overlaps() {
     let (x, b) = (random_u1_mps(0, 3), random_u1_mps(3, 4));
-    let (x_dense, b_dense) = (expand(&x), expand(&b));
-    let phys: Vec<_> = x.sites().iter().map(|s| s.indices()[1].clone()).collect();
-    let identity = Mpo::identity(&phys);
-    let identity_dense = Mpo::identity(&[2, 3, 2, 3]);
+    let overlap_with = |site, block: &U1Tensor| {
+        let (bra, norm): (U1Mps, f64) = x.with_block_k(site, block);
+        let overlap: C64 = ariadnetor_mps::inner(Host::shared().as_ref(), &bra, &b);
+        overlap * norm
+    };
+    let expected: C64 = ariadnetor_mps::inner(Host::shared().as_ref(), &x, &b);
+    let identity = x.identity_k();
     for site in 0..3 {
         let envs = envs_at::<C64, _, _>(&x, &identity, &b, site);
-        let envs_dense = envs_at::<C64, _, _>(&x_dense, &identity_dense, &b_dense, site);
         let projected = block_sparse::project(&envs, &b, site).expect("project");
-        let expected = project(&envs_dense, &b_dense, site).expect("project");
-        assert!(expected.norm() > 1e-3, "{}", expected.norm());
-        assert!(
-            matrix_distance(&as_matrix(&densify_bsp(&projected)), &as_matrix(&expected)) < 1e-12
-        );
-
+        assert!(projected.norm() > 1e-3, "{}", projected.norm());
         let block = block_sparse::current_block(&x, site);
-        let expected = current_block(&x_dense, site);
-        assert!(matrix_distance(&as_matrix(&densify_bsp(&block)), &as_matrix(&expected)) < 1e-12);
         assert_eq!(projected.indices(), block.indices());
         assert_eq!(projected.flux(), block.flux());
+        assert!((overlap_with(site, &block) - expected).norm() < 1e-13);
+
+        let zero = BlockSparseTensor::zeros(block.indices().to_vec(), *block.flux());
+        for meta in projected.block_metas() {
+            let elements = projected.block_data(&meta.coord).expect("a stored block");
+            for (k, element) in elements.iter().enumerate() {
+                let mut basis: U1Tensor = zero.clone();
+                basis.block_data_mut(&meta.coord).expect("the same blocks")[k] =
+                    Complex::new(1.0, 0.0);
+                assert!((overlap_with(site, &basis) - element).norm() < 1e-13);
+            }
+        }
     }
 }

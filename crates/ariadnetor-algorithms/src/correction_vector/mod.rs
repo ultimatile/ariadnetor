@@ -53,7 +53,7 @@ mod local;
 
 use bounds::BlockStates;
 pub use bounds::{BoundsEvaluation, BoundsRoute, ResponseBounds};
-pub use dispatch::{BlockProblem, BlockSolution, CorrectionVectorOps, MpoMap, Split, SplitResult};
+pub use dispatch::{BlockProblem, BlockSolution, CorrectionVectorOps, Split};
 pub use error::CorrectionVectorError;
 
 /// Default of [`CorrectionVectorParams::h_target_weight`].

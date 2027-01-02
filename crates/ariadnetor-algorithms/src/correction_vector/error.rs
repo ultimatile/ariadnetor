@@ -60,9 +60,8 @@ pub enum CorrectionVectorError {
         /// Outer bonds and total flux of the starting state.
         x0: String,
     },
-    /// A leg or a flux of a block-sparse chain does not fit: those of an MPO
-    /// site or of an environment the block, or the physical leg of `b` that of
-    /// the starting state.
+    /// The legs or fluxes of block-sparse sites do not fit each other or a
+    /// two-site block.
     #[error("QN mismatch at site {site}, {field}: {detail}")]
     QnMismatch {
         /// Site of `b`, or left site of the two-site block.

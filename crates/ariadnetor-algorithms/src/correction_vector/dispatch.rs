@@ -64,10 +64,10 @@ where
 }
 
 /// The split of a block, or the error of its truncated SVD.
-pub type SplitResult<St, L, R> = Result<Split<St, L, R>, LinalgError>;
+pub(super) type SplitResult<St, L, R> = Result<Split<St, L, R>, LinalgError>;
 
 /// A function from an MPO to another one.
-pub type MpoMap<St, L> = fn(&Mpo<St, L>) -> Mpo<St, L>;
+type MpoMap<St, L> = fn(&Mpo<St, L>) -> Mpo<St, L>;
 
 /// Chain-keyed dispatch trait for the correction-vector sweep.
 ///
@@ -75,7 +75,9 @@ pub type MpoMap<St, L> = fn(&Mpo<St, L>) -> Mpo<St, L>;
 /// [`Storage`](MpsOps::Storage) and [`Layout`](MpsOps::Layout) name the
 /// chain's own. Sealed transitively through [`MpsOps`]. The items are the
 /// parts of [`correction_vector_2site`](super::correction_vector_2site) that
-/// depend on the storage, and run on [`Host::shared`].
+/// depend on the storage, and run on [`Host::shared`]. They rely on what the
+/// sweep checks or establishes before it calls them, and can panic if it does
+/// not hold.
 pub trait CorrectionVectorOps<T: Scalar>: MpsOps<T> + Sized {
     /// The square of an MPO, `None` if the storage has no product of MPOs.
     const SQUARE_MPO: Option<MpoMap<Self::Storage, Self::Layout>>;
@@ -101,12 +103,6 @@ pub trait CorrectionVectorOps<T: Scalar>: MpsOps<T> + Sized {
     ///
     /// Those of [`correction_vector_2site`](super::correction_vector_2site)
     /// that concern the operands or the solution of one block.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the chains and the environments differ in length, if the
-    /// block lies outside the chain, or if the environments are not advanced
-    /// to it.
     fn solve_block_k(
         &self,
         h_envs: &BraketEnvs<Self::Storage, Self::Layout>,
@@ -143,9 +139,6 @@ pub trait CorrectionVectorOps<T: Scalar>: MpsOps<T> + Sized {
 
     /// The state with `block`, normalized unless it is zero, in the place of
     /// the sites `(site, site + 1)`, and the norm of `block`.
-    ///
-    /// The outer legs of `block` must fit the neighboring sites, which is not
-    /// checked.
     fn with_block_k(
         &self,
         site: usize,
