@@ -74,7 +74,7 @@ pub(super) fn solve_block<T: Scalar, H: TwoSiteHeff<T>>(
     })?;
     Ok(BlockSolution {
         x: op.heff.two_site_tensor(&solve.solution),
-        hx: op.heff.two_site_tensor(&op.shifted_heff(&solve.solution)),
+        shifted_x: op.heff.two_site_tensor(&op.shifted_heff(&solve.solution)),
         converged: solve.converged,
     })
 }
@@ -108,7 +108,7 @@ pub(super) fn project<T: Scalar>(
     contract(backend.as_ref(), &t, right, "awijd,ewd->aije")
 }
 
-/// The factors that make `x` and `hx` the two targets of
+/// The square roots of the weights of `x` and `hx` in the density matrix of
 /// [`split_block_k`](super::CorrectionVectorOps::split_block_k).
 ///
 /// `hx` is divided by the norm of the correction vector instead of its own
@@ -173,7 +173,7 @@ pub(super) fn split_block<T: Scalar>(
     Ok(Split {
         site_i: left.split_leg(0, row_legs),
         site_ip1: right.split_leg(1, col_legs),
-        trunc_err: lost.norm() / x_norm,
+        rel_trunc_err: lost.norm() / x_norm,
     })
 }
 

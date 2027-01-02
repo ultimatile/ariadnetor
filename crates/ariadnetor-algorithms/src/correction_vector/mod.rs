@@ -487,7 +487,7 @@ where
         })?;
         *self.x.site_mut(site) = split.site_i;
         *self.x.site_mut(site + 1) = split.site_ip1;
-        Ok((solution.converged, split.trunc_err))
+        Ok((solution.converged, split.rel_trunc_err))
     }
 }
 

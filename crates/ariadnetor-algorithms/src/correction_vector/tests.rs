@@ -121,14 +121,14 @@ fn block_of([left, right]: [usize; 2], factor: f64) -> DenseTensor<f64> {
     block
 }
 
-fn solution<St, L>(x: Tensor<St, L>, hx: Tensor<St, L>) -> BlockSolution<St, L>
+fn solution<St, L>(x: Tensor<St, L>, shifted_x: Tensor<St, L>) -> BlockSolution<St, L>
 where
     St: Storage + StorageFor<L>,
     L: TensorLayout,
 {
     BlockSolution {
         x,
-        hx,
+        shifted_x,
         converged: true,
     }
 }

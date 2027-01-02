@@ -92,7 +92,7 @@ pub(in crate::correction_vector) fn split_block<T: Scalar, S: Sector>(
     Ok(Split {
         site_i,
         site_ip1,
-        trunc_err: lost.norm() / x_norm,
+        rel_trunc_err: lost.norm() / x_norm,
     })
 }
 

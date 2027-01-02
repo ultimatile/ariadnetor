@@ -109,7 +109,7 @@ where
     /// of `chain`.
     pub(super) fn new(chain: &Mps<St, L>, site: usize, solution: &BlockSolution<St, L>) -> Self {
         let (x, x_norm) = chain.with_block_k(site, &solution.x);
-        let (y, _) = chain.with_block_k(site, &solution.hx);
+        let (y, _) = chain.with_block_k(site, &solution.shifted_x);
         Self { x, y, x_norm }
     }
 

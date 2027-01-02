@@ -43,7 +43,7 @@ where
     /// The solution `X`.
     pub x: Tensor<St, L>,
     /// `(H_eff − z) X`.
-    pub hx: Tensor<St, L>,
+    pub shifted_x: Tensor<St, L>,
     /// Whether the solver met its tolerance.
     pub converged: bool,
 }
@@ -60,7 +60,7 @@ where
     /// The right site.
     pub site_ip1: Tensor<St, L>,
     /// `‖X − X_split‖ / ‖X‖`.
-    pub trunc_err: R,
+    pub rel_trunc_err: R,
 }
 
 /// The split of a block, or the error of its truncated SVD.
@@ -119,8 +119,8 @@ pub trait CorrectionVectorOps<T: Scalar>: MpsOps<T> + Sized {
     /// x x† / ‖x‖² + a² hx hx† / (‖hx‖² + η² ‖x‖²),   a = h_amplitude,
     /// ```
     ///
-    /// with `x` and `hx` read as matrices whose rows are the legs
-    /// `(chi_l, d_i)`. This is the left-to-right pass. In the right-to-left
+    /// where `hx` is [`BlockSolution::shifted_x`], and both are read as
+    /// matrices whose rows are the legs `(chi_l, d_i)`. This is the left-to-right pass. In the right-to-left
     /// pass, `x† x` and `hx† hx` take the place of `x x†` and `hx hx†`.
     ///
     /// The site the sweep leaves behind is isometric, and the other one
@@ -182,7 +182,7 @@ impl<T: Scalar> CorrectionVectorOps<T> for Mps<DenseStorage<T>, DenseLayout> {
     ) -> SplitResult<DenseStorage<T>, DenseLayout, T::Real> {
         split_block(
             &solution.x,
-            &solution.hx,
+            &solution.shifted_x,
             eta,
             h_amplitude,
             direction,
@@ -271,7 +271,7 @@ where
     ) -> SplitResult<BlockSparseStorage<T>, BlockSparseLayout<S>, T::Real> {
         block_sparse::split_block(
             &solution.x,
-            &solution.hx,
+            &solution.shifted_x,
             eta,
             h_amplitude,
             direction,

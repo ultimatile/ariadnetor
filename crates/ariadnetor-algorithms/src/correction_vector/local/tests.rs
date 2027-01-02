@@ -110,7 +110,7 @@ fn the_kept_basis_is_that_of_the_density_matrix() {
         assert!(matrix_distance(&product(&split), &projected) < 1e-12);
         let error = matrix_distance(&as_matrix(&x), &projected) / x.norm();
         assert!(error > 0.1, "the fixture must truncate, got {error}");
-        assert!((split.trunc_err - error).abs() < 1e-12, "{direction:?}");
+        assert!((split.rel_trunc_err - error).abs() < 1e-12, "{direction:?}");
     }
 }
 
@@ -123,7 +123,7 @@ fn a_split_without_truncation_keeps_the_block() {
             for direction in DIRECTIONS {
                 let split = split_block(&x, &hx, 0.3, 1.0, direction, &NO_TRUNC).expect("split");
                 assert!(matrix_distance(&product(&split), &as_matrix(&x)) < 1e-12);
-                assert!(split.trunc_err < 1e-13);
+                assert!(split.rel_trunc_err < 1e-13);
                 assert!(isometry_error(&split, direction) < 1e-12);
             }
         }
@@ -142,9 +142,9 @@ fn an_absolute_target_bounds_the_relative_error_of_x() {
     for direction in DIRECTIONS {
         let split = split_block(&x, &hx, 0.3, 1.0, direction, &trunc).expect("split");
         assert!(
-            0.0 < split.trunc_err && split.trunc_err <= target,
+            0.0 < split.rel_trunc_err && split.rel_trunc_err <= target,
             "{direction:?}: {}",
-            split.trunc_err
+            split.rel_trunc_err
         );
     }
 }
@@ -160,7 +160,7 @@ fn a_negligible_hx_leaves_the_basis_of_x() {
         let with_noise = split_block(&x, &noise, 0.2, 1.0, direction, &KEEP_3).expect("split");
         let without = split_block(&x, &nothing, 0.2, 1.0, direction, &KEEP_3).expect("split");
         assert!(matrix_distance(&product(&with_noise), &product(&without)) < 1e-12);
-        assert!((with_noise.trunc_err - without.trunc_err).abs() < 1e-12);
+        assert!((with_noise.rel_trunc_err - without.rel_trunc_err).abs() < 1e-12);
     }
 }
 

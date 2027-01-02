@@ -37,7 +37,7 @@ fn densify_split(
     Split {
         site_i: densify_bsp(&split.site_i),
         site_ip1: densify_bsp(&split.site_ip1),
-        trunc_err: split.trunc_err,
+        rel_trunc_err: split.rel_trunc_err,
     }
 }
 
@@ -64,8 +64,13 @@ fn a_split_matches_the_dense_one() {
             let dense =
                 split_block(&x_dense, &hx_dense, 0.7, 0.6, direction, &trunc).expect("split");
             assert!(matrix_distance(&product(&split), &product(&dense)) < 1e-12);
-            assert!((split.trunc_err - dense.trunc_err).abs() < 1e-12);
-            assert_eq!(split.trunc_err > 0.1, truncates, "{}", split.trunc_err);
+            assert!((split.rel_trunc_err - dense.rel_trunc_err).abs() < 1e-12);
+            assert_eq!(
+                split.rel_trunc_err > 0.1,
+                truncates,
+                "{}",
+                split.rel_trunc_err
+            );
             if truncates {
                 assert_eq!(split.site_i.shape(), dense.site_i.shape());
             }
