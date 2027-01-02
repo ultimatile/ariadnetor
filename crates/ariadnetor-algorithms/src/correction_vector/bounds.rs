@@ -1,11 +1,11 @@
 //! Bounds on the exact response, from the solution of one two-site block.
 
 use ariadnetor_core::Scalar;
-use ariadnetor_mps::{Mpo, Mps, TensorChain, braket, inner};
-use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, Host};
+use ariadnetor_mps::{Mpo, Mps, MpsOps, TensorChain, braket, inner};
+use ariadnetor_tensor::{Host, OpsFor, Storage, StorageFor, TensorLayout};
 use num_traits::Zero;
 
-use super::quadratic_form;
+use super::{BlockSolution, CorrectionVectorOps, quadratic_form};
 
 /// Bounds on the exact response `F = ⟨b|((H − z)² + η²)⁻¹|b⟩`.
 ///
@@ -56,10 +56,11 @@ pub enum BoundsEvaluation {
     Off,
     /// Take the route that stores fewer tensor elements. This is
     /// [`BoundsRoute::SquareMpo`] if the bond dimension of the MPO is small
-    /// enough compared with that of the MPS.
+    /// enough compared with that of the MPS. For block-sparse chains, it is
+    /// always [`BoundsRoute::ApplyMpo`].
     #[default]
     Auto,
-    /// Take the given route.
+    /// Take the given route, an error if the chains do not support it.
     Fixed(BoundsRoute),
 }
 
@@ -71,7 +72,8 @@ pub enum BoundsEvaluation {
 /// MPS, and the physical dimension `d`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoundsRoute {
-    /// Contract the MPO of `(H − z)²` with the state: `d² D⁴`.
+    /// Contract the MPO of `(H − z)²` with the state: `d² D⁴`. Dense chains
+    /// only.
     SquareMpo,
     /// Apply the MPO of `H − z` to the state: `d D² χ²`, as for
     /// [`CorrectionVectorResult::rel_imbalance`](super::CorrectionVectorResult::rel_imbalance).
@@ -80,53 +82,44 @@ pub enum BoundsRoute {
     ApplyMpo,
 }
 
-type DenseMps<T> = Mps<DenseStorage<T>, DenseLayout>;
-
 /// The `X` and `Y` of [`ResponseBounds`], with blocks normalized unless zero:
 /// the bounds do not depend on the scale, but the square of a very small or
 /// large norm would underflow or overflow.
-pub(super) struct BlockStates<T: Scalar> {
-    pub(super) x: DenseMps<T>,
-    pub(super) y: DenseMps<T>,
+pub(super) struct BlockStates<T, St, L>
+where
+    T: Scalar,
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+{
+    pub(super) x: Mps<St, L>,
+    pub(super) y: Mps<St, L>,
     /// Norm of the block of `X` before the normalization.
     x_norm: T::Real,
 }
 
-impl<T: Scalar> BlockStates<T> {
-    /// Normalize the block tensors `x` and `y`, of shape
-    /// `[chi_l, d_i, d_{i+1}, chi_r]`, and put them in the place of the sites
-    /// `(site, site + 1)` of `chain`.
-    pub(super) fn new(
-        chain: &DenseMps<T>,
-        site: usize,
-        x: &DenseTensor<T>,
-        y: &DenseTensor<T>,
-    ) -> Self {
-        let with_normalized_block = |block: &DenseTensor<T>| {
-            let (block, norm) = if block.norm() == T::Real::zero() {
-                (block.clone(), T::Real::zero())
-            } else {
-                block.normalized()
-            };
-            let row_legs = &block.shape()[..2];
-            let mut chain = chain.clone();
-            *chain.site_mut(site) =
-                DenseTensor::eye(row_legs.iter().product()).split_leg(0, row_legs);
-            *chain.site_mut(site + 1) = block.fuse_legs(0..2);
-            (chain, norm)
-        };
-        let (x, x_norm) = with_normalized_block(x);
-        let (y, _) = with_normalized_block(y);
+impl<T, St, L> BlockStates<T, St, L>
+where
+    T: Scalar,
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+    Mps<St, L>: CorrectionVectorOps<T> + MpsOps<T, Storage = St, Layout = L>,
+    Host: OpsFor<St>,
+{
+    /// The states of `solution` in the place of the sites `(site, site + 1)`
+    /// of `chain`.
+    pub(super) fn new(chain: &Mps<St, L>, site: usize, solution: &BlockSolution<St, L>) -> Self {
+        let (x, x_norm) = chain.with_block_k(site, &solution.x);
+        let (y, _) = chain.with_block_k(site, &solution.hx);
         Self { x, y, x_norm }
     }
 
     /// The route with fewer elements. Per site, the two store
     /// `w² / d²` and `w x / d²` elements for an MPO site of `w` and an MPS
     /// site of `x` elements.
-    pub(super) fn smaller_route(
-        &self,
-        shifted_h: &Mpo<DenseStorage<T>, DenseLayout>,
-    ) -> BoundsRoute {
+    pub(super) fn smaller_route(&self, shifted_h: &Mpo<St, L>) -> BoundsRoute {
+        if <Mps<St, L> as CorrectionVectorOps<T>>::SQUARE_MPO.is_none() {
+            return BoundsRoute::ApplyMpo;
+        }
         let (mut square, mut apply) = (0, 0);
         for (w, x) in shifted_h.sites().iter().zip(self.x.sites()) {
             let d = x.shape()[1];
@@ -143,10 +136,14 @@ impl<T: Scalar> BlockStates<T> {
     }
 
     /// `shifted_h` is `H − z`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `route` needs the square of an MPO and the storage has none.
     pub(super) fn bounds(
         &self,
-        shifted_h: &Mpo<DenseStorage<T>, DenseLayout>,
-        b: &DenseMps<T>,
+        shifted_h: &Mpo<St, L>,
+        b: &Mps<St, L>,
         eta: T::Real,
         route: BoundsRoute,
     ) -> ResponseBounds<T::Real> {
@@ -157,12 +154,16 @@ impl<T: Scalar> BlockStates<T> {
         // `‖(H − z) v‖² + η² ‖v‖²` for both states
         let [form_x, form_y] = match route {
             BoundsRoute::SquareMpo => {
-                let shifted_h_sq = shifted_h.product(backend, shifted_h);
+                let square = <Mps<St, L> as CorrectionVectorOps<T>>::SQUARE_MPO
+                    .expect("the storage has a product of MPOs");
+                let shifted_h_sq = square(shifted_h);
                 [&self.x, &self.y].map(|v| {
                     braket::<T, _, _, _>(backend, v, &shifted_h_sq, v).re() + eta_sq * overlap(v, v)
                 })
             }
-            BoundsRoute::ApplyMpo => [&self.x, &self.y].map(|v| quadratic_form(shifted_h, v, eta)),
+            BoundsRoute::ApplyMpo => {
+                [&self.x, &self.y].map(|v| quadratic_form::<T, _, _>(shifted_h, v, eta))
+            }
         };
         // `value² / form`, divided first because the square can overflow. The
         // form is 0 for a zero state, and rounding errors can make that of

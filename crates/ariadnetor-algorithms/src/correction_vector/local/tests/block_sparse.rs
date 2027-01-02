@@ -1,0 +1,119 @@
+//! The block-sparse kernels against the dense ones on the expanded tensors.
+
+use ariadnetor_tensor::test_fixtures::{
+    densify_bsp, legs, random_bsp, random_mps_sites, u1_sectors as u1,
+};
+use ariadnetor_tensor::{
+    BlockSparseLayout, BlockSparseStorage, BlockSparseTensor, Direction, U1Sector,
+};
+use rand::SeedableRng;
+use rand::rngs::StdRng;
+
+use super::*;
+use crate::correction_vector::local::block_sparse;
+use crate::test_fixtures::dense_fixtures::random_c64;
+
+type U1Tensor = BlockSparseTensor<C64, U1Sector>;
+type U1Mps = Mps<BlockSparseStorage<C64>, BlockSparseLayout<U1Sector>>;
+
+use Direction::{In, Out};
+
+/// A two-site tensor of charge 1 whose legs all differ.
+fn random_u1_block(seed: u64) -> U1Tensor {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let legs = legs([
+        (u1(&[(-1, 1), (0, 2), (1, 1)]), Out),
+        (u1(&[(0, 1), (1, 1)]), Out),
+        (u1(&[(0, 1), (1, 2)]), Out),
+        (u1(&[(0, 2), (1, 1), (2, 1)]), In),
+    ]);
+    random_bsp(legs, U1Sector(1), || random_c64(&mut rng))
+}
+
+fn densify_split(
+    split: &Split<BlockSparseStorage<C64>, BlockSparseLayout<U1Sector>, f64>,
+) -> DenseSplit {
+    Split {
+        site_i: densify_bsp(&split.site_i),
+        site_ip1: densify_bsp(&split.site_ip1),
+        trunc_err: split.trunc_err,
+    }
+}
+
+#[test]
+fn a_split_matches_the_dense_one() {
+    let (x, hx) = (random_u1_block(1), random_u1_block(2));
+    let (x_dense, hx_dense) = (densify_bsp(&x), densify_bsp(&hx));
+    let absolute = TruncSvdParams {
+        target_trunc_err: Some(TruncErrTarget::Absolute(0.4)),
+        ..NO_TRUNC
+    };
+    for (trunc, truncates) in [(NO_TRUNC, false), (KEEP_3, true), (absolute, true)] {
+        for direction in DIRECTIONS {
+            let split =
+                block_sparse::split_block(&x, &hx, 0.7, 0.6, direction, &trunc).expect("split");
+            assert_eq!(
+                split.site_i.flux().0 + split.site_ip1.flux().0,
+                x.flux().0,
+                "the sites carry the flux of the block"
+            );
+            let split = densify_split(&split);
+            assert!(isometry_error(&split, direction) < 1e-12);
+
+            let dense =
+                split_block(&x_dense, &hx_dense, 0.7, 0.6, direction, &trunc).expect("split");
+            assert!(matrix_distance(&product(&split), &product(&dense)) < 1e-12);
+            assert!((split.trunc_err - dense.trunc_err).abs() < 1e-12);
+            assert_eq!(split.trunc_err > 0.1, truncates, "{}", split.trunc_err);
+            if truncates {
+                assert_eq!(split.site_i.shape(), dense.site_i.shape());
+            }
+        }
+    }
+}
+
+/// A random state of charge 2 that holds its flux on `site`.
+fn random_u1_mps(site: usize, seed: u64) -> U1Mps {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let phys = [
+        u1(&[(0, 1), (1, 1)]),
+        u1(&[(0, 1), (1, 2)]),
+        u1(&[(0, 1), (1, 1)]),
+        u1(&[(0, 2), (1, 1)]),
+    ];
+    let inner = u1(&[(-2, 1), (-1, 2), (0, 2), (1, 1), (2, 1)]);
+    let outer = u1(&[(0, 1)]);
+    let bonds = [outer.clone(), inner.clone(), inner.clone(), inner, outer];
+    Mps::from_sites(random_mps_sites(
+        &phys,
+        &bonds,
+        |j| U1Sector(if j == site { 2 } else { 0 }),
+        || random_c64(&mut rng),
+    ))
+}
+
+#[test]
+fn the_operands_of_a_block_match_the_dense_ones() {
+    let expand = |x: &U1Mps| Mps::from_sites(x.sites().iter().map(densify_bsp).collect());
+    let (x, b) = (random_u1_mps(0, 3), random_u1_mps(3, 4));
+    let (x_dense, b_dense) = (expand(&x), expand(&b));
+    let phys: Vec<_> = x.sites().iter().map(|s| s.indices()[1].clone()).collect();
+    let identity = Mpo::identity(&phys);
+    let identity_dense = Mpo::identity(&[2, 3, 2, 3]);
+    for site in 0..3 {
+        let envs = envs_at::<C64, _, _>(&x, &identity, &b, site);
+        let envs_dense = envs_at::<C64, _, _>(&x_dense, &identity_dense, &b_dense, site);
+        let projected = block_sparse::project(&envs, &b, site).expect("project");
+        let expected = project(&envs_dense, &b_dense, site).expect("project");
+        assert!(expected.norm() > 1e-3, "{}", expected.norm());
+        assert!(
+            matrix_distance(&as_matrix(&densify_bsp(&projected)), &as_matrix(&expected)) < 1e-12
+        );
+
+        let block = block_sparse::current_block(&x, site);
+        let expected = current_block(&x_dense, site);
+        assert!(matrix_distance(&as_matrix(&densify_bsp(&block)), &as_matrix(&expected)) < 1e-12);
+        assert_eq!(projected.indices(), block.indices());
+        assert_eq!(projected.flux(), block.flux());
+    }
+}

@@ -1,6 +1,6 @@
 //! The effective Hamiltonian of a two-site block, `H_eff`, built from
 //! `(left(i), W[i], W[i+1], right(i+2))` and applied to flat vectors
-//! through [`LinearOp`](crate::krylov::LinearOp), so that a Krylov
+//! through [`LinearOp`], so that a Krylov
 //! solver can drive it without materializing it as a dense matrix.
 //!
 //! The constructors check that the contracted tensors' shapes and
@@ -24,8 +24,11 @@
 //! - 2-site block `psi[chi_l, d_i, d_{i+1}, chi_r]` with the two
 //!   physical legs occupying the inner axes.
 
+use ariadnetor_core::Scalar;
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain};
-use ariadnetor_tensor::{Storage, StorageFor, Tensor, TensorLayout};
+use ariadnetor_tensor::{DenseTensor, Storage, StorageFor, Tensor, TensorLayout};
+
+use crate::krylov::LinearOp;
 
 mod block_sparse;
 mod dense;
@@ -34,6 +37,30 @@ mod error;
 pub(crate) use block_sparse::EffectiveHamiltonian2SiteBlockSparse;
 pub(crate) use dense::EffectiveHamiltonian2Site;
 pub(crate) use error::TwoSiteHeffError;
+
+/// The effective Hamiltonian of a two-site block, with the conversion between
+/// the flat vectors it acts on and the two-site tensors
+/// `[chi_l, d_i, d_{i+1}, chi_r]` of the block.
+pub(crate) trait TwoSiteHeff<T: Scalar>: LinearOp<T> {
+    /// Layout of the two-site tensors.
+    type Layout: TensorLayout;
+    /// Storage of the two-site tensors.
+    type Storage: Storage + StorageFor<Self::Layout>;
+
+    /// Read a flat vector as a two-site tensor.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `v` does not have the length the operator acts on.
+    fn two_site_tensor(&self, v: &DenseTensor<T>) -> Tensor<Self::Storage, Self::Layout>;
+
+    /// The inverse of [`Self::two_site_tensor`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if the legs or the flux of `psi` are not those of the block.
+    fn flat_vector(&self, psi: &Tensor<Self::Storage, Self::Layout>) -> DenseTensor<T>;
+}
 
 /// The tensors a two-site block is built from: the operator contracts
 /// the environments and MPO sites, and reads the block's legs off the

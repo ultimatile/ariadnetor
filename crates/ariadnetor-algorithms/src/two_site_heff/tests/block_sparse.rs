@@ -4,7 +4,7 @@ use crate::test_fixtures::dense_fixtures::distance;
 use crate::test_fixtures::fixtures::{densify_chain_f64, n2_f64_chain};
 use crate::test_fixtures::{envs_at, other_order, panic_message};
 use crate::two_site_heff::{
-    EffectiveHamiltonian2Site, EffectiveHamiltonian2SiteBlockSparse, TwoSiteHeffError,
+    EffectiveHamiltonian2Site, EffectiveHamiltonian2SiteBlockSparse, TwoSiteHeff, TwoSiteHeffError,
 };
 use ariadnetor_core::ComputeBackend;
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps, TensorChain};
@@ -111,6 +111,7 @@ fn assert_matches_the_dense_operator(mps: &U1Mps, mpo: &U1Mpo, site: usize) {
     let psi = heff.two_site_tensor(&v);
     assert_eq!(psi.flux(), template.flux());
     assert_eq!(densify_bsp(&psi).data_slice(), psi_d.data_slice());
+    assert_eq!(heff.flat_vector(&psi).data_slice(), v.data_slice());
 
     let out = heff.apply(&v);
     let out_d = heff_d
@@ -146,6 +147,32 @@ fn two_site_tensor_rejects_a_vector_of_another_length() {
         heff.two_site_tensor(&Host::shared().dense(vec![0.0; len], vec![len]));
     });
     assert!(message.contains("must have shape [dim]"), "{message}");
+}
+
+#[test]
+fn flat_vector_rejects_a_tensor_of_other_legs_or_flux() {
+    let message_for = |change: fn(&mut Vec<Leg>) -> U1Sector| {
+        panic_message(move || {
+            let (mps, mpo, envs) = chain();
+            let heff =
+                EffectiveHamiltonian2SiteBlockSparse::new(&envs, &mps, &mpo, SITE).expect("heff");
+            let mut legs = vec![
+                (BONDS[SITE], Out),
+                (PHYS[SITE], Out),
+                (PHYS[SITE + 1], Out),
+                (BONDS[SITE + 2], In),
+            ];
+            let flux = change(&mut legs);
+            heff.flat_vector(&zero_site(&legs, flux));
+        })
+    };
+    let message = message_for(|_| U1Sector(1));
+    assert!(message.contains("must have the flux"), "{message}");
+    let message = message_for(|legs| {
+        legs[1].0 = &[(0, 1), (2, 1)];
+        U1Sector(0)
+    });
+    assert!(message.contains("must have the legs"), "{message}");
 }
 
 #[test]

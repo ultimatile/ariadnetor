@@ -3,7 +3,7 @@ use ariadnetor_linalg::contract;
 use ariadnetor_mps::{BraketEnvs, Mpo, Mps};
 use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, Host};
 
-use super::{TwoSiteHeffError, TwoSiteOperands, check_eq, check_nonempty};
+use super::{TwoSiteHeff, TwoSiteHeffError, TwoSiteOperands, check_eq, check_nonempty};
 use crate::krylov::LinearOp;
 
 /// Effective Hamiltonian of the Dense two-site block at `(i, i+1)`.
@@ -120,20 +120,28 @@ impl<'a, T: Scalar> EffectiveHamiltonian2Site<'a, T> {
     pub(crate) fn dim(&self) -> usize {
         self.shape.iter().product()
     }
+}
 
-    /// Read a flat vector of length [`Self::dim`] as the two-site tensor
-    /// `[chi_l, d_i, d_{i+1}, chi_r]`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `v` does not have shape `[dim]`.
-    pub(crate) fn two_site_tensor(&self, v: &DenseTensor<T>) -> DenseTensor<T> {
+impl<T: Scalar> TwoSiteHeff<T> for EffectiveHamiltonian2Site<'_, T> {
+    type Layout = DenseLayout;
+    type Storage = DenseStorage<T>;
+
+    fn two_site_tensor(&self, v: &DenseTensor<T>) -> DenseTensor<T> {
         assert_eq!(
             v.shape(),
             &[self.dim()],
             "Dense heff input must have shape [dim]"
         );
         v.reshape(self.shape.to_vec())
+    }
+
+    fn flat_vector(&self, psi: &DenseTensor<T>) -> DenseTensor<T> {
+        assert_eq!(
+            psi.shape(),
+            &self.shape,
+            "a two-site tensor must have the legs of the block"
+        );
+        psi.reshape(vec![self.dim()])
     }
 }
 
@@ -151,6 +159,6 @@ impl<T: Scalar> LinearOp<T> for EffectiveHamiltonian2Site<'_, T> {
         let out = contract(backend.as_ref(), &tmp3, self.right, "astgf,hgf->asth")
             .expect("heff matvec step 4: shape pre-validated");
 
-        out.reshape(vec![self.dim()])
+        self.flat_vector(&out)
     }
 }

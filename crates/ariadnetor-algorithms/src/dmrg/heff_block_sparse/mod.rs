@@ -17,7 +17,7 @@ use ariadnetor_tensor::{BlockSparseLayout, BlockSparseStorage, BlockSparseTensor
 #[cfg(feature = "arpack")]
 use crate::krylov::arpack_smallest;
 use crate::krylov::lanczos_smallest;
-use crate::two_site_heff::EffectiveHamiltonian2SiteBlockSparse;
+use crate::two_site_heff::{EffectiveHamiltonian2SiteBlockSparse, TwoSiteHeff};
 
 use super::heff_error::DmrgHeffError;
 use super::solver::{DmrgScalar, LocalEigensolverParams, check_step_eigensolver_params};

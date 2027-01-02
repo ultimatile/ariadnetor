@@ -1,8 +1,12 @@
-use ariadnetor_tensor::DenseTensor;
+use ariadnetor_tensor::test_fixtures::{densify_bsp, random_mps_sites, u1_sectors as u1};
+use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, Tensor, U1Sector};
+use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
 
+use super::local::block_sparse;
 use super::*;
 use crate::test_fixtures::dense_fixtures::{
-    NO_TRUNC, build_mpo_site_f64, heisenberg_mpo_f64, op_sm, op_sp, product_state_mps,
+    NO_TRUNC, build_mpo_site_f64, distance, heisenberg_mpo_f64, op_sm, op_sp, product_state_mps,
     random_mps_unknown_f64,
 };
 use crate::test_fixtures::envs_at;
@@ -28,7 +32,7 @@ fn sweeper_at<'a>(
     mpo: &'a Mpo<DenseStorage<f64>, DenseLayout>,
     b: &'a DenseMps,
     params: &'a CorrectionVectorParams,
-) -> Sweeper<'a, f64> {
+) -> Sweeper<'a, f64, DenseStorage<f64>, DenseLayout> {
     let identity = Mpo::identity(&vec![2; x.len()]);
     Sweeper {
         h_envs: envs_at::<f64, _, _>(&x, mpo, &x, site),
@@ -117,6 +121,18 @@ fn block_of([left, right]: [usize; 2], factor: f64) -> DenseTensor<f64> {
     block
 }
 
+fn solution<St, L>(x: Tensor<St, L>, hx: Tensor<St, L>) -> BlockSolution<St, L>
+where
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+{
+    BlockSolution {
+        x,
+        hx,
+        converged: true,
+    }
+}
+
 /// `|↑↑↑↑⟩` is an eigenvector of `H` at 3/4, so for `X` and `Y` along it both
 /// bounds equal the exact response `1 / (9/16 + 1)`, whatever their factors
 /// unless zero. A common factor of `b`, `H` and `η` does not change it either.
@@ -138,7 +154,7 @@ fn the_scale_of_the_states_does_not_change_the_bounds() {
             (0.0, 0.0, 1.0),
         ] {
             let [x, y] = [scale, 2.0 * scale].map(|factor| block_of([0, 0], factor));
-            let states = BlockStates::new(&up, 1, &x, &y);
+            let states = BlockStates::<f64, _, _>::new(&up, 1, &solution(x, y));
             for route in [BoundsRoute::SquareMpo, BoundsRoute::ApplyMpo] {
                 let bounds = states.bounds(&mpo, &b, unit, route);
                 assert!(
@@ -160,7 +176,8 @@ fn a_negative_form_gives_the_bounds_of_a_zero_state() {
     let mpo = Mpo::from_sites(vec![site(2.0, -2.0), site(1.0, 1.0)]);
     let b = product_state_mps(2, 2);
     let [x, y] = [[0, 0], [1, 1]].map(|spins| block_of(spins, 1.0));
-    let bounds = BlockStates::new(&b, 0, &x, &y).bounds(&mpo, &b, 1.0, BoundsRoute::SquareMpo);
+    let states = BlockStates::<f64, _, _>::new(&b, 0, &solution(x, y));
+    let bounds = states.bounds(&mpo, &b, 1.0, BoundsRoute::SquareMpo);
     assert_eq!((bounds.lower, bounds.upper), (0.0, 1.0));
 }
 
@@ -173,7 +190,34 @@ fn the_automatic_route_stores_fewer_elements() {
     for (chi, route) in [(4, BoundsRoute::ApplyMpo), (12, BoundsRoute::SquareMpo)] {
         let x = random_mps_unknown_f64(n, 2, chi, 82);
         let block = DenseTensor::zeros(vec![chi, 2, 2, chi]);
-        let states = BlockStates::new(&x, middle, &block, &block);
+        let states = BlockStates::<f64, _, _>::new(&x, middle, &solution(block.clone(), block));
         assert_eq!(states.smaller_route(&mpo), route, "chi = {chi}");
+    }
+}
+
+/// The block at site 1 carries the flux of the chain.
+#[test]
+fn a_block_sparse_state_holds_the_normalized_block() {
+    let mut rng = StdRng::seed_from_u64(83);
+    let bond = u1(&[(-1, 2), (0, 1), (1, 2)]);
+    let outer = u1(&[(0, 1)]);
+    let chain = Mps::from_sites(random_mps_sites(
+        &vec![u1(&[(0, 1), (1, 2)]); 4],
+        &[outer.clone(), bond.clone(), bond.clone(), bond, outer],
+        |j| U1Sector(if j == 2 { 1 } else { 0 }),
+        || rng.random::<f64>(),
+    ));
+    let block = block_sparse::current_block(&chain, 1);
+    for (scale, kept) in [(1.0, 1.0), (1e-200, 1.0), (0.0, 0.0)] {
+        let (state, norm): (_, f64) = chain.with_block_k(1, &block.scaled(scale));
+        let expected = scale * block.norm();
+        assert!((norm - expected).abs() <= 1e-14 * expected);
+        let found = densify_bsp(&block_sparse::current_block(&state, 1));
+        let expected = densify_bsp(&block).scaled(kept / block.norm());
+        assert!(distance(&found.fuse_legs(0..4), &expected.fuse_legs(0..4)) < 1e-14);
+        for site in [0, 3] {
+            let [a, b] = [&state, &chain].map(|x| densify_bsp(x.site(site)));
+            assert_eq!(a.data_slice(), b.data_slice());
+        }
     }
 }

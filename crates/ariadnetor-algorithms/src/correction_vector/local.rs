@@ -4,30 +4,34 @@
 use ariadnetor_core::{Scalar, combine_norms};
 use ariadnetor_linalg::{LinalgError, TruncSvdParams, contract, trunc_svd};
 use ariadnetor_mps::{BraketEnvs, Mps, TensorChain};
-use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, DenseTensorData, Host};
-use num_traits::One;
+use ariadnetor_tensor::{DenseLayout, DenseStorage, DenseTensor, DenseTensorData, Host, Tensor};
+use num_traits::{One, Zero};
 
+use super::CorrectionVectorError;
+use super::dispatch::{BlockProblem, BlockSolution, Split, SplitResult};
 use crate::dmrg::SweepDirection;
-use crate::krylov::{LinearOp, sub_real_axpy};
-use crate::two_site_heff::EffectiveHamiltonian2Site;
+use crate::krylov::{LinearOp, conjugate_gradient, sub_real_axpy};
+use crate::two_site_heff::TwoSiteHeff;
+
+pub(super) mod block_sparse;
 
 /// The operator `(H_eff − z)² + η²` of a two-site block.
-pub(super) struct LocalOperator<'a, T: Scalar> {
-    pub(super) heff: EffectiveHamiltonian2Site<'a, T>,
-    pub(super) z: T::Real,
-    pub(super) eta: T::Real,
+struct LocalOperator<T: Scalar, H> {
+    heff: H,
+    z: T::Real,
+    eta: T::Real,
 }
 
-impl<T: Scalar> LocalOperator<'_, T> {
+impl<T: Scalar, H: LinearOp<T>> LocalOperator<T, H> {
     /// `(H_eff − z) v`.
-    pub(super) fn shifted_heff(&self, v: &DenseTensor<T>) -> DenseTensor<T> {
+    fn shifted_heff(&self, v: &DenseTensor<T>) -> DenseTensor<T> {
         let mut out = self.heff.apply(v);
         sub_real_axpy(&mut out, self.z, v);
         out
     }
 }
 
-impl<T: Scalar> LinearOp<T> for LocalOperator<'_, T> {
+impl<T: Scalar, H: LinearOp<T>> LinearOp<T> for LocalOperator<T, H> {
     fn apply(&self, v: &DenseTensor<T>) -> DenseTensor<T> {
         let mut out = self.shifted_heff(&self.shifted_heff(v));
         sub_real_axpy(&mut out, -(self.eta * self.eta), v);
@@ -35,22 +39,61 @@ impl<T: Scalar> LinearOp<T> for LocalOperator<'_, T> {
     }
 }
 
-/// The two sites at `(site, site + 1)` as a flat vector of the block.
-pub(super) fn block_vector<T: Scalar>(
+/// Solve the block of `heff` for the two-site tensor `rhs`, starting from
+/// `guess`.
+pub(super) fn solve_block<T: Scalar, H: TwoSiteHeff<T>>(
+    heff: H,
+    rhs: &Tensor<H::Storage, H::Layout>,
+    guess: &Tensor<H::Storage, H::Layout>,
+    problem: &BlockProblem<'_, T::Real>,
+) -> Result<BlockSolution<H::Storage, H::Layout>, CorrectionVectorError> {
+    let &BlockProblem {
+        sweep,
+        direction,
+        site,
+        z,
+        eta,
+        cg,
+    } = problem;
+    let [rhs, guess] = [rhs, guess].map(|psi| heff.flat_vector(psi));
+    if rhs.norm() == T::Real::zero() {
+        return Err(CorrectionVectorError::ZeroProjection {
+            sweep,
+            direction,
+            site,
+        });
+    }
+    let op = LocalOperator::<T, H> { heff, z, eta };
+    let solve = conjugate_gradient(&op, &rhs, Some(&guess), cg).map_err(|source| {
+        CorrectionVectorError::LocalSolve {
+            sweep,
+            direction,
+            site,
+            source,
+        }
+    })?;
+    Ok(BlockSolution {
+        x: op.heff.two_site_tensor(&solve.solution),
+        hx: op.heff.two_site_tensor(&op.shifted_heff(&solve.solution)),
+        converged: solve.converged,
+    })
+}
+
+/// The two sites of `x` at `(site, site + 1)` as a two-site tensor.
+pub(super) fn current_block<T: Scalar>(
     x: &Mps<DenseStorage<T>, DenseLayout>,
     site: usize,
 ) -> DenseTensor<T> {
-    let psi = contract(
+    contract(
         Host::shared().as_ref(),
         x.site(site),
         x.site(site + 1),
         "aib,bjc->aijc",
     )
-    .expect("neighboring sites share a bond");
-    psi.reshape(vec![psi.len()])
+    .expect("neighboring sites share a bond")
 }
 
-/// `b` projected onto the block at `(site, site + 1)`, as a flat vector.
+/// `b` projected onto the block at `(site, site + 1)`, as a two-site tensor.
 /// `envs` holds the environments of `⟨X|1|b⟩`.
 pub(super) fn project<T: Scalar>(
     envs: &BraketEnvs<DenseStorage<T>, DenseLayout>,
@@ -62,38 +105,30 @@ pub(super) fn project<T: Scalar>(
     let right = envs.right(site + 2).expect("advanced ahead of the block");
     let t = contract(backend.as_ref(), left, b.site(site), "awb,bic->awic")?;
     let t = contract(backend.as_ref(), &t, b.site(site + 1), "awic,cjd->awijd")?;
-    let t = contract(backend.as_ref(), &t, right, "awijd,ewd->aije")?;
-    Ok(t.reshape(vec![t.len()]))
+    contract(backend.as_ref(), &t, right, "awijd,ewd->aije")
 }
 
-/// The two sites a block is split into.
-pub(super) struct Split<T: Scalar> {
-    pub(super) site_i: DenseTensor<T>,
-    pub(super) site_ip1: DenseTensor<T>,
-    /// `‖X − X_split‖ / ‖X‖`.
-    pub(super) trunc_err: T::Real,
+/// The factors that make `x` and `hx` the two targets of
+/// [`split_block_k`](super::CorrectionVectorOps::split_block_k).
+///
+/// `hx` is divided by the norm of the correction vector instead of its own
+/// because it can be all rounding error, if `x` is an eigenvector at `z`.
+fn target_factors<T: Scalar>(
+    x_norm: T::Real,
+    hx_norm: T::Real,
+    eta: T::Real,
+    h_amplitude: T::Real,
+) -> [T::Real; 2] {
+    let cv_norm = combine_norms(hx_norm, eta * x_norm);
+    [T::Real::one() / x_norm, h_amplitude / cv_norm]
 }
 
-/// Split the block tensor `x`, of shape `[chi_l, d_i, d_{i+1}, chi_r]`, in a
-/// basis chosen from `x` and `hx = (H_eff − z) x`.
+/// Dense kernel of
+/// [`split_block_k`](super::CorrectionVectorOps::split_block_k).
 ///
-/// In the left-to-right pass, with `x` and `hx` read as matrices whose rows
-/// are the legs `(chi_l, d_i)`, the basis holds the dominant eigenvectors of
-/// the density matrix
-///
-/// ```text
-/// x x† / ‖x‖² + a² hx hx† / (‖hx‖² + η² ‖x‖²),   a = h_amplitude.
-/// ```
-///
-/// In the right-to-left pass `x† x` and `hx† hx` take the place of `x x†` and
-/// `hx hx†`. The basis is computed as the singular vectors of the two
-/// weighted targets put next to each other, since forming the density matrix
-/// would square the spectrum. `hx` is divided by the norm of the correction
-/// vector instead of its own because it can be all rounding error, if `x` is
-/// an eigenvector at `z`.
-///
-/// The site the sweep leaves behind is isometric, and the other one carries
-/// the projection of `x`.
+/// The basis is computed as the singular vectors of the two weighted targets
+/// put next to each other, since forming the density matrix would square the
+/// spectrum.
 pub(super) fn split_block<T: Scalar>(
     x: &DenseTensor<T>,
     hx: &DenseTensor<T>,
@@ -101,7 +136,7 @@ pub(super) fn split_block<T: Scalar>(
     h_amplitude: T::Real,
     direction: SweepDirection,
     trunc: &TruncSvdParams,
-) -> Result<Split<T>, LinalgError> {
+) -> SplitResult<DenseStorage<T>, DenseLayout, T::Real> {
     let backend = Host::shared();
     let ein = |a: &DenseTensor<T>, b: &DenseTensor<T>, spec: &str| {
         contract(backend.as_ref(), a, b, spec).expect("the contracted legs belong to one block")
@@ -110,9 +145,9 @@ pub(super) fn split_block<T: Scalar>(
     let matrix = vec![row_legs.iter().product(), col_legs.iter().product()];
     let x_mat = x.reshape_logical(matrix.clone());
     let x_norm = x.norm();
-    let cv_norm = combine_norms(hx.norm(), eta * x_norm);
-    let x_target = x_mat.scaled(T::Real::one() / x_norm);
-    let hx_target = hx.reshape_logical(matrix).scaled(h_amplitude / cv_norm);
+    let [x_factor, hx_factor] = target_factors::<T>(x_norm, hx.norm(), eta, h_amplitude);
+    let x_target = x_mat.scaled(x_factor);
+    let hx_target = hx.reshape_logical(matrix).scaled(hx_factor);
     let targets = |axis| {
         DenseTensor::from_data(DenseTensorData::concatenate(
             &[x_target.data(), hx_target.data()],

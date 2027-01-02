@@ -8,7 +8,7 @@ use ariadnetor_tensor::{
     DenseTensor, Host, Sector,
 };
 
-use super::{TwoSiteHeffError, TwoSiteOperands};
+use super::{TwoSiteHeff, TwoSiteHeffError, TwoSiteOperands};
 use crate::krylov::LinearOp;
 
 mod validation;
@@ -142,14 +142,17 @@ where
     pub(crate) fn dim(&self) -> usize {
         self.dim
     }
+}
 
-    /// Read a flat vector of length [`Self::dim`] as the two-site tensor
-    /// `[chi_l, d_i, d_{i+1}, chi_r]`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `v` does not have shape `[dim]`.
-    pub(crate) fn two_site_tensor(&self, v: &DenseTensor<T>) -> BlockSparseTensor<T, S> {
+impl<T, S> TwoSiteHeff<T> for EffectiveHamiltonian2SiteBlockSparse<'_, T, S>
+where
+    T: Scalar,
+    S: Sector,
+{
+    type Layout = BlockSparseLayout<S>;
+    type Storage = BlockSparseStorage<T>;
+
+    fn two_site_tensor(&self, v: &DenseTensor<T>) -> BlockSparseTensor<T, S> {
         assert_eq!(
             v.shape(),
             &[self.dim],
@@ -161,6 +164,23 @@ where
             &self.block_offsets,
             &self.block_coords,
         )
+    }
+
+    fn flat_vector(&self, psi: &BlockSparseTensor<T, S>) -> DenseTensor<T> {
+        assert_eq!(
+            psi.flux(),
+            &self.psi_flux,
+            "a two-site tensor must have the flux of the block"
+        );
+        assert_eq!(
+            psi.indices(),
+            self.psi_template.indices(),
+            "a two-site tensor must have the legs of the block"
+        );
+        let flat = gather_template_aware(psi, &self.psi_template, &self.block_offsets, self.dim);
+        // 1D output is layout-invariant and host-resident, matching the
+        // Krylov family's 1-D scratch space.
+        self.backend.dense(flat, vec![self.dim])
     }
 }
 
@@ -188,38 +208,7 @@ where
         let out = tensordot(self.backend.as_ref(), &tmp3, self.right, &[1, 4], &[2, 1])
             .expect("BlockSparse heff step 4: operands pre-validated");
 
-        assert_eq!(
-            out.flux(),
-            &self.psi_flux,
-            "BlockSparse heff matvec output flux must equal psi_flux"
-        );
-        assert_eq!(
-            out.indices().len(),
-            self.psi_template.indices().len(),
-            "BlockSparse heff matvec output rank must match template"
-        );
-        for (axis, (out_idx, tmpl_idx)) in out
-            .indices()
-            .iter()
-            .zip(self.psi_template.indices().iter())
-            .enumerate()
-        {
-            assert_eq!(
-                out_idx.direction(),
-                tmpl_idx.direction(),
-                "BlockSparse heff matvec output axis {axis} direction must match template"
-            );
-            assert_eq!(
-                out_idx.blocks(),
-                tmpl_idx.blocks(),
-                "BlockSparse heff matvec output axis {axis} sector list must match template"
-            );
-        }
-
-        let flat = gather_template_aware(&out, &self.psi_template, &self.block_offsets, self.dim);
-        // 1D output is layout-invariant and host-resident, matching the
-        // Krylov family's 1-D scratch space.
-        self.backend.dense(flat, vec![self.dim])
+        self.flat_vector(&out)
     }
 }
 

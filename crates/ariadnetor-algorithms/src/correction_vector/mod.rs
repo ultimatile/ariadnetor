@@ -1,4 +1,4 @@
-//! Correction vectors of dynamical DMRG on a Dense MPS.
+//! Correction vectors of dynamical DMRG on a dense or block-sparse MPS.
 //!
 //! For a state `|b⟩`, typically a local operator applied to the ground state,
 //! a frequency `ω` and a broadening `η > 0`, [`correction_vector_2site`] finds
@@ -30,27 +30,31 @@
 //! itself, and [`CorrectionVectorResult::bounds`] encloses the exact `⟨b|X⟩`,
 //! with the exceptions that [`ResponseBounds`] lists.
 //!
-//! Block-sparse chains are not supported.
+//! On block-sparse chains, the sweep keeps the charge of the starting state,
+//! which must be that of `|b⟩`. An operator that changes the charge, such as
+//! `S⁺`, gives a `|b⟩` of another charge than the ground state.
 
 use ariadnetor_core::{Scalar, try_real_from_f64};
 use ariadnetor_linalg::TruncSvdParams;
-use ariadnetor_mps::{BraketEnvs, CanonicalForm, Mpo, Mps, TensorChain, apply, inner};
-use ariadnetor_tensor::{DenseLayout, DenseStorage, Host};
+use ariadnetor_mps::{
+    BraketEnvOps, BraketEnvs, CanonicalForm, Mpo, Mps, MpsOps, TensorChain, apply, inner,
+};
+use ariadnetor_tensor::{Host, OpsFor, Storage, StorageFor, TensorLayout};
 use num_traits::{Float, One, Zero};
 
 use crate::dmrg::SweepDirection;
-use crate::krylov::{CgParams, conjugate_gradient};
+use crate::krylov::CgParams;
 use crate::trunc_params::validate_trunc_params;
-use crate::two_site_heff::EffectiveHamiltonian2Site;
 
 mod bounds;
+mod dispatch;
 mod error;
 mod local;
 
 use bounds::BlockStates;
 pub use bounds::{BoundsEvaluation, BoundsRoute, ResponseBounds};
+pub use dispatch::{BlockProblem, BlockSolution, CorrectionVectorOps, MpoMap, Split, SplitResult};
 pub use error::CorrectionVectorError;
-use local::{LocalOperator, block_vector, project, split_block};
 
 /// Default of [`CorrectionVectorParams::h_target_weight`].
 pub const DEFAULT_H_TARGET_WEIGHT: f64 = 1.0;
@@ -74,7 +78,7 @@ pub struct CorrectionVectorParams {
     /// `tol` finite and non-negative. The number of iterations a solve needs
     /// grows as `η` shrinks. A sweep counts as converged only if all its
     /// solves meet `tol`, so it must be within reach of the scalar type; see
-    /// [`conjugate_gradient`].
+    /// [`conjugate_gradient`](crate::krylov::conjugate_gradient).
     pub cg: CgParams,
     /// Truncation of every new bond, which must pass
     /// [`TruncSvdParams::validate`]. Without a bound, a bond keeps every
@@ -130,10 +134,7 @@ pub struct CorrectionVectorResult<R> {
 }
 
 /// The diagnostics and the solution `|X⟩`.
-type CorrectionVectorOutput<T> = (
-    CorrectionVectorResult<<T as Scalar>::Real>,
-    Mps<DenseStorage<T>, DenseLayout>,
-);
+type CorrectionVectorOutput<T, St, L> = (CorrectionVectorResult<<T as Scalar>::Real>, Mps<St, L>);
 
 /// Solve `((H − z)² + η²) |X⟩ = |b⟩` by 2-site sweeps from the starting state
 /// `x0`.
@@ -153,12 +154,18 @@ type CorrectionVectorOutput<T> = (
 ///   in length.
 /// - [`CorrectionVectorError::InvalidParams`] if `z` is not finite or `eta²`
 ///   is not a normal number in the real scalar type, if a field of `params`
-///   violates its documented constraint, or if one of the tolerances
+///   violates its documented constraint, if one of the tolerances
 ///   `overlap_tol` and `cg.tol` or the target weight is not finite in the real
-///   scalar type.
-/// - [`CorrectionVectorError::Env`], [`CorrectionVectorError::ShapeMismatch`]
-///   or [`CorrectionVectorError::Projection`] if the site shapes of `mpo`, `b`
-///   and `x0` do not fit each other.
+///   scalar type, or if [`BoundsRoute::SquareMpo`] is requested for
+///   block-sparse chains.
+/// - [`CorrectionVectorError::ChargeMismatch`] if `b` and `x0` are
+///   block-sparse and differ in the charge of an outer bond or in the total
+///   flux. The flux may sit on different sites.
+/// - [`CorrectionVectorError::Env`], [`CorrectionVectorError::ShapeMismatch`],
+///   [`CorrectionVectorError::QnMismatch`] or
+///   [`CorrectionVectorError::Projection`] if the site shapes of `mpo`, `b`
+///   and `x0`, or the charges on their legs, do not fit each other, or if a
+///   block-sparse site of `mpo` has a flux.
 /// - [`CorrectionVectorError::ZeroProjection`] if `b` projects to zero on a
 ///   two-site block.
 /// - [`CorrectionVectorError::LocalSolve`] if a local solve fails. One that
@@ -168,16 +175,28 @@ type CorrectionVectorOutput<T> = (
 /// # Panics
 ///
 /// `x0` and `b` must be well-formed chains: every site rank 3 and not empty,
-/// adjacent bond dimensions equal. This is not checked, and a violation can
-/// panic or end in one of the errors above.
-pub fn correction_vector_2site<T: Scalar>(
-    mpo: &Mpo<DenseStorage<T>, DenseLayout>,
-    b: &Mps<DenseStorage<T>, DenseLayout>,
+/// adjacent bonds equal. Every bond of a block-sparse `mpo` must be `Out` on
+/// the left of a site and `In` on its right, as those of [`Mpo::identity`],
+/// and block-sparse sites must be stored in the memory order of the host
+/// backend. This is not checked, and a violation can panic, for the direction
+/// of a bond only after the sweeps, or end in one of the errors above or in
+/// [`CorrectionVectorError::OrderMismatch`].
+pub fn correction_vector_2site<T, St, L>(
+    mpo: &Mpo<St, L>,
+    b: &Mps<St, L>,
     z: f64,
     eta: f64,
-    x0: &Mps<DenseStorage<T>, DenseLayout>,
+    x0: &Mps<St, L>,
     params: &CorrectionVectorParams,
-) -> Result<CorrectionVectorOutput<T>, CorrectionVectorError> {
+) -> Result<CorrectionVectorOutput<T, St, L>, CorrectionVectorError>
+where
+    T: Scalar,
+    St: Storage + StorageFor<L> + Clone,
+    L: TensorLayout + Clone,
+    Mps<St, L>: CorrectionVectorOps<T> + MpsOps<T, Storage = St, Layout = L>,
+    BraketEnvs<St, L>: BraketEnvOps<T, Storage = St, Layout = L>,
+    Host: OpsFor<St>,
+{
     let n_sites = x0.len();
     if n_sites < 2 {
         return Err(CorrectionVectorError::TooFewSites { n_sites });
@@ -190,9 +209,15 @@ pub fn correction_vector_2site<T: Scalar>(
         });
     }
     let constants = Constants::<T>::new(z, eta, params)?;
-    let phys: Vec<usize> = x0.sites().iter().map(|s| s.shape()[1]).collect();
-    for (site, (&expected, b_site)) in phys.iter().zip(b.sites()).enumerate() {
-        let actual = b_site.shape()[1];
+    if params.bounds == BoundsEvaluation::Fixed(BoundsRoute::SquareMpo)
+        && <Mps<St, L> as CorrectionVectorOps<T>>::SQUARE_MPO.is_none()
+    {
+        return Err(CorrectionVectorError::InvalidParams {
+            detail: "bounds: the route SquareMpo requires dense chains",
+        });
+    }
+    for (site, (x0_site, b_site)) in x0.sites().iter().zip(b.sites()).enumerate() {
+        let [expected, actual] = [x0_site, b_site].map(|s| s.shape()[1]);
         if actual != expected {
             return Err(CorrectionVectorError::ShapeMismatch {
                 site,
@@ -203,13 +228,16 @@ pub fn correction_vector_2site<T: Scalar>(
         }
     }
 
+    x0.check_charges_k(b)?;
+
     let backend = Host::shared();
     let mut x = x0.clone();
     x.canonicalize(backend.as_ref(), 0);
+    let identity = x.identity_k();
     let mut sweeper = Sweeper {
         h_envs: BraketEnvs::build::<T>(&x, mpo, &x)?,
-        b_envs: BraketEnvs::build::<T>(&x, &Mpo::identity(&phys), b)?,
-        identity: Mpo::identity(&phys),
+        b_envs: BraketEnvs::build::<T>(&x, &identity, b)?,
+        identity,
         middle_block: None,
         x,
         mpo,
@@ -222,7 +250,7 @@ pub fn correction_vector_2site<T: Scalar>(
     let mut converged = false;
     for sweep in 0..params.max_sweeps {
         let (all_solves_converged, max_rel_trunc_err) = sweeper.sweep(sweep)?;
-        let overlap = inner(backend.as_ref(), b, &sweeper.x).re();
+        let overlap = inner::<T, _, _, _>(backend.as_ref(), b, &sweeper.x).re();
         let overlap_change = sweeps.last().map(|prev| Float::abs(overlap - prev.overlap));
         // The exact overlap is positive, but a truncation can make it zero or
         // negative.
@@ -251,7 +279,8 @@ pub fn correction_vector_2site<T: Scalar>(
     let rel_imbalance = if overlap == T::Real::zero() {
         T::Real::infinity()
     } else {
-        Float::abs(quadratic_form(&shifted_h, &sweeper.x, eta) / overlap - T::Real::one())
+        let form = quadratic_form::<T, _, _>(&shifted_h, &sweeper.x, eta);
+        Float::abs(form / overlap - T::Real::one())
     };
     let bounds = sweeper.middle_block.and_then(|states| {
         let route = match params.bounds {
@@ -277,15 +306,18 @@ pub fn correction_vector_2site<T: Scalar>(
 ///
 /// `H − z` is applied as one MPO: in the expanded square, terms of size `z²`
 /// cancel and can leave nothing of the `η²` term.
-fn quadratic_form<T: Scalar>(
-    shifted_h: &Mpo<DenseStorage<T>, DenseLayout>,
-    x: &Mps<DenseStorage<T>, DenseLayout>,
-    eta: T::Real,
-) -> T::Real {
+fn quadratic_form<T, St, L>(shifted_h: &Mpo<St, L>, x: &Mps<St, L>, eta: T::Real) -> T::Real
+where
+    T: Scalar,
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+    Mps<St, L>: MpsOps<T, Storage = St, Layout = L>,
+    Host: OpsFor<St>,
+{
     let backend = Host::shared();
-    let shifted_x = apply(backend.as_ref(), shifted_h, x, None);
-    let norm_sq = |psi: &Mps<_, _>| {
-        let norm: T::Real = psi.norm(backend.as_ref());
+    let shifted_x = apply::<T, _, _, _>(backend.as_ref(), shifted_h, x, None);
+    let norm_sq = |psi: &Mps<St, L>| {
+        let norm = psi.norm::<T, _>(backend.as_ref());
         norm * norm
     };
     norm_sq(&shifted_x) + eta * eta * norm_sq(x)
@@ -345,23 +377,36 @@ impl<T: Scalar> Constants<T> {
 }
 
 /// The state of a run between two blocks.
-struct Sweeper<'a, T: Scalar> {
-    x: Mps<DenseStorage<T>, DenseLayout>,
+struct Sweeper<'a, T, St, L>
+where
+    T: Scalar,
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+{
+    x: Mps<St, L>,
     /// Environments of `⟨X|H|X⟩`.
-    h_envs: BraketEnvs<DenseStorage<T>, DenseLayout>,
+    h_envs: BraketEnvs<St, L>,
     /// Environments of `⟨X|1|b⟩`.
-    b_envs: BraketEnvs<DenseStorage<T>, DenseLayout>,
-    identity: Mpo<DenseStorage<T>, DenseLayout>,
+    b_envs: BraketEnvs<St, L>,
+    identity: Mpo<St, L>,
     /// States of the middle block in the latest right-to-left pass, unless the
     /// bounds are off.
-    middle_block: Option<BlockStates<T>>,
-    mpo: &'a Mpo<DenseStorage<T>, DenseLayout>,
-    b: &'a Mps<DenseStorage<T>, DenseLayout>,
+    middle_block: Option<BlockStates<T, St, L>>,
+    mpo: &'a Mpo<St, L>,
+    b: &'a Mps<St, L>,
     constants: Constants<T>,
     params: &'a CorrectionVectorParams,
 }
 
-impl<T: Scalar> Sweeper<'_, T> {
+impl<T, St, L> Sweeper<'_, T, St, L>
+where
+    T: Scalar,
+    St: Storage + StorageFor<L>,
+    L: TensorLayout,
+    Mps<St, L>: CorrectionVectorOps<T> + MpsOps<T, Storage = St, Layout = L>,
+    BraketEnvs<St, L>: BraketEnvOps<T, Storage = St, Layout = L>,
+    Host: OpsFor<St>,
+{
     /// One left-to-right and one right-to-left pass, starting and ending with
     /// the orthogonality center at site 0. Returns whether every local solve
     /// converged, and the largest relative truncation error.
@@ -410,40 +455,25 @@ impl<T: Scalar> Sweeper<'_, T> {
             h_amplitude,
             ..
         } = self.constants;
-        let op = LocalOperator {
-            heff: EffectiveHamiltonian2Site::new(&self.h_envs, &self.x, self.mpo, site)?,
+        let problem = BlockProblem {
+            sweep,
+            direction,
+            site,
             z,
             eta,
+            cg: &self.params.cg,
         };
-        let rhs = project(&self.b_envs, self.b, site).map_err(CorrectionVectorError::Projection)?;
-        if rhs.norm() == T::Real::zero() {
-            return Err(CorrectionVectorError::ZeroProjection {
-                sweep,
-                direction,
-                site,
-            });
-        }
-        let guess = block_vector(&self.x, site);
-        let solve =
-            conjugate_gradient(&op, &rhs, Some(&guess), &self.params.cg).map_err(|source| {
-                CorrectionVectorError::LocalSolve {
-                    sweep,
-                    direction,
-                    site,
-                    source,
-                }
-            })?;
-        let solution = op.heff.two_site_tensor(&solve.solution);
-        let shifted = op.heff.two_site_tensor(&op.shifted_heff(&solve.solution));
+        let solution =
+            self.x
+                .solve_block_k(&self.h_envs, &self.b_envs, self.mpo, self.b, &problem)?;
         if self.params.bounds != BoundsEvaluation::Off
             && direction == SweepDirection::RightToLeft
             && site == self.x.len() / 2 - 1
         {
-            self.middle_block = Some(BlockStates::new(&self.x, site, &solution, &shifted));
+            self.middle_block = Some(BlockStates::new(&self.x, site, &solution));
         }
-        let split = split_block(
+        let split = <Mps<St, L> as CorrectionVectorOps<T>>::split_block_k(
             &solution,
-            &shifted,
             eta,
             h_amplitude,
             direction,
@@ -457,7 +487,7 @@ impl<T: Scalar> Sweeper<'_, T> {
         })?;
         *self.x.site_mut(site) = split.site_i;
         *self.x.site_mut(site + 1) = split.site_ip1;
-        Ok((solve.converged, split.trunc_err))
+        Ok((solution.converged, split.trunc_err))
     }
 }
 
